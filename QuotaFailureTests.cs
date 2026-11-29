@@ -72,7 +72,7 @@ internal static class QuotaFailureTests
             (Unreachable, "cli.read-failed", "한도 조회 실패 · 네트워크와 CLI 상태를 확인하세요."),
             (Rejected, "claude.no-usage-report", "한도 조회 거부 · CLI 로그인과 버전을 확인하세요."),
             (FormatChanged, "parser.claude", "형식 변경 · 조회 불가"),
-            (LoginRequired, "auth.required", ClaudeAuthCheck.LoginRequiredText)
+            (LoginRequired, "auth.required", ClaudeAuth.LoginRequiredText)
         };
         foreach (var (kind, code, text) in messages)
         {
@@ -86,11 +86,11 @@ internal static class QuotaFailureTests
 
         foreach (var kind in new[] { Rejected, FormatChanged })
         {
-            var auth = new ClaudeAuthCheck(ClaudeAuthStatus.Parse(1, ""), now);
+            var auth = ClaudeAuth.Parse(1, "", now);
             var state = new QuotaState(Claude, known, LastSuccessfulCheckUtc: now.AddMinutes(-1),
-                IsPrevious: true, ClaudeAuth: auth, Failure: new(kind, "parser.synthetic"));
+                IsPrevious: true, Auth: auth, Failure: new(kind, "parser.synthetic"));
             var panel = QuotaPanelModel.Section(state, now);
-            Check(panel.Scope is { Text: ClaudeAuthCheck.LoginRequiredText, Tone: PanelTone.Danger } &&
+            Check(panel.Scope is { Text: ClaudeAuth.LoginRequiredText, Tone: PanelTone.Danger } &&
                 panel.Rows.Single() is { UsedPercent: 37, Tone: PanelTone.Muted } &&
                 panel.Detail.Contains("진단 코드: parser.synthetic") && !panel.Detail.Contains(QuotaPanelModel.FailureMessage(Claude, kind)),
                 "fresh Claude login evidence overrides the read error without hiding previous values or its diagnosis");

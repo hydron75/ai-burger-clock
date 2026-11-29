@@ -41,5 +41,6 @@ internal sealed record QuotaReading(QuotaProvider Provider, IReadOnlyList<QuotaW
 
 internal interface IAccountQuotaClient
 {
+    IQuotaAuthProbe? AuthProbe(QuotaProvider provider) => null;
     Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken);
 }

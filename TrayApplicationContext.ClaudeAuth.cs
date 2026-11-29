@@ -2,10 +2,10 @@ namespace AiBurgerClock;
 
 internal sealed partial class TrayApplicationContext
 {
-    private readonly ToolStripMenuItem claudeAuthWarningMenuItem = new(ClaudeAuthCheck.MenuLabel)
+    private readonly ToolStripMenuItem claudeAuthWarningMenuItem = new(ClaudeAuth.MenuLabel)
     {
         Enabled = false,
-        ToolTipText = $"Claude CLI 로그인 종료 상한까지 {ClaudeAuthCheck.WarningLeadDays}일 이내가 되면 로그인 주기당 한 번 알립니다."
+        ToolTipText = $"Claude CLI 로그인 종료 상한까지 {ClaudeAuth.WarningLeadDays}일 이내가 되면 로그인 주기당 한 번 알립니다."
     };
     private bool claudeAuthWarningEnabled;
     private DateTimeOffset? warnedClaudeExpiry;
@@ -51,7 +51,7 @@ internal sealed partial class TrayApplicationContext
         if (exiting || disposed || !claudeAuthWarningMenuItem.Enabled || !claudeAuthWarningEnabled) return;
         long nowMs = notificationMilliseconds();
         if (pendingProviderAlerts.Count > 0 || nowMs < providerBalloonExpires || nowMs < quotaNotificationNotBefore) return;
-        DateTimeOffset? expiry = quotaMonitor?.LatestClaudeAuth?.WarningExpiry(utcNow(), warnedClaudeExpiry);
+        DateTimeOffset? expiry = ClaudeAuth.WarningExpiry(quotaMonitor?.LatestAuth(QuotaProvider.Claude), utcNow(), warnedClaudeExpiry);
         if (expiry is not { } candidate) return;
 
         warnedClaudeExpiry = candidate;
@@ -59,7 +59,7 @@ internal sealed partial class TrayApplicationContext
         try
         {
             SubmitNotification(new(WindowsQuotaNotificationKind.ClaudeAuthExpiry, WindowsNotificationProvider.Claude,
-                ClaudeAuthCheck.AlertTitle, ClaudeAuthCheck.ExpiringText));
+                ClaudeAuth.AlertTitle, ClaudeAuth.ExpiringText));
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {

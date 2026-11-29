@@ -21,12 +21,12 @@ internal static class WindowsClaudeAuthUiChecks
             try
             {
                 await context.Initialization;
-                await MonitorTests.WaitUntilAsync(() => quotas.LatestClaudeAuth is not null);
+                await MonitorTests.WaitUntilAsync(() => quotas.LatestAuth(QuotaProvider.Claude) is not null);
                 var item = context.TrayIcon.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>()
-                    .Single(item => item.Text == ClaudeAuthCheck.MenuLabel);
+                    .Single(item => item.Text == ClaudeAuth.MenuLabel);
                 context.RefreshStatus(false);
                 var box = context.StatusWindow.QuotaView.Controls["ClaudeQuotaBox"]!;
-                check(box.Controls.OfType<Label>().Any(label => label.Text == ClaudeAuthCheck.ExpiringText),
+                check(box.Controls.OfType<Label>().Any(label => label.Text == ClaudeAuth.ExpiringText),
                     "Claude warning line is visible even with OS alerts turned off");
                 check(!item.Checked && !requests.Any(request => request.Kind == WindowsQuotaNotificationKind.ClaudeAuthExpiry),
                     "Claude warning menu defaults off and submits nothing");
@@ -38,7 +38,7 @@ internal static class WindowsClaudeAuthUiChecks
                 await MonitorTests.WaitUntilAsync(() => requests.Any(request => request.Kind == WindowsQuotaNotificationKind.ClaudeAuthExpiry));
                 context.RefreshStatus(false);
                 var alert = requests.Single(request => request.Kind == WindowsQuotaNotificationKind.ClaudeAuthExpiry);
-                check(alert.Provider == WindowsNotificationProvider.Claude && alert.Body == ClaudeAuthCheck.ExpiringText,
+                check(alert.Provider == WindowsNotificationProvider.Claude && alert.Body == ClaudeAuth.ExpiringText,
                     "Claude warning submits one account-free message through the fake transport");
                 check(await store.ReadClaudeAuthWarningAsync() == (true, expiry), "the sent cycle is persisted across process restart");
 
@@ -60,7 +60,7 @@ internal static class WindowsClaudeAuthUiChecks
                 now = expiry;
                 context.RefreshStatus(false);
                 var expiredBox = context.StatusWindow.QuotaView.Controls["ClaudeQuotaBox"]!;
-                check(expiredBox.Controls.OfType<Label>().Any(label => label.Text == ClaudeAuthCheck.LoginRequiredText),
+                check(expiredBox.Controls.OfType<Label>().Any(label => label.Text == ClaudeAuth.LoginRequiredText),
                     "the Claude card switches from warning to login required at the upper bound");
             }
             finally { await quotas.StopAsync(); }
@@ -68,17 +68,19 @@ internal static class WindowsClaudeAuthUiChecks
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    private sealed class FakeClient(DateTimeOffset now, DateTimeOffset expiry) : IAccountQuotaClient, IClaudeAuthClient
+    private sealed class FakeClient(DateTimeOffset now, DateTimeOffset expiry) : IAccountQuotaClient, IQuotaAuthProbe
     {
         private readonly TestAccountQuotaClient quotas = new(() => now);
         private int authCalls;
         internal int AuthCalls => Volatile.Read(ref authCalls);
         public Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken) =>
             quotas.ReadAsync(provider, cancellationToken);
-        public Task<ClaudeAuthStatus> ReadClaudeAuthAsync(CancellationToken cancellationToken)
+        public IQuotaAuthProbe? AuthProbe(QuotaProvider provider) => provider == QuotaProvider.Claude ? this : null;
+
+        public Task<QuotaAuth> ProbeAsync(DateTimeOffset startedAtUtc, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref authCalls);
-            return Task.FromResult(new ClaudeAuthStatus(ClaudeAuthOutcome.SignedIn, "claude.ai", expiry));
+            return Task.FromResult(new QuotaAuth(QuotaAuthStatus.SignedIn, startedAtUtc, "claude.ai", expiry));
         }
     }
 }

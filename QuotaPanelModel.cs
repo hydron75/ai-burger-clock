@@ -50,7 +50,7 @@ internal static class QuotaPanelModel
         {
             QuotaProvider.Gemini => "로그인 필요 · Gemini 앱 사용량",
             QuotaProvider.Antigravity => "로그인 필요 · Antigravity 사용량",
-            QuotaProvider.Claude => ClaudeAuthCheck.LoginRequiredText,
+            QuotaProvider.Claude => ClaudeAuth.LoginRequiredText,
             _ => $"{QuotaNames.For(provider)} CLI 로그인 필요"
         },
         QuotaFailureKind.NotInstalled => "공식 CLI를 찾지 못했습니다. 설치 경로를 확인하세요.",
@@ -178,10 +178,9 @@ internal static class QuotaPanelModel
         if (hideReading || (state.Reading is { } candidate && presentation.AcceptForDisplay?.Invoke(candidate) == false))
             state = state with { Reading = null };
         if (!presentation.ShowEarlyResetDetail) recentEarlyReset = null;
-        var auth = state.Provider == QuotaProvider.Claude ? state.ClaudeAuth : null;
-        bool loginRequired = auth is not null && auth.RequiresLogin(now) &&
-            (state.LastSuccessfulCheckUtc is not { } successAfterAuth || auth.CheckedAtUtc >= successAfterAuth);
-        string error = loginRequired ? ClaudeAuthCheck.LoginRequiredText :
+        bool claude = state.Provider == QuotaProvider.Claude;
+        bool loginRequired = claude && RequiresLogin(state, now);
+        string error = loginRequired ? ClaudeAuth.LoginRequiredText :
             failure is null ? "" : FailureMessage(state.Provider, failure.Kind);
         bool previous = state.IsPrevious || loginRequired;
         bool codex = state.Provider == QuotaProvider.Codex;
@@ -196,8 +195,9 @@ internal static class QuotaPanelModel
             name + (state.IsRefreshing ? " · 확인 중" : previous && state.Reading is not null ? " · 이전 조회값" : ""),
             PanelTone.Normal, note);
         QuotaLine? scope = codex ? new(CodexScope, PanelTone.Muted, note) :
-            loginRequired && state.Reading is not null ? new(ClaudeAuthCheck.LoginRequiredText, PanelTone.Danger, note) :
-            auth?.WarningExpiry(now) is not null ? new(ClaudeAuthCheck.ExpiringText, PanelTone.Caution, note) : null;
+            loginRequired && state.Reading is not null ? new(ClaudeAuth.LoginRequiredText, PanelTone.Danger, note) :
+            claude && ClaudeAuth.WarningExpiry(state.Auth, now) is not null
+                ? new(ClaudeAuth.ExpiringText, PanelTone.Caution, note) : null;
         var metadata = new QuotaLine($"성공 {succeeded} · 다음 {next}",
             state.CacheError.Length > 0 ? PanelTone.Danger : PanelTone.Muted, note);
 
@@ -272,22 +272,7 @@ internal static class QuotaPanelModel
         if (!string.IsNullOrWhiteSpace(error)) lines.Add(error);
         if (state.Failure is { } failure) lines.Add("진단 코드: " + failure.Code);
         if (!string.IsNullOrWhiteSpace(state.CacheError)) lines.Add(state.CacheError);
-        if (state.Provider == QuotaProvider.Claude && state.ClaudeAuth is { } auth)
-        {
-            lines.Add("");
-            lines.Add("Claude CLI 로그인 상태");
-            var status = auth.Status;
-            if (status.Outcome == ClaudeAuthOutcome.Unknown) lines.Add(ClaudeAuthCheck.UnknownText);
-            else if (status.Outcome == ClaudeAuthOutcome.SignedIn)
-            {
-                if (status.AuthMethod != "claude.ai")
-                    lines.Add($"구독 로그인이 아님(인증 방식: {status.AuthMethod})");
-                lines.Add(status.LoginExpiresAtUtc is { } expiry
-                    ? $"로그인 종료: 늦어도 {Stamp(expiry, "MM-dd HH:mm")} KST(더 일찍 끝날 수 있음)"
-                    : "종료 시점 미제공");
-            }
-            lines.Add("로그인 상태 마지막 확인: " + Stamp(auth.CheckedAtUtc, "MM-dd HH:mm") + " KST");
-        }
+        AppendAuthDetail(lines, state, now);
         lines.Add("");
         lines.Add("조회 주기");
         lines.Add(state.Provider switch
@@ -307,6 +292,43 @@ internal static class QuotaPanelModel
             ? "사용량 페이지를 읽은 시각이며 서버 데이터 생성 시각을 보장하지 않습니다."
             : "공식 CLI 응답 수신 시각이며 서버 데이터 생성 시각을 보장하지 않습니다.");
         return string.Join('\n', lines);
+    }
+
+    internal const string AuthDetailTitle = "로그인 상태";
+    internal const string AuthUnknownText = "로그인 상태 확인 불가";
+
+    private static bool RequiresLogin(QuotaState state, DateTimeOffset now) =>
+        state.Auth is { } auth && auth.RequiresLogin(now) &&
+        (state.LastSuccessfulCheckUtc is not { } success || auth.CheckedAtUtc >= success);
+
+    private static void AppendAuthDetail(List<string> lines, QuotaState state, DateTimeOffset now)
+    {
+        if (state.Auth is not { } auth ||
+            state.Provider == QuotaProvider.Xai && auth.Status == QuotaAuthStatus.Unknown) return;
+
+        bool claude = state.Provider == QuotaProvider.Claude;
+        static string Stamp(DateTimeOffset time) =>
+            AgentSchedule.ToKst(time).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        lines.Add("");
+        lines.Add(claude ? "Claude CLI " + AuthDetailTitle : AuthDetailTitle);
+        if (auth.Status == QuotaAuthStatus.Unknown)
+            lines.Add(AuthUnknownText);
+        else if (!claude)
+        {
+            if (RequiresLogin(state, now)) lines.Add("로그인 필요");
+            else if (auth.Status == QuotaAuthStatus.SignedIn)
+                lines.Add(auth.Method is { } method ? $"로그인 확인(인증 방식: {method})" : "로그인 확인");
+            else lines.Add(AuthUnknownText);
+        }
+        if (auth.Status == QuotaAuthStatus.SignedIn)
+        {
+            if (claude && auth.Method != "claude.ai")
+                lines.Add($"구독 로그인이 아님(인증 방식: {auth.Method})");
+            if (auth.ExpiresNoLaterThanUtc is { } expiry)
+                lines.Add($"로그인 종료: 늦어도 {Stamp(expiry)} KST(더 일찍 끝날 수 있음)");
+            else if (claude) lines.Add("종료 시점 미제공");
+        }
+        lines.Add("로그인 상태 마지막 확인: " + Stamp(auth.CheckedAtUtc) + " KST");
     }
 
     private static string FixedScheduleText(int minutes) => $"자동 {minutes}분 · 수동 Refresh · 실패 시 {minutes}분 뒤 다시 조회";
