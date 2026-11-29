@@ -1,5 +1,10 @@
 # 다음 개선 항목
 
+## Windows 2.12.0에 반영 · 30분 고정 조회와 한도 주기 기록
+
+- #197의 xAI·Gemini 앱·Antigravity 30분 고정 조회와 Antigravity 수동 Refresh 제한 제거를 2.12.0에 포함했습니다. Windows 2.11.1은 별도 배포를 생략했습니다. Codex·Claude는 기존 사용량 기준을 유지합니다.
+- #201의 Windows 로컬 한도 주기 기록·CSV 내보내기를 배포했습니다. 2026-11-29 외부 배포, 트레이 상주·프로세스 1개, 상세 조회 주기 표시와 내보낸 CSV의 사용 중인 대상 행 생성을 사용자가 확인했습니다. [Windows 2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
+
 ## Windows 2.11.0에 반영 · Antigravity 웹 한도 P2.5
 
 - #191/#192의 Antigravity 조회원을 배포했습니다. 2026-11-28 외부 배포와 기존 Gemini 세션의 첫 켜기는 사용자 확인입니다. 1분 안에 두 부분과 Antigravity 두 행의 ‘약’ 표시가 나타났고 작업 표시줄·Alt+Tab에 새 창은 없었습니다. [Windows 2.11.0 배포 기록](MAINTENANCE_2_11_0.md)

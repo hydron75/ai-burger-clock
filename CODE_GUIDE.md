@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.12.0 기준**으로 `QuotaSources.cs`는 xAI·Gemini 앱·Antigravity에 30분 고정 주기를, Codex·Claude에 사용량 기반 주기를 적용합니다. Windows 트레이 호스트만 한도 주기 기록기를 주입합니다. `QuotaHistory.cs`는 주기 판정과 CSV 형식을, `UsageStore.QuotaHistory.cs`는 SQLite 저장·조회·보관을 담당합니다. [2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
+
 **Windows 2.11.0 기준**으로 `AntigravityUsagePage.cs`가 Antigravity의 두 한도와 추정 리셋을 파싱합니다. `WindowsAntigravitySession.cs`는 Gemini 웹 세션을 공유하며, `QuotaPanelModel.cs`와 `AccountQuotaView.cs`가 Gemini 박스 안의 두 부분을 표시합니다. [2.11.0 배포 기록](MAINTENANCE_2_11_0.md)
 
 **Windows 2.10.0 기준**으로 `QuotaSources.cs`가 조회원별 주기·특성·표시 정책을 묶고, `AccountQuotaMonitor.cs`가 공통 실행 루프를 담당합니다. `QuotaCacheAdapter.cs`가 조회원별 캐시를 다룹니다. P0 검사에서 기존 조회·표시·송신 동작을 확인합니다. [2.10.0 배포 기록](MAINTENANCE_2_10_0.md)
@@ -390,7 +392,13 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.11.0의 추적 C#은 루트·Properties 154개, Mac 34개, 공통 검사 입구 1개로 총 189개입니다. 공통 제품 원본 44개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.12.0의 추적 C#은 루트·Properties 157개, Mac 34개, 공통 검사 입구 1개로 총 192개입니다. 공통 제품 원본 46개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| 2.12.0 한도 기록에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [QuotaHistory.cs](QuotaHistory.cs) | 주기 판정, 기록 대상과 보관 기간, CSV 형식 |
+| [UsageStore.QuotaHistory.cs](UsageStore.QuotaHistory.cs) | 한도 주기 표 생성·저장·조회 및 지난 기록 정리 |
+| [QuotaHistoryTests.cs](QuotaHistoryTests.cs) | 주기 판정·SQLite 보관·CSV 합성 검사 |
 
 | P2.5에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -465,7 +473,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [AccountQuotaParsers.cs](AccountQuotaParsers.cs) | 서로 다른 공식 CLI JSON을 검증한 공통 한도로 변환 |
 | [AccountQuotaClient.cs](AccountQuotaClient.cs) | 표준 경로의 native CLI 실행, 제한시간·출력 크기·취소·응답 검증. 2.3.0의 Gemini는 agy 1.3.1 이상·2.0 미만 사전 확인 후 `/usage`, 기존 hooks·MCP 설정 격리 제한 있음 |
 | [GrokQuotaProtocol.cs](GrokQuotaProtocol.cs) | 공통 ACP v1 initialize/캐시 headless 인증/billing만 허용하는 입출력. 모델/재로그인 요청·원문 기록 없음 |
-| [AccountQuotaPolicy.cs](AccountQuotaPolicy.cs) | 기본 1시간·사용 90% 초과~100% 미만 1시간을 이유로 구분. 사용 100%의 15분·리셋 전후 5분·실패 최대 1시간, Gemini 미사용 리셋 제외·1분 이내 구간 양끝 압축 |
+| [AccountQuotaPolicy.cs](AccountQuotaPolicy.cs) | Codex·Claude의 사용량 기반 예약. 기본 1시간·소진 15분·리셋 전후 5분과 실패 재시도 |
 | [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs) | Provider별 독립 조회·재시작 캐시·예약 진단, PreviousSuccess/성공 순번/CID 전달과 판정 행 연결. 주입 시계 예외에도 Provider 게이트 반환 |
 | [AccountQuotaView.cs](AccountQuotaView.cs) | 공통 모델을 바인딩하는 한도 보기. Provider별 박스·막대·상세·내부 스크롤·상태 전환, 10초/클릭/Esc 닫힘과 박스 이탈 전 재표시 차단 |
 | [QuotaBalanceBar.cs](QuotaBalanceBar.cs) | Windows 네이티브 사용률 막대. 연한 시간층·진한 사용층·최상단 시간 경계선, 이전/경과 값의 회색과 접근성 바인딩 |
