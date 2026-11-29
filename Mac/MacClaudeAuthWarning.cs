@@ -3,7 +3,7 @@ using AppKit;
 namespace AiBurgerClock;
 
 // Mac host of the Claude CLI login-expiry warning. What counts as a warning (7 days before the stored login's end, the
-// subscription login only, once per end date), the texts and the setting keys are shared (ClaudeAuthCheck,
+// subscription login only, once per end date), the texts and the setting keys are shared (ClaudeAuth,
 // UsageStore); this class only owns what a host must: the menu item, the setting, and the hand-off to a
 // notification. Same contract as the Windows tray (TrayApplicationContext.ClaudeAuth.cs):
 //   - Default OFF, switched only by the menu item, persisted in the shared database.
@@ -21,7 +21,7 @@ internal sealed class MacClaudeAuthWarning
     private readonly Func<Task<(bool Enabled, DateTimeOffset? WarnedExpiry)>> read;
     private readonly Func<bool, Task> saveEnabled;
     private readonly Func<DateTimeOffset, Task> rememberExpiry;
-    private readonly Func<ClaudeAuthCheck?> latest;
+    private readonly Func<QuotaAuth?> latest;
     private readonly Func<bool> canShowNow;
     private readonly Action<string, string> show;
     private readonly Action deferAfterShow;
@@ -34,7 +34,7 @@ internal sealed class MacClaudeAuthWarning
     private DateTimeOffset? warnedExpiry;
 
     internal MacClaudeAuthWarning(Func<bool> isStopping, Func<Task<(bool Enabled, DateTimeOffset? WarnedExpiry)>> read,
-        Func<bool, Task> saveEnabled, Func<DateTimeOffset, Task> rememberExpiry, Func<ClaudeAuthCheck?> latest,
+        Func<bool, Task> saveEnabled, Func<DateTimeOffset, Task> rememberExpiry, Func<QuotaAuth?> latest,
         Func<bool> canShowNow, Action<string, string> show, Action deferAfterShow, Action<string, bool> feedback,
         HashSet<Task> pendingWrites, Func<DateTimeOffset>? utcNow = null)
     {
@@ -49,10 +49,10 @@ internal sealed class MacClaudeAuthWarning
         this.feedback = feedback;
         this.pendingWrites = pendingWrites;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
-        MenuItem = new NSMenuItem(ClaudeAuthCheck.MenuLabel, (_, _) => _ = ToggleAsync())
+        MenuItem = new NSMenuItem(ClaudeAuth.MenuLabel, (_, _) => _ = ToggleAsync())
         {
             Enabled = false,
-            ToolTip = $"Claude CLI 로그인 종료 상한까지 {ClaudeAuthCheck.WarningLeadDays}일 이내가 되면 로그인 주기당 한 번 알립니다."
+            ToolTip = $"Claude CLI 로그인 종료 상한까지 {ClaudeAuth.WarningLeadDays}일 이내가 되면 로그인 주기당 한 번 알립니다."
         };
     }
 
@@ -113,9 +113,9 @@ internal sealed class MacClaudeAuthWarning
     internal void TryShow()
     {
         if (isStopping() || !ready || !enabled || changing || !canShowNow()) return;
-        if (latest()?.WarningExpiry(utcNow(), warnedExpiry) is not { } candidate) return;
+        if (ClaudeAuth.WarningExpiry(latest(), utcNow(), warnedExpiry) is not { } candidate) return;
         warnedExpiry = candidate;
-        try { show(ClaudeAuthCheck.AlertTitle, ClaudeAuthCheck.ExpiringText); }
+        try { show(ClaudeAuth.AlertTitle, ClaudeAuth.ExpiringText); }
         catch (Exception) { feedback(DeliveryFailed, true); }
         deferAfterShow();
         _ = RememberAsync(candidate);
