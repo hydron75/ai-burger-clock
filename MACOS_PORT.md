@@ -3832,3 +3832,52 @@ Shared.Tests **291,793건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / �
 
 ### 수행하지 않은 검증 (0.12.0)
 버전 변경 커밋의 native smoke, 배포와 운영 앱 교체, 96절의 미확인 항목(실제 계정의 CLI 로그인 상태 조회와 Codex 표시, 만료 알림의 실제 연결, 설명창 육안 확인 등), 0.11.1로 되돌리기.
+
+## 98. 0.12.0 배포 (main `a372a65`)
+
+2026-11-29. 메인 "배포 진행" 지시에 따라 Claude Code가 Mac 0.11.1 / build 39를 **0.12.0 / build 40**으로 교체했다. 이 PR은 문서만 바꾼다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main(PR #208 병합) | `a372a654e598383a4a2d9838525b14eb6fa6aaed` |
+| PR #207 병합(Windows 2.13.0 버전) | `4e918a65f8a961a8c3778b493998f39841d3c099` |
+| PR #205 병합(로그인 상태 일반화, #206 포함) | `0ae41542b13268e9acc1c27c4f7345ae227cdce1` |
+
+- `Mac/` 트리는 #208 HEAD `6a824b0eb03a481dbedbd7aed253738838ddd8b4`와 `a372a65`가 같다(`bec43d24a123b8c4c48f49728c2db5c373bebb42`). 두 커밋의 차이는 #207이 바꾼 Windows `AiBurgerClock.csproj`뿐이다.
+- Mac에서 마지막으로 native smoke를 통과한 소스는 `c6ced508a1644f1f20fa0e5ffbd649fd0ba71c6d`(96절)이다. `c6ced50`과 `a372a65`의 차이 가운데 문서가 아닌 파일은 `AiBurgerClock.csproj`(Windows)와 `Mac/AiBurgerClock.Mac.csproj`(버전 필드)다.
+
+### 이번 번들에 실리는 변경
+97절의 "이번 번들에 실리는 변경"과 같다(로그인 상태 일반화, `codex login status` 실행). DB 저장 코드는 바뀌지 않았다.
+
+### 저장소 경로 빌드와 실행 (Claude Code 수행, 2026-11-29)
+main `a372a65`, 작업 트리 깨끗한 상태에서 AGENTS.md "Mac 배포" 절 순서로 진행했다.
+
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.11.1 / 39 앱 실행 중(PID 45448). 실행 파일·앱 DLL의 SHA-256이 95절 기록과 같음. `codesign` 통과, LaunchServices 등록 수 1 |
+| 빌드 | `bash Mac/build.sh --quit-running`(21:09:20~21:09:59 KST). `--quit-running`의 종료 요청 뒤 앱 종료 확인. Shared.Tests 291,793 PASS, 경고 0 / 오류 0, 종료 코드 0. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000 |
+| 번들 | `CFBundleShortVersionString` **0.12.0**, `CFBundleVersion` **40**, `codesign --verify --deep --strict` 통과 |
+| 실행 | `open`으로 실행(21:10:06). 프로세스 **1개**(PID 56875). 21:10:53에도 같은 PID, 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `26aced0e8ca216a0dc220b8159c75e893ab60666e398a5f4b7b47a8418b66163` |
+| SHA-256 앱 DLL | `168fd7ccaa420154b4e2d5fddaa56720219aa469e8755b80125923c4d14aff3a` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+
+native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행하지 않았다.
+
+### 사용자 확인 항목 (팝오버의 실제 화면 문구)
+상세는 한도 박스에 마우스를 올리면 나온다. Claude Code는 팝오버를 열거나 화면을 확인하지 않았다. 결과만 적고 실제 계정 값은 적지 않는다. 기대 문구는 `QuotaPanelModel`의 코드를 따른다.
+
+| 항목 | 기대 | 결과 |
+|---|---|---|
+| Claude 박스의 상세 | `Claude CLI 로그인 상태` 절(이전부터 있던 제목)과 `로그인 상태 마지막 확인` 줄 | 확인 대기 |
+| Codex 박스의 상세 | `로그인 상태` 절, `로그인 확인` 줄(인증 방식이 함께 나올 수 있음) | 확인 대기 |
+| Gemini 박스 `Gemini 앱` 부분의 상세(켠 경우) | 앱 시작 뒤 첫 조회가 끝나면 `로그인 상태` 절과 `로그인 확인` | 확인 대기 |
+| Gemini 박스 `Antigravity` 부분의 상세(켠 경우) | 위와 같음 | 확인 대기 |
+| xAI(Grok) 박스의 상세 | `로그인 상태` 절 없음 | 확인 대기 |
+
+- Gemini 앱·Antigravity의 절은 이번 실행에서 조회한 결과로만 만든다. 캐시 값만 복원한 상태에서는 절이 없고, Antigravity는 Gemini 로그인 필요나 세션 잠금 때 조회를 미룬다.
+- 정상 로그인 상태에서 `로그인 상태 확인 불가`나 `로그인 필요`가 나오면 기대와 다른 결과다.
+
+### 수행하지 않은 검증 (0.12.0 배포)
+배포 번들의 native smoke, 실제 계정의 `claude auth status`·`codex login status` 결과와 팝오버 화면(위 사용자 확인 대기), 만료 알림의 실제 연결, 실제 로그아웃·만료 상태, 운영 DB·로그 확인, 화면 잠금·디스플레이 잠자기·덮인 디스플레이에서의 미루기, 재부팅 뒤 로그인 자동 실행, 0.11.1로 되돌리기.
