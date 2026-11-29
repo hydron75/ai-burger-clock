@@ -4,6 +4,10 @@ Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰�
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../MACOS_PORT.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../MACOS_PORT.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../MACOS_PORT.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../MACOS_PORT.md#21-012-실제-mac-release-빌드-성공), [native 검사](../MACOS_PORT.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../MACOS_PORT.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
 
+## 0.12.0: 로그인 상태 표시 확대
+
+공통 원본의 로그인 상태 일반화(PR #205)와 Mac 호스트(PR #206)를 싣는 버전입니다. Codex·Gemini 앱·Antigravity 박스 상세에 `로그인 상태` 절이 생깁니다. Codex는 앱이 `codex login status`를 시작할 때, 6시간마다, 수동 Refresh 때, 한도 조회가 실패하거나 회복할 때 실행해 확인하고, Gemini 앱·Antigravity는 마지막 조회 결과로 판단합니다. Claude 로그인 만료 알림은 그대로입니다. 기록: [MACOS_PORT 96절](../MACOS_PORT.md#96-로그인-상태-일반화p3-pr-205의-mac-호스트), [97절](../MACOS_PORT.md#97-0120-정리-로그인-상태-일반화)
+
 ## 0.11.1: 조회 간격 30분 고정
 
 공통 원본(PR #197)이 xAI·Gemini 앱·Antigravity 한도를 사용률·리셋 시각과 관계없이 성공·실패 모두 30분 뒤에 다시 조회합니다. Antigravity의 Refresh 최소 10분 간격과 xAI의 리셋 구간·최소 10분 간격은 없앴습니다. Gemini 앱과 Antigravity는 로그인 필요 상태에서 자동 조회를 멈춥니다. Codex·Claude는 그대로입니다. 아래 0.11.0 이하 버전 절의 `1시간`·`15분`·`최소 10분`은 그 버전 기준입니다. 기록: [MACOS_PORT 93절](../MACOS_PORT.md#93-조회-간격-30분-고정pr-197의-mac-확인), [94절](../MACOS_PORT.md#94-0111-정리-조회-간격-30분-고정)
