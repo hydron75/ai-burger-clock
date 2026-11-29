@@ -3707,3 +3707,55 @@ Shared.Tests **291,705건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / �
 
 ### 수행하지 않은 검증 (0.11.1)
 버전 변경 커밋의 native smoke, 배포와 운영 앱 교체, 배포 번들 smoke, 실제 계정의 30분 자동 조회·Antigravity 연속 수동 Refresh, 30분 주기에서 Antigravity 읽기 창의 화면 영향, 0.11.0으로 되돌리기.
+
+## 95. 0.11.1 배포 (main `c827795`)
+
+2026-11-29. 메인 "배포 진행" 지시에 따라 Claude Code가 Mac 0.11.0 / build 38을 **0.11.1 / build 39**로 교체했다. 이 PR은 문서만 바꾼다. 94절은 배포를 그 절에 이어 쓴다고 적었으나, 메인이 새 절로 기록하라고 지시해 여기에 쓴다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main(PR #202 병합) | `c827795326f844b9503a7c3c29696b447eb4a409` |
+| PR #201 병합(한도 주기 기록, 공통 원본) | `068c0862f71eb6f58caa574c2d38b58f1afa5093` |
+| PR #200 병합(Mac 0.11.1 버전) | `62a873fc24c0cd81bcc0f2d4575fee40fdafa64a` |
+
+- `Mac/` 트리는 `62a873f`와 `c827795`가 같다(`e8892628bd1c991f0f2f0654c885ae755d27ba91`).
+- `62a873f` 뒤에 들어온 공통 원본 변경은 #201이다. #202는 Windows `AiBurgerClock.csproj`의 버전(2.12.0)만 바꿨다.
+- #201의 Mac 빌드·공통 검사는 병합 전 HEAD `581c9a20e2716758bc1cd87c4aefb5245864ee4d`에서 했다(#201 코멘트). 그 HEAD와 `c827795`의 파일 차이는 `AiBurgerClock.csproj`뿐이다.
+- **native smoke를 통과한 코드와 다르다.** Mac에서 마지막으로 smoke를 통과한 커밋은 `f45794e7168f5a11b39a516cb40ddae51d9b0586`(93절)이다. 그 뒤 Mac 앱이 컴파일하는 입력에서 바뀐 것은 `AccountQuotaMonitor.cs`, `AntigravityUsagePage.cs`, `QuotaSources.cs`, `UsageStore.cs`, `Shared/SharedSources.props`, 새 파일 `QuotaHistory.cs`·`UsageStore.QuotaHistory.cs`(#201), `Mac/AiBurgerClock.Mac.csproj`의 버전 필드다. #201이 들어간 코드의 Mac native smoke는 어느 커밋에서도 실행하지 않았다.
+
+### 이번 번들에 실리는 변경
+- xAI·Gemini 앱·Antigravity의 조회 간격 30분 고정(93·94절).
+- #201의 공통 원본이 함께 컴파일된다. **한도 주기 기록과 CSV 내보내기는 Windows에만 있으므로 Mac의 확인 대상이 아니다.** Mac은 기록기를 주입하지 않는다. 기록기가 없으면 `QuotaCycles` 테이블이 생기지 않는 것은 #201의 코드와 공통 검사(합성 Codex 조회)로 확인했고, 운영 DB는 조회하지 않았다.
+
+### 저장소 경로 빌드와 실행 (Claude Code 수행, 2026-11-29)
+main `c827795`, 작업 트리 깨끗한 상태에서 AGENTS.md "Mac 배포" 절 순서로 진행했다.
+
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.11.0 / 38 앱 실행 중(PID 70480). 실행 파일·앱 DLL의 SHA-256이 92절 기록과 같음. `codesign` 통과, LaunchServices 등록 수 1 |
+| 빌드 | `bash Mac/build.sh --quit-running`(19:32:05~19:32:49 KST). `--quit-running`의 종료 요청 뒤 앱 종료 확인. Shared.Tests 291,756 PASS(94절의 291,705건에 한도 주기 기록 51건 추가), 경고 0 / 오류 0, 종료 코드 0. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000 |
+| 번들 | `CFBundleShortVersionString` **0.11.1**, `CFBundleVersion` **39**, `codesign --verify --deep --strict` 통과 |
+| 실행 | `open`으로 실행(19:32:54). 프로세스 **1개**(PID 45448). 19:34:10에도 같은 PID, 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `3f2ba1f47bd36a4056f2b00c727b46aadb2d87e51305fcfbca15cc580dba6947` |
+| SHA-256 앱 DLL | `f2345c4d5f178433c8451ab1a059abb0d4a8b40e3065b4f38210dcc501bc1eda` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+
+native `--smoke-test`는 배포에서 실행하지 않았다.
+
+### 사용자 확인 항목 (팝오버의 실제 화면 문구, 아직 확인 전)
+Claude Code는 팝오버를 열거나 화면을 확인하지 않았다. 상세는 한도 박스에 마우스를 올리면 나온다. 결과만 적고 실제 계정 값은 적지 않는다.
+
+| 항목 | 기대 | 결과 |
+|---|---|---|
+| xAI(Grok) 박스의 상세 | `자동 30분 · 수동 Refresh · 실패 시 30분 뒤 다시 조회` | 미확인 |
+| Gemini 박스 `Gemini 앱` 부분의 상세(켠 경우) | 같은 문구 | 미확인 |
+| Gemini 박스 `Antigravity` 부분의 상세(켠 경우) | 같은 문구 | 미확인 |
+| Codex·Claude 박스의 상세 | 이전과 같은 사용량 기준 문구(`기본 1시간` 등) | 미확인 |
+| 팝오버의 한도 박스 표시 | 이전처럼 표시 | 미확인 |
+
+### P2.5 관찰
+94절은 관찰 결과를 배포 기록에 적는다고 했으나, 이번 배포 지시에는 관찰 결과가 없어 적지 않는다. 92절의 미확인 항목(잠금·잠자기·덮인 디스플레이에서의 미루기, 1시간 자동 조회) 가운데 관찰 기간에 확인된 것도 전달받지 않았다.
+
+### 수행하지 않은 검증 (0.11.1 배포)
+배포 번들의 native smoke, #201이 들어간 코드의 Mac native smoke, 위 팝오버 화면 확인, 실제 계정의 30분 자동 조회·Antigravity 연속 수동 Refresh, 30분 주기에서 Antigravity 읽기 창의 화면 영향, 운영 DB·로그 확인, 재부팅 뒤 로그인 자동 실행, 0.11.0으로 되돌리기.
