@@ -14,7 +14,8 @@ internal sealed partial class QuotaP0Harness : IDisposable
     internal static readonly GeminiUsagePageLoad WebOk = new(GeminiUsagePage.Url, GeminiUsagePageTests.English);
     internal static readonly GeminiUsagePageLoad WebChanged = new(GeminiUsagePage.Url, null);
     internal static readonly GeminiUsagePageLoad WebSignedOut = new("https://gemini.google.com/app", null);
-    internal static readonly ClaudeAuthStatus SignedIn = new(ClaudeAuthOutcome.SignedIn, "claude.ai");
+    internal static readonly QuotaAuth SignedIn = new(QuotaAuthStatus.SignedIn, Epoch, "claude.ai");
+    internal static readonly QuotaAuth Unknown = new(QuotaAuthStatus.Unknown, Epoch);
     internal static readonly string LegacyGeminiKey = "AccountQuota.v1.Gemini";
     internal static readonly string WebGeminiKey = "AccountQuota.v1.GeminiWeb";
 
@@ -42,11 +43,13 @@ internal sealed partial class QuotaP0Harness : IDisposable
 
     internal Func<QuotaProvider, CancellationToken, Task<QuotaReading>>? CliRead { get; set; }
     internal Func<CancellationToken, Task<GeminiUsagePageLoad>> WebRead { get; set; } = _ => Task.FromResult(WebOk);
-    internal Func<CancellationToken, Task<ClaudeAuthStatus>> AuthRead { get; set; } = _ => Task.FromResult(SignedIn);
+    internal Func<CancellationToken, Task<QuotaAuth>> AuthRead { get; set; } = _ => Task.FromResult(SignedIn);
     internal int CliCalls(QuotaProvider provider) => cli.Calls(provider);
     internal int WebCalls => Volatile.Read(ref web.Calls);
     internal int AuthCalls => cli is CliWithAuth auth ? Volatile.Read(ref auth.AuthCalls) : 0;
-    internal ClaudeAuthCheck? Auth => monitor.LatestClaudeAuth;
+    internal (QuotaAuth Status, DateTimeOffset CheckedAtUtc)? Auth =>
+        monitor.LatestAuth(QuotaProvider.Claude) is { } auth
+            ? (auth with { CheckedAtUtc = Epoch }, auth.CheckedAtUtc) : null;
 
     internal readonly record struct StateView(IReadOnlyList<QuotaWindow> Rows, DateTimeOffset? Attempted,
         DateTimeOffset? LastSuccess, DateTimeOffset? NextCheck, bool ReadingNow, bool Previous, long Continuity,
@@ -113,9 +116,9 @@ internal sealed partial class QuotaP0Harness : IDisposable
             ? new(provider, [new("grok:weekly-credits", "주간 크레딧", used, reset, 10080)])
             : new(provider, [new("fixture:session", "5시간", used, reset, 300)]);
 
-    internal static ClaudeAuthStatus ParseAuth(int exitCode, string json) => ClaudeAuthStatus.Parse(exitCode, json);
+    internal static QuotaAuth ParseAuth(int exitCode, string json) => ClaudeAuth.Parse(exitCode, json, Epoch);
     internal static bool AuthDue(DateTimeOffset now, DateTimeOffset? last, bool afterFailure) =>
-        ClaudeAuthCheck.IsDue(now, last, afterFailure);
+        AccountQuotaMonitor.AuthIsDue(now, last, afterFailure);
 
     internal Task SeedCliCacheAsync(QuotaProvider provider, double used, DateTimeOffset successfulAt) =>
         store!.SaveQuotaAsync(new(1, Reading(provider, used), successfulAt, []));
@@ -189,10 +192,11 @@ internal sealed partial class QuotaP0Harness : IDisposable
         }
     }
 
-    private sealed class CliWithAuth(QuotaP0Harness owner) : Cli(owner), IClaudeAuthClient
+    private sealed class CliWithAuth(QuotaP0Harness owner) : Cli(owner), IAccountQuotaClient, IQuotaAuthProbe
     {
         internal int AuthCalls;
-        public Task<ClaudeAuthStatus> ReadClaudeAuthAsync(CancellationToken cancellationToken)
+        public IQuotaAuthProbe? AuthProbe(QuotaProvider provider) => provider == QuotaProvider.Claude ? this : null;
+        public Task<QuotaAuth> ProbeAsync(DateTimeOffset startedAtUtc, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref AuthCalls);
             return Owner.AuthRead(cancellationToken);

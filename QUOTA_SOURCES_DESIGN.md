@@ -187,12 +187,13 @@ internal interface IQuotaAuthProbe
 ```
 
 - **확인 경로:** 공식 읽기 전용 명령만 쓴다. 인증 파일, 키체인, 쿠키는 읽지 않는다.
-  - Claude: `claude auth status`(#171). `ClaudeAuthStatus`와 `ClaudeAuthCheck`를 이 형식으로 옮긴다.
-  - Gemini 웹: 확인 명령이 없다. 조회 결과가 곧 로그인 증거다.
-  - Codex·Grok: 공식 상태 명령이 있는지와 출력 형식이 미확인이다. P3에서 조사하고, 공식이며 읽기 전용이고 모델 호출이 없을 때만 붙인다.
+  - Claude는 `claude auth status`(#171)를 실행하고 기존 로그인 판정과 종료 상한을 `QuotaAuth`에 담는다.
+  - Codex는 `codex login status`를 실행한다. 종료 코드와 표준 오류의 허용 목록이 함께 맞을 때만 판정한다. 종료 상한은 제공되지 않는다. 근거는 8절 참고.
+  - Gemini 앱·Antigravity는 별도 프로브 없이 현재 모드의 마지막 실시간 조회를 근거로 성공은 `SignedIn`, 로그인 필요는 `SignedOut`, 그 밖의 실패는 `Unknown`으로 본다.
+  - Grok CLI 1.0.92에는 상태 명령이 없어 프로브를 등록하지 않는다.
 - **확인 일정:** 3.2의 계약(시점, 버림과 우선순위, 회복 확인, 확인 시각)을 조회원 단위로 일반화한다. 일정은 조회 루프와 별개의 경량 루프로 돌고, 조회 게이트를 쓰지 않는다.
 - **표시와 알림:**
-  - 박스 상세에 "로그인 상태" 절을 둔다. 종료 상한이 있으면 7일 전부터 "로그인 만료 임박" 경고 줄을 보인다.
+  - 공통 모델이 박스 상세에 "로그인 상태" 절을 표시한다. xAI의 `Unknown` 상태에서는 절을 숨긴다. Claude 구독 로그인의 종료 상한이 있으면 7일 전부터 "로그인 만료 임박" 경고 줄을 보인다.
   - 알림 설정 키(`ClaudeAuthExpiryNotificationsEnabled`, `ClaudeAuthWarnedExpiryUtc`)는 유지한다. 종료 시점을 주는 Provider가 늘면 Provider별 기록 키를 추가한다.
 
 ### 4.3 조회원 인터페이스
@@ -526,7 +527,7 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 | P1 | **실패 분류.** `QuotaFailure`와 4.1 분류표, `QuotaState.Failure`, 문구를 공통 모델로 이동, "결과 없음" 문구 수정, agy 분기 삭제. 로그인 필요 표시는 기존 Claude 확인 결과에 따르는 규칙을 그대로 쓴다(`QuotaState.ClaudeAuth` 유지) | 실패 문구가 원인별로 구분됨 | Windows·Mac |
 | P2 | **조회원 인터페이스와 공통 루프.** `IQuotaSource`, 어댑터, 주기 정책, `SetMode`, `RequestSourceRefresh`, `ClearCacheAsync`, 호환 팩토리, `IsQueryEnabled` 대체, Gemini 전용 루프·상태 필드 제거, 호스트의 Gemini 메뉴 연결 변경, 기존 검사·smoke의 호출부 이전(건수 증감 기록). **Claude 로그인 확인 루프와 `LatestClaudeAuth`, `QuotaState.ClaudeAuth`는 그대로 둔다** | 없음(P0 검사 그대로 통과) | Windows·Mac(회귀만 관찰) |
 | P2.5 | **Antigravity 웹 조회원(4.7).** P2가 운영에서 3일 이상 회귀 없이 돈 뒤 시작한다. 공통 파서·조회원·표시, 두 호스트의 리더·메뉴·로그아웃 연동. 송신 제외. P3와 순서는 준비된 쪽이 먼저지만, 같은 배포에 묶지 않는다 | 켜면 Gemini 박스가 네 줄 | Windows·Mac |
-| P3 | **로그인 상태 일반화.** P2가 운영에서 3일 이상 회귀 없이 돈 뒤 시작한다. `QuotaAuth`, `IQuotaAuthProbe`, Claude 확인 이전, `LatestAuth`, 호스트 알림의 API 변경, Gemini 웹 로그인 상태 연결, Codex·Grok 공식 상태 명령 조사(있을 때만 추가), 박스 상세 "로그인 상태" 절 공통화 | Gemini와 조사 결과에 따라 Codex·xAI에도 로그인 상태 표시 | Windows·Mac |
+| P3 | **로그인 상태 일반화.** Claude·Codex에 공통 경량 확인 루프를 적용한다. Gemini 앱·Antigravity는 마지막 실시간 조회에서 판정한다. `LatestAuth`와 공통 상세 표시를 적용하고, Claude 알림 방식과 모바일 송신 계약을 유지한다. | Codex·Gemini 앱·Antigravity 상세에 로그인 상태 표시 | Windows·Mac |
 | P4 | **송신 일반화.** `Traits.Export` 기반 송신, Antigravity 줄 송신, Antigravity 다섯 번째 박스 분리(두 부분 Gemini 박스 정리), (선택) v2에 실패 종류 선택 필드 추가. 사이트가 허용 목록 밖 필드를 지우므로 **사이트를 먼저 배포하고 앱을 그다음 배포한다** | Windows·Mac·사이트에서 Antigravity를 별도 박스로 표시, 사이트에 로그인 필요 표시(선택 시) | 사이트 → Windows·Mac |
 
 - **통과 기준:**
@@ -550,7 +551,8 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 
 ## 8. 미확인·조사 항목
 
-- Codex CLI와 Grok CLI의 공식 로그인 상태 명령, 그리고 출력 형식(P3 조사).
+- **P3 조사 결과.** Mac mini의 Codex CLI 0.172.0에서 ChatGPT 로그인 상태는 종료 코드 0과 `Logged in using ChatGPT`가 확인됐다. 공식 `run_login_status`는 로그아웃일 때 `Not logged in`과 코드 1을, API 키 설정 상태에서는 마스킹된 안내 두 줄과 코드 0을 표준 오류에 출력한다. 마스킹된 값은 저장하지 않는다. 상태 확인 오류도 코드 1이므로 출력과 종료 코드가 모두 일치해야 한다. API 키 상태는 설정 유무이며 서버에서의 인증 성공을 뜻하지 않는다. 만료 시각은 이 명령의 출력에 없다. [공식 Codex 0.172.0 소스의 상태 명령](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/cli/src/login.rs) · [공식 CLI 명령 안내](https://developers.openai.com/codex/cli/reference/)
+- Grok CLI 1.0.92에는 확인에 사용할 공식 로그인 상태 명령이 없다. 이후 버전에서 공식 읽기 전용 상태 명령이 추가되면 재검토한다.
 - Claude CLI가 로그인 만료 상태에서 `-p /usage`에 내는 응답 형태. 다음 실제 만료 때 형식만(값 없이) 기록한다. 이를 근거로 `claude.no-usage-report` 등을 `LoginRequired`로 바로 분류할 수 있는지 판단한다.
 - Gemini 웹 세션의 실제 유지 기간(관찰 중).
 - Antigravity Models 화면의 남은 비율 100%·0% 문구, 단수형(`1 day`, `1 hour`), 영어 외 표시 언어. 실제로 나타나면 형식만(값 없이) 기록한다.

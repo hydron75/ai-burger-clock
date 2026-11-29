@@ -24,13 +24,15 @@ internal sealed record QuotaPresentationPolicy(
 internal sealed record QuotaSourceTraits(IQuotaSchedule Schedule, TimeSpan? Timeout, bool EmitsObservations,
     bool DueCheckBeforeRead, bool StickyManualRefresh, bool RefreshOnRecovery,
     QuotaPresentationPolicy Presentation, QuotaExportMode Export,
-    bool CancelLifetimeAsynchronously = false, bool CanSetMode = false, QuotaProvider? DependsOn = null);
+    bool CancelLifetimeAsynchronously = false, bool CanSetMode = false, QuotaProvider? DependsOn = null,
+    bool AuthFromRead = false);
 
 internal interface IQuotaSource
 {
     QuotaProvider Provider { get; }
     QuotaSourceTraits Traits { get; }
     IQuotaCacheAdapter Cache { get; }
+    IQuotaAuthProbe? Auth => null;
     QuotaReadiness CheckReadiness() => QuotaReadiness.Ready;
     // The web parser needs the injected clock at response time, after WebView navigation.
     Task<QuotaReadResult> ReadAsync(Func<DateTimeOffset> utcNow, TimeZoneInfo zone, CancellationToken cancellationToken);
@@ -92,6 +94,7 @@ internal sealed class CliQuotaSource(QuotaProvider provider, IAccountQuotaClient
     internal const int XaiPollMinutes = 30;
     public QuotaProvider Provider { get; } = provider;
     public IQuotaCacheAdapter Cache { get; } = QuotaCacheAdapter.ForCli(store, provider);
+    public IQuotaAuthProbe? Auth { get; } = client.AuthProbe(provider);
     public QuotaSourceTraits Traits { get; } = new(
         provider == QuotaProvider.Xai
             ? new FixedSchedule(TimeSpan.FromMinutes(XaiPollMinutes), stopOnLoginRequired: false)
@@ -114,7 +117,8 @@ internal sealed class GeminiWebQuotaSource(IGeminiUsagePageReader reader, UsageS
     public IQuotaCacheAdapter Cache { get; } = QuotaCacheAdapter.ForGeminiWeb(store);
     public QuotaSourceTraits Traits { get; } = new(new FixedSchedule(TimeSpan.FromMinutes(GeminiUsagePage.PollMinutes), stopOnLoginRequired: true),
         Timeout: null, EmitsObservations: false, DueCheckBeforeRead: true, StickyManualRefresh: true, RefreshOnRecovery: false,
-        QuotaPresentationPolicy.GeminiWeb, QuotaExportMode.OnChange, CancelLifetimeAsynchronously: true, CanSetMode: true);
+        QuotaPresentationPolicy.GeminiWeb, QuotaExportMode.OnChange, CancelLifetimeAsynchronously: true, CanSetMode: true,
+        AuthFromRead: true);
 
     public async Task<QuotaReadResult> ReadAsync(Func<DateTimeOffset> utcNow, TimeZoneInfo zone, CancellationToken cancellationToken)
     {
@@ -141,7 +145,7 @@ internal sealed class AntigravityWebQuotaSource(IAntigravityUsagePageReader read
         new FixedSchedule(TimeSpan.FromMinutes(AntigravityUsagePage.PollMinutes), stopOnLoginRequired: true),
         Timeout: null, EmitsObservations: false, DueCheckBeforeRead: true, StickyManualRefresh: true, RefreshOnRecovery: false,
         QuotaPresentationPolicy.AntigravityWeb, QuotaExportMode.None,
-        CancelLifetimeAsynchronously: true, CanSetMode: true, DependsOn: QuotaProvider.Gemini);
+        CancelLifetimeAsynchronously: true, CanSetMode: true, DependsOn: QuotaProvider.Gemini, AuthFromRead: true);
 
     public QuotaReadiness CheckReadiness() => hostReadiness?.Invoke() ?? QuotaReadiness.Ready;
 

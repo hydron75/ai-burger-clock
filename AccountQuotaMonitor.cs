@@ -5,7 +5,7 @@ namespace AiBurgerClock;
 internal sealed record QuotaState(QuotaProvider Provider, QuotaReading? Reading = null,
     DateTimeOffset? CheckedAtUtc = null, DateTimeOffset? LastSuccessfulCheckUtc = null,
     DateTimeOffset? NextCheckUtc = null, bool IsRefreshing = false, bool IsPrevious = false,
-    string CacheError = "", long ContinuityId = 0, ClaudeAuthCheck? ClaudeAuth = null,
+    string CacheError = "", long ContinuityId = 0, QuotaAuth? Auth = null,
     QuotaFailure? Failure = null, QuotaPresentationPolicy? Presentation = null,
     QuotaSourceMode Mode = QuotaSourceMode.Active, bool HasResultSinceModeChange = false);
 
@@ -19,6 +19,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
     private sealed class SourceRun(IQuotaSource source, QuotaSourceMode mode)
     {
         internal readonly IQuotaSource Source = source;
+        internal readonly AuthRun? Auth = source.Auth is { } probe ? new(probe) : null;
         internal QuotaState State = InitialState(source,
             source is UnavailableQuotaSource ? QuotaSourceMode.Unavailable : mode);
         internal readonly SemaphoreSlim Wake = new(0, 1);
@@ -56,16 +57,15 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         IGeminiUsagePageReader? geminiWebReader = null, bool geminiWebEnabled = false, TimeZoneInfo? geminiWebTimeZone = null,
         IQuotaHistoryRecorder? historyRecorder = null)
         : this(CreateSources(client, store, geminiWebReader, geminiWebEnabled), store, utcNow, diagnosticLog,
-            earlyResetDiagnosticLog, client as IClaudeAuthClient, geminiWebTimeZone, historyRecorder)
+            earlyResetDiagnosticLog, geminiWebTimeZone, historyRecorder)
     { }
 
     internal AccountQuotaMonitor(IEnumerable<(IQuotaSource Source, QuotaSourceMode Mode)> registration, UsageStore? store = null,
         Func<DateTimeOffset>? utcNow = null, QuotaPollingDiagnosticLog? diagnosticLog = null,
-        QuotaEarlyResetDiagnosticLog? earlyResetDiagnosticLog = null, IClaudeAuthClient? claudeAuthClient = null,
-        TimeZoneInfo? zone = null, IQuotaHistoryRecorder? historyRecorder = null)
+        QuotaEarlyResetDiagnosticLog? earlyResetDiagnosticLog = null, TimeZoneInfo? zone = null,
+        IQuotaHistoryRecorder? historyRecorder = null)
     {
         sources = registration.ToDictionary(item => item.Source.Provider, item => new SourceRun(item.Source, item.Mode));
-        this.claudeAuthClient = claudeAuthClient;
         this.historyRecorder = historyRecorder;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.zone = zone ?? TimeZoneInfo.Local;
@@ -108,11 +108,16 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         lock (sync)
         {
             var now = utcNow();
-            return QuotaProviders.All.Where(sources.ContainsKey).Select(provider => sources[provider].State).Select(s => s with
+            return QuotaProviders.All.Where(sources.ContainsKey).Select(provider =>
             {
-                IsPrevious = s.IsPrevious || (s.NextCheckUtc is { } next && now > next.AddMinutes(5)) ||
-                    (s.LastSuccessfulCheckUtc is { } success && now < success.AddMinutes(-5)),
-                ClaudeAuth = s.Provider == QuotaProvider.Claude ? LatestClaudeAuth : null
+                var entry = sources[provider];
+                var state = entry.State;
+                return state with
+                {
+                    IsPrevious = state.IsPrevious || (state.NextCheckUtc is { } next && now > next.AddMinutes(5)) ||
+                        (state.LastSuccessfulCheckUtc is { } success && now < success.AddMinutes(-5)),
+                    Auth = entry.Auth?.Latest ?? state.Auth
+                };
             }).ToArray();
         }
     }
@@ -124,7 +129,8 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             if (disposed) return;
             runner ??= Task.WhenAll(sources.Values.Where(entry => entry.State.Mode != QuotaSourceMode.Unavailable)
                 .Select(entry => Task.Run(() => RunAsync(entry)))
-                .Concat(claudeAuthClient is null ? [] : [Task.Run(RunClaudeAuthAsync)]));
+                .Concat(sources.Values.Where(entry => entry.Auth is not null)
+                    .Select(entry => Task.Run(() => RunAuthAsync(entry.Auth!)))));
         }
     }
 
@@ -133,11 +139,13 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         lock (sync)
         {
             if (disposed || lifetime.IsCancellationRequested) return;
-            if (!queueWhileRefreshing) QueueClaudeAuthCheck(ClaudeAuthRequest.Immediate);
             foreach (var entry in sources.Values)
+            {
+                if (!queueWhileRefreshing && entry.Auth is { } auth) QueueAuthCheck(auth, AuthRequest.Immediate);
                 if (entry.State.Mode == QuotaSourceMode.Active && entry.Source.Traits.RefreshOnRecovery &&
                     (queueWhileRefreshing || !entry.State.IsRefreshing))
                     Signal(entry);
+            }
         }
     }
 
@@ -322,7 +330,9 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                     Reading = known, CheckedAtUtc = now,
                     LastSuccessfulCheckUtc = clear ? null : reading is not null ? now : old.LastSuccessfulCheckUtc,
                     NextCheckUtc = plan?.NextCheckUtc, IsPrevious = reading is null && (traits.EmitsObservations || known is not null),
-                    Failure = failure, HasResultSinceModeChange = true
+                    Failure = failure, HasResultSinceModeChange = true,
+                    Auth = traits.AuthFromRead ? new(reading is not null ? QuotaAuthStatus.SignedIn :
+                        failure?.Kind == QuotaFailureKind.LoginRequired ? QuotaAuthStatus.SignedOut : QuotaAuthStatus.Unknown, now) : null
                 };
                 if (traits.EmitsObservations && plan is not null)
                     diagnostic = new(provider.ToString(), attempted, now, plan.NextCheckUtc, plan.Reason.ToString(),
@@ -373,8 +383,8 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             finally
             {
                 entry.Gate.Release();
-                if (provider == QuotaProvider.Claude && readStarted && !linked.IsCancellationRequested)
-                    RequestClaudeAuthAfterQuota(publish ? observation : null);
+                if (entry.Auth is { } auth && readStarted && !linked.IsCancellationRequested)
+                    RequestAuthAfterQuota(auth, publish ? observation : null);
                 if (started || traits.EmitsObservations) RaiseChanged();
             }
             if (historyWrite is not null) await historyWrite.ConfigureAwait(false);

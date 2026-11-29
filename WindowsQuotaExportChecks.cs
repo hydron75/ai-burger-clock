@@ -160,9 +160,23 @@ internal static class WindowsQuotaExportChecks
         {
             await f.Service.Initialization;
             Check(f.Http.Count == 0, "enabled startup itself sends nothing");
-            f.States = f.States.Select(state => state.Provider == QuotaProvider.Claude
-                ? state with { ClaudeAuth = new(new(ClaudeAuthOutcome.SignedIn, "claude.ai", f.Time.GetUtcNow().AddDays(6)), f.Time.GetUtcNow()) }
-                : state).ToArray();
+            var withoutAuth = f.States;
+            var checkedAt = f.Time.GetUtcNow();
+            f.States = f.States.Select(state => state with
+            {
+                Auth = state.Provider switch
+                {
+                    QuotaProvider.Codex => new(QuotaAuthStatus.SignedIn, checkedAt, "chatgpt"),
+                    QuotaProvider.Claude => new(QuotaAuthStatus.SignedIn, checkedAt, "claude.ai", checkedAt.AddDays(6)),
+                    QuotaProvider.Gemini => new(QuotaAuthStatus.SignedOut, checkedAt),
+                    _ => null
+                }
+            }).ToArray();
+            var settings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
+                "00000000-0000-0000-0000-000000000001", 1);
+            Check(WindowsQuotaExportSnapshot.Serialize(withoutAuth, settings, checkedAt, "0.0.0-synthetic").SequenceEqual(
+                WindowsQuotaExportSnapshot.Serialize(f.States, settings, checkedAt, "0.0.0-synthetic")),
+                "auth evidence does not change any export bytes");
             f.Service.Completed(f.States); await f.Service.WaitForIdleAsync();
             Check(f.Http.Count == 1 && f.Service.Status.LastSuccessUtc == f.Time.GetUtcNow(), "successful completed read is sent");
             using var doc = Body(f.Http.Last); var root = doc.RootElement;

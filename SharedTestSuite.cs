@@ -42,6 +42,7 @@ internal static class SharedTestSuite
             Report("Grok weekly credits/ACP/scheduling/alerts/cache (synthetic)", await GrokQuotaTests.RunAsync(directory));
             Report("quota monitor/restart/cancellation (fake CLI)", await AccountQuotaMonitorTests.RunAsync());
             Report("Claude CLI auth status/polling/expiry/privacy (synthetic)", await ClaudeAuthTests.RunAsync(directory));
+            Report("shared quota auth and Codex status (synthetic)", await QuotaAuthTests.RunAsync());
             Report("quota sources P0 characterization (synthetic)", await QuotaP0CharacterizationTests.RunAsync(directory));
             Report("quota typed failures and shared presentation (synthetic)", await QuotaFailureTests.RunAsync(directory));
             Report("quota source registration and cache guards (synthetic)", await QuotaSourceContractTests.RunAsync(directory));

@@ -17,13 +17,14 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 
 ~~~powershell
 .\build.ps1            # Release 빌드 + --self-test
-.\build.ps1 -Publish   # 위 과정 + dist\win-x64\AI Burger Clock.exe 단일 EXE
+.\build.ps1 -Publish   # 승인된 배포 준비에서만 사용
 ~~~
 
 - `dotnet build`와 `dotnet publish`에 모두 `-warnaserror`를 붙입니다. 경고 하나도 빌드 실패입니다.
 - 빌드 뒤 결과 EXE로 `--self-test`를 실행합니다. 출력은 `artifacts\self-test.txt`, 오류는 `artifacts\self-test-errors.txt`에 남고, 종료 코드가 0이 아니면 실패합니다.
 - WinExe는 `$LASTEXITCODE`가 신뢰할 수 없으므로 `Start-Process -Wait -PassThru`로 실제 프로세스의 `ExitCode`를 봅니다.
-- `-Publish`는 `dist`의 EXE를 덮어씁니다. 실행 중인 앱을 먼저 종료합니다.
+- PR 검증에는 `build.ps1`을 `-Publish` 없이 실행합니다. `-Publish`는 `dist\win-x64`의 EXE를 교체할 수 있으므로 승인된 배포 준비에서만 사용합니다.
+- PR 검증 중에는 운영 앱을 종료하거나 재실행하지 않습니다. 운영 앱 때문에 `--smoke-test`가 거부되면 중단하고 사유를 보고합니다.
 - `bin/`, `obj/`, `dist/`, `artifacts/`, `*.db`는 `.gitignore` 대상입니다. 커밋하지 않습니다.
 - **Mac 빌드:** 저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다. 같은 bundle(`Mac/bin/Release/…`)로 실행 중인 앱의 디스크 번들이 덮어써집니다. Mac 컴파일·빌드·`--smoke-test` 확인은 임시 사본(`git worktree`·`rsync`)에서 `Mac/build.sh`로 하고, 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `Mac/build.sh`(실행 중이면 `--quit-running`)로 빌드합니다. 자세한 내용은 [Mac/README](Mac/README.md)의 "실행 중인 앱이 있을 때"를 봅니다.
 - **Mac smoke 실행 횟수(2026-10-22):** `--smoke-test`는 상태 항목·팝오버·통계 창을 열어 사용자의 화면에 나타납니다. 전체 화면 앱 위에서 반복하면 메뉴바 표시가 남아 로그아웃으로만 풀린 적이 있습니다([MACOS_PORT 39절](MACOS_PORT.md#39-메뉴바-강제-표시-증상-원인-미확정-재부팅-후-해소)). 한 작업에서 마지막 확인 1~2회만 실행하고, 반복 디버깅은 Shared.Tests·컴파일처럼 앱을 띄우지 않는 검사로 합니다.

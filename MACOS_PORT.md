@@ -3769,3 +3769,41 @@ native `--smoke-test`는 메인 판단으로 생략했다. 이유: Mac은 기록
 
 ### 수행하지 않은 검증 (0.11.1 배포)
 배포 번들의 native smoke와 #201이 들어간 코드의 Mac native smoke(메인 판단으로 생략), 화면 잠금·디스플레이 잠자기·덮인 디스플레이에서의 미루기, 실제 계정의 30분 자동 조회·Antigravity 연속 수동 Refresh, 30분 주기에서 Antigravity 읽기 창의 화면 영향, 운영 DB·로그 확인, 재부팅 뒤 로그인 자동 실행, 0.11.0으로 되돌리기.
+
+## 96. 로그인 상태 일반화(P3, PR #205)의 Mac 호스트
+
+2026-11-29. 기준은 #205의 브랜치 `codex/quota-sources-p3` HEAD `9d465c4c36608ac19e18915138265f7a891e5f78`이다. 처음 지시에 적힌 `9789d4c803dba6d2d9d8f10f5f6616ccc355ebb7` 뒤에 `AGENTS.md`만 바꾼 커밋 하나가 붙었다. 이 PR(Mac 파일·이 기록)의 base는 #205의 브랜치다. 버전은 올리지 않았다(0.11.1 / 39 그대로). 공통 원본과 Windows 파일은 고치지 않았다.
+
+### 동작
+- **만료 알림(`MacClaudeAuthWarning`):** `LatestAuth(QuotaProvider.Claude)`의 값을 공통 `ClaudeAuth.WarningExpiry`로 판정한다. 7일 조건, 종료 시점당 1회, 설정 키, 메뉴 항목·문구, 다른 알림 뒤 대기는 그대로다.
+- **monitor 생성:** `claudeAuthClient` 인자를 지웠다. 로그인 확인은 공통 조회원이 `AccountQuotaClient.AuthProbe`로 가진다. 따라서 이 코드를 배포하면 Mac 앱도 `codex login status`를 실행한다(공통 일정: 시작, 6시간, 수동 Refresh, 한도 조회 실패·회복). 실행 경로 구성은 한도 조회와 같은 공통 코드(`PrepareMacPath`)다.
+- **팝오버:** 박스 상세는 공통 모델의 문자열을 그대로 쓰므로 표시 코드는 바꾸지 않았다. Claude는 `Claude CLI 로그인 상태`, Codex·Gemini 앱·Antigravity는 `로그인 상태` 절이 붙는다. 확인 결과가 없으면 절이 없고, xAI는 `Unknown`이어도 숨긴다.
+
+### 변경 파일
+- 신규: `Mac/MacQuotaAuthSmoke.cs`
+- 수정: `Mac/MacApplication.cs`, `Mac/MacClaudeAuthWarning.cs`, `Mac/MacClaudeAuthSmoke.cs`, `MACOS_PORT.md`
+
+### native 검사
+합성 상태만 쓰며 CLI·web view·계정을 쓰지 않는다.
+- 추가(`MacQuotaAuthSmoke`): Codex의 로그인 확인(인증 방식)·로그인 필요·확인 불가 절과 박스 행·막대 불변. Gemini 앱만 있을 때 절 1개, 두 부분 상세에서 부분마다 절 1개와 각자의 상태(둘 다 확인, Antigravity만 필요, Gemini 앱만 확인 불가). xAI는 결과 없음·`Unknown`에서 절 없음. 설명창은 320pt 폭에서 잘림이 없고, 가장 긴 두 부분 설명창은 합성 값 기준 853pt이며 600pt 제한에서 끝까지 스크롤된다.
+- 이전(`MacClaudeAuthSmoke`): Claude 절·7일 경고 줄·알림 전달의 장면과 기대값은 그대로 두고 새 타입으로 옮겼다.
+
+### 검증 (임시 worktree, 커밋 `c6ced508a1644f1f20fa0e5ffbd649fd0ba71c6d`과 같은 소스: 빌드·smoke 뒤 커밋)
+환경: Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000.
+
+| 항목 | 결과 |
+|---|---|
+| `bash Mac/build.sh` 옵션 없음 | Shared.Tests **291,793건 PASS**(`shared quota auth and Codex status` 37건, `Claude CLI auth status` 56건 포함), 경고 0 / 오류 0 |
+| native `--smoke-test` 1회 | 종료 코드 0, PASS, SKIP 0. 전체 화면 앱이 없는 메뉴 막대 디스플레이에서 팝오버·통계 창을 검사 |
+| 번들 | 0.11.1 / 39, `codesign --verify --deep --strict` 통과 |
+| 임시 사본 정리 | smoke 뒤 `lsregister -u`, LaunchServices 등록 수 2 → **1**. 이 실행의 충돌 보고 없음 |
+| 운영 앱 | 0.11.1 프로세스 유지, 실행 파일·앱 DLL SHA-256이 95절 값과 같음 |
+
+### 수행하지 않은 검증
+- 실제 계정에서의 `claude auth status`·`codex login status` 실행과 Mac 앱의 Codex 로그인 상태 표시. smoke는 CLI를 실행하지 않는다. 설치된 Codex CLI의 버전(0.172.0)이 설계 8절의 확인 버전과 같다는 것만 확인했다.
+- 운영 호스트의 연결(`quotaMonitor.LatestAuth` → 만료 알림)은 컴파일과 코드 확인만 했다. smoke는 실제 monitor를 만들지 않는다.
+- 로그인 상태 절이 든 설명창을 화면에 띄워 눈으로 확인하는 것(상자의 문자열과 배치 계측으로 확인).
+- 실제 로그아웃·만료 상태, Gemini 앱·Antigravity의 실제 조회에 따른 판정, 운영 앱 교체.
+
+### 병합 순서
+이 PR을 #205의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #205를 main에 병합한다(AGENTS 종속 PR 순서).

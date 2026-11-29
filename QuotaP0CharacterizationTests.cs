@@ -300,7 +300,7 @@ internal static class QuotaP0CharacterizationTests
 
         using (var scheduled = new QuotaP0Harness(hasAuth: true))
         {
-            var first = Signal<ClaudeAuthStatus>();
+            var first = Signal<QuotaAuth>();
             scheduled.AuthRead = _ => scheduled.AuthCalls == 1 ? first.Task : Task.FromResult(SignedIn);
             scheduled.Start();
             try
@@ -316,8 +316,8 @@ internal static class QuotaP0CharacterizationTests
 
         using (var h = new QuotaP0Harness(hasAuth: true))
         {
-            var first = Signal<ClaudeAuthStatus>();
-            var second = Signal<ClaudeAuthStatus>();
+            var first = Signal<QuotaAuth>();
+            var second = Signal<QuotaAuth>();
             h.AuthRead = _ => h.AuthCalls switch { 1 => first.Task, 2 => second.Task, _ => Task.FromResult(SignedIn) };
             h.Start();
             try
@@ -379,10 +379,10 @@ internal static class QuotaP0CharacterizationTests
             finally { await cancelled.StopAsync(); }
         }
 
-        foreach (var prior in new[] { ParseAuth(1, ""), ClaudeAuthStatus.Unknown, SignedIn with { LoginExpiresAtUtc = Epoch } })
+        foreach (var prior in new[] { ParseAuth(1, ""), Unknown, SignedIn with { ExpiresNoLaterThanUtc = Epoch } })
         {
             using var h = new QuotaP0Harness(hasAuth: true);
-            var followUp = Signal<ClaudeAuthStatus>();
+            var followUp = Signal<QuotaAuth>();
             var gateReleased = Signal<bool>();
             h.AuthRead = async _ =>
             {
@@ -417,8 +417,8 @@ internal static class QuotaP0CharacterizationTests
         foreach (var sample in new[]
         {
             (Auth: ParseAuth(1, ""), NeedsLogin: true, Warns: false),
-            (Auth: SignedIn with { LoginExpiresAtUtc = Epoch }, NeedsLogin: true, Warns: false),
-            (Auth: SignedIn with { LoginExpiresAtUtc = Epoch.AddDays(7) }, NeedsLogin: false, Warns: true),
+            (Auth: SignedIn with { ExpiresNoLaterThanUtc = Epoch }, NeedsLogin: true, Warns: false),
+            (Auth: SignedIn with { ExpiresNoLaterThanUtc = Epoch.AddDays(7) }, NeedsLogin: false, Warns: true),
             (Auth: ParseAuth(0, """{"loggedIn":true,"authMethod":"api_key","loginExpiresAt":"2035-04-06T10:00:00Z"}"""), NeedsLogin: false, Warns: false)
         })
         {
@@ -432,7 +432,7 @@ internal static class QuotaP0CharacterizationTests
                 check(panel.Detail.Contains("Claude CLI 로그인 필요", StringComparison.Ordinal) == sample.NeedsLogin &&
                     (panel.Scope?.Tone == PanelTone.Caution) == sample.Warns,
                     "3.2-4 only current signed-out/expired evidence prompts, and only claude.ai can warn");
-                if (sample.Auth.AuthMethod == "api_key")
+                if (sample.Auth.Method == "api_key")
                     check(panel.Detail.Contains("인증 방식: api_key", StringComparison.Ordinal), "3.2-5 an allowlisted method can be displayed");
                 if (sample.NeedsLogin)
                     check(panel.Rows.Single() is { Tone: PanelTone.Muted, UsedPercent: 37 } &&
@@ -440,7 +440,7 @@ internal static class QuotaP0CharacterizationTests
             }
             finally { await h.StopAsync(); }
         }
-        check(ParseAuth(0, """{"loggedIn":true,"authMethod":"SYNTHETIC-PRIVATE"}""") == ClaudeAuthStatus.Unknown,
+        check(ParseAuth(0, """{"loggedIn":true,"authMethod":"SYNTHETIC-PRIVATE"}""") == Unknown,
             "3.2-5 unrecognized authentication method is discarded");
     }
 
