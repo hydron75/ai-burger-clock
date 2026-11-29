@@ -3807,3 +3807,28 @@ native `--smoke-test`는 메인 판단으로 생략했다. 이유: Mac은 기록
 
 ### 병합 순서
 이 PR을 #205의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #205를 main에 병합한다(AGENTS 종속 PR 순서).
+
+## 97. 0.12.0 정리 (로그인 상태 일반화)
+
+2026-11-29. Mac 0.11.1 / build 39 → **0.12.0 / build 40**. 로그인 상태 일반화(P3, 공통 PR #205, Mac 호스트 PR #206)를 싣는 버전 올림이다. 이 PR은 버전 필드와 문서만 바꾼다. 배포는 메인 지시를 받고 한다.
+
+### 버전 필드
+`Version` 0.12.0, `AssemblyVersion` 0.12.0.0, `FileVersion` 0.12.0.0, `ApplicationVersion` 40(`CFBundleVersion`). `Info.plist`에는 적지 않는다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| #206 병합(#205 브랜치로) | `8132ebf010f8740109cd4762ba5af41641dd9ef3` |
+| 기준 main(PR #205 병합) | `0ae41542b13268e9acc1c27c4f7345ae227cdce1` |
+| 버전 변경 커밋(앱 소스) | `115bc7cc0bcf244ff9bf2e030cc93a42e733c00d`(브랜치 `claude/mac-0-12-0`, 기준 main과의 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드뿐. 이 절의 기록 커밋은 문서만 바꿈) |
+
+기준 main의 파일 트리는 `8132ebf`, #206 HEAD `97292a9fdeb02a74a3e12c41570e5e2a37b43381`와 같다(`763524ce417f5a840091f93456f62f260ab01b0b`). `8132ebf`에서는 메인 결정으로 `Mac/build.sh`만 다시 실행했다(291,793건, 경고 0·오류 0, #205 코멘트). native smoke는 #206에서 `c6ced50`의 소스로 1회 통과했다(96절).
+
+### 이번 번들에 실리는 변경
+Codex·Gemini 앱·Antigravity 박스 상세에 `로그인 상태` 절이 생긴다. Mac 앱이 `codex login status`를 시작, 6시간, 수동 Refresh, 한도 조회 실패·회복 때 실행한다. Gemini 앱·Antigravity는 마지막 실시간 조회 결과로 판단한다. Claude 로그인 만료 알림의 동작은 그대로다. DB 저장 코드는 바꾸지 않는다.
+
+### 배포 전 검증 (임시 worktree, 저장소 경로 아님, 버전 변경 커밋 `115bc7c`)
+Shared.Tests **291,793건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / 오류 0, 번들 0.12.0 / 40, `codesign --verify --deep --strict` 통과. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 빌드만 했고 LaunchServices 등록 수는 1이다. 실행 중인 0.11.1 앱은 건드리지 않았다. native smoke는 지시에 따라 생략했다(코드 변경 없음).
+
+### 수행하지 않은 검증 (0.12.0)
+버전 변경 커밋의 native smoke, 배포와 운영 앱 교체, 96절의 미확인 항목(실제 계정의 CLI 로그인 상태 조회와 Codex 표시, 만료 알림의 실제 연결, 설명창 육안 확인 등), 0.11.1로 되돌리기.
