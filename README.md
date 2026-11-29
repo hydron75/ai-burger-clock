@@ -1,6 +1,8 @@
-# AI Burger Clock 2.12.0
+# AI Burger Clock 2.13.0
 
-**Windows 2.12.0(2026-11-29 KST)**은 xAI·Gemini 앱·Antigravity의 자동 한도 조회를 30분으로 고정하고, Windows에서 한도 주기를 로컬에 기록해 CSV로 내보냅니다. Codex·Claude는 기존 사용량 기준을 유지합니다. Windows 2.11.1의 조회 간격 변경을 함께 배포했습니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_12_0.md)
+**Windows 2.13.0(2026-11-29 KST)**은 한도 상세의 로그인 상태 표시를 공통화했습니다. Claude와 Codex는 공식 CLI의 상태 명령을 사용하고, Gemini 앱·Antigravity는 첫 조회 뒤 상태를 표시합니다. xAI의 미확인 상태는 숨깁니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_13_0.md)
+
+**Windows 2.12.0(2026-11-29 KST)**은 xAI·Gemini 앱·Antigravity의 자동 한도 조회를 30분으로 고정하고, Windows에서 한도 주기를 로컬에 기록해 CSV로 내보냅니다. Codex·Claude는 기존 사용량 기준을 유지합니다. Windows 2.11.1의 조회 간격 변경을 함께 배포했습니다. [2.12.0 변경·검사·외부 배포](MAINTENANCE_2_12_0.md)
 
 **Windows 2.11.0(2026-11-28 KST)**은 트레이의 `Gemini 사용량` → `Antigravity 사용량 조회`를 켜면 Gemini 박스에 Antigravity 5시간·주간 한도를 함께 표시합니다. 기본은 꺼짐이며 기존 Gemini 세션을 사용합니다. 추정 리셋은 ‘약’으로 표시합니다. [2.11.0 변경·검사·외부 배포](MAINTENANCE_2_11_0.md)
 
@@ -151,6 +153,7 @@ dist\win-x64\AI Burger Clock.exe
 | 메모도 남기기 | 같은 메뉴의 ‘메모와 함께 기록…’ |
 | 모아 둔 기록 보기 | Statistics |
 | 한도 주기 기록 내보내기 (Windows 2.12.0) | 트레이 우클릭 → ‘한도 기록 내보내기…’ → CSV 저장 |
+| 한도 조회 로그인 상태 보기 (Windows 2.13.0) | 한도 박스에 마우스를 올린 뒤 상세의 ‘로그인 상태’ 확인 |
 | 한도 회복 알림 켜기·끄기 — 2.6.0부터 | 트레이 우클릭 → Statistics 다음의 ‘한도 회복 알림’ 체크, 기본 꺼짐 |
 | 한도 조기 초기화 알림 켜기·끄기 — 2.8.0부터 | 트레이 우클릭 → ‘한도 회복 알림’ 바로 다음·자동 시작 이전의 ‘한도 조기 초기화 알림’, 별도 기본 꺼짐 |
 | Windows 로그인 때 자동 실행 | ‘Windows 시작 시 자동 실행’ 체크 |
@@ -385,6 +388,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_13_0.md](MAINTENANCE_2_13_0.md)에는 P3 로그인 상태 표시와 Codex 확인 경로, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_12_0.md](MAINTENANCE_2_12_0.md)에는 30분 고정 조회, 한도 주기 기록·CSV, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_11_0.md](MAINTENANCE_2_11_0.md)에서 Antigravity 첫 켜기 확인, P2 관찰 결정, 후보 검사와 외부 배포 기록을 확인할 수 있습니다.
 - [MAINTENANCE_2_10_0.md](MAINTENANCE_2_10_0.md)에서 P2 검증, EXE 신원, 외부 배포와 3일 운영 관찰 항목을 확인할 수 있습니다.

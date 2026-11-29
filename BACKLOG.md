@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.13.0에 반영 · 로그인 상태 일반화 P3
+
+- #205/#206의 공통 로그인 상태, Codex 공식 `codex login status` 확인 및 Gemini 앱·Antigravity의 첫 조회 뒤 상태 표시를 배포했습니다. 2026-11-29 외부 배포, 트레이 상주·프로세스 1개, 네 조회원의 로그인 상태 표시와 xAI 상세 절 숨김은 사용자 확인입니다. [Windows 2.13.0 배포 기록](MAINTENANCE_2_13_0.md)
+
 ## Windows 2.12.0에 반영 · 30분 고정 조회와 한도 주기 기록
 
 - #197의 xAI·Gemini 앱·Antigravity 30분 고정 조회와 Antigravity 수동 Refresh 제한 제거를 2.12.0에 포함했습니다. Windows 2.11.1은 별도 배포를 생략했습니다. Codex·Claude는 기존 사용량 기준을 유지합니다.
