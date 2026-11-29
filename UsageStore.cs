@@ -7,7 +7,7 @@ namespace AiBurgerClock;
 
 // Connections live for one operation. SQLite work runs off the UI thread and is
 // serialized within this store; WAL and transactions also protect other readers.
-internal sealed class UsageStore(string? databasePath = null)
+internal sealed partial class UsageStore(string? databasePath = null)
 {
     internal const int SchemaVersion = 2;
     internal const string HolidaySettingKey = "UsFederalHolidaysEnabled";

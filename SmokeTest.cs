@@ -136,6 +136,20 @@ internal static class SmokeTest
                         await WindowsQuotaExportUiChecks.RunAsync(reportDirectory);
                         diagnostics.Phase = "quota.gemini-web";
                         await WindowsGeminiWebUiChecks.RunAsync(context, geminiSession, () => now, reportDirectory, Check);
+                        diagnostics.Phase = "quota.history";
+                        Check(context.TrayIcon.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                            .Count(item => item is { Enabled: true, Text: QuotaHistory.ExportMenuLabel }) == 1,
+                            "Tray offers exactly one quota history export item");
+                        string historyPath = Path.Combine(testDirectory, "synthetic-history.csv");
+                        await context.SaveQuotaHistoryAsync(historyPath);
+                        byte[] historyBytes = await File.ReadAllBytesAsync(historyPath);
+                        Check(historyBytes.AsSpan().StartsWith(QuotaHistory.CsvEncoding.GetPreamble()),
+                            "Windows quota history export writes a UTF-8 CSV with BOM");
+                        string historyCsv = await File.ReadAllTextAsync(historyPath);
+                        Check(historyCsv.StartsWith(QuotaHistory.CsvHeader + "\r\n", StringComparison.Ordinal) &&
+                            historyCsv.Contains("\r\nCodex,", StringComparison.Ordinal) &&
+                            !historyCsv.Contains("\r\nXai,", StringComparison.Ordinal),
+                            "Windows records synthetic Codex readings and excludes xAI from the exported cycles");
                         if (verifyAutoStart)
                             VerifyAutoStart(context, reportDirectory);
                         Check(balloonRequests.Count > 2 && balloonRequests.Any(request => request.Timeout == 4000) &&

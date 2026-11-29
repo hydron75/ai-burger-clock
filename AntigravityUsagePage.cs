@@ -86,17 +86,19 @@ internal static partial class AntigravityUsagePage
         int fiveHour = Array.IndexOf(lines, FiveHour);
         int weekly = Array.IndexOf(lines, Weekly);
         string? issue = ReadWindow(lines.AsSpan(fiveHour + 1, (fiveHour < weekly ? weekly : lines.Length) - fiveHour - 1),
-            now, FiveHourId, "5시간", 300, out var shortWindow);
+            now, FiveHourId, "5시간", 300, out var shortWindow, out int shortPrecision);
         if (issue is not null) return Format(issue);
         issue = ReadWindow(lines.AsSpan(weekly + 1, (weekly < fiveHour ? fiveHour : lines.Length) - weekly - 1),
-            now, WeeklyId, "주간", 10080, out var longWindow);
-        return issue is null ? QuotaReadResult.Success(new(QuotaProvider.Antigravity, [shortWindow!, longWindow!])) : Format(issue);
+            now, WeeklyId, "주간", 10080, out var longWindow, out int longPrecision);
+        return issue is null ? QuotaReadResult.Success(new(QuotaProvider.Antigravity, [shortWindow!, longWindow!]),
+            new Dictionary<string, int> { [FiveHourId] = shortPrecision, [WeeklyId] = longPrecision }) : Format(issue);
     }
 
     private static string? ReadWindow(ReadOnlySpan<string> lines, DateTimeOffset now, string id, string label,
-        int windowMinutes, out QuotaWindow? window)
+        int windowMinutes, out QuotaWindow? window, out int precision)
     {
         window = null;
+        precision = 0;
         int? remaining = null;
         string? duration = null;
         foreach (var line in lines)
@@ -117,7 +119,7 @@ internal static partial class AntigravityUsagePage
         DateTimeOffset? reset = null;
         if (duration is not null)
         {
-            if (!TryDuration(duration, windowMinutes, out int minutes, out int precision)) return "duration";
+            if (!TryDuration(duration, windowMinutes, out int minutes, out precision)) return "duration";
             var estimate = now.ToUniversalTime().AddMinutes(minutes + precision / 2d);
             reset = estimate.AddTicks(-(estimate.Ticks % TimeSpan.TicksPerMinute));
         }

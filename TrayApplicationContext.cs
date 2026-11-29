@@ -131,6 +131,8 @@ namespace AiBurgerClock
             quotaEarlyResetMenuItem.Click += async (_, _) => await SetQuotaEarlyResetNotificationsAsync(!quotaEarlyResetEnabled);
             mobileExportMenuItem = new ToolStripMenuItem(WindowsQuotaExportWindow.MenuLabel);
             mobileExportMenuItem.Click += (_, _) => ShowMobileExport();
+            var quotaHistoryItem = new ToolStripMenuItem(QuotaHistory.ExportMenuLabel);
+            quotaHistoryItem.Click += async (_, _) => await ExportQuotaHistoryAsync(quotaHistoryItem);
             ToolStripMenuItem exitItem = new ToolStripMenuItem("종료");
 
             showItem.Click += delegate { ShowWindow(); };
@@ -163,6 +165,7 @@ namespace AiBurgerClock
             menu.Items.Add(autoStartMenuItem);
             menu.Items.Add(holidayMenuItem);
             menu.Items.Add(mobileExportMenuItem);
+            menu.Items.Add(quotaHistoryItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
             menu.ShowItemToolTips = true;
@@ -221,6 +224,40 @@ namespace AiBurgerClock
         }
 
         private ScheduleSnapshot GetSchedule(DateTimeOffset instant) => AgentSchedule.GetSnapshot(instant, holidayAdjustmentEnabled);
+
+        private async Task ExportQuotaHistoryAsync(ToolStripMenuItem item)
+        {
+            if (exiting || disposed) return;
+            using var dialog = new SaveFileDialog
+            {
+                Title = QuotaHistory.ExportTitle,
+                Filter = QuotaHistory.ExportFilter,
+                DefaultExt = "csv",
+                FileName = QuotaHistory.ExportFileName,
+                RestoreDirectory = true
+            };
+            if (dialog.ShowDialog() != DialogResult.OK || exiting || disposed) return;
+            item.Enabled = false;
+            Task save = SaveQuotaHistoryAsync(dialog.FileName);
+            pendingWrites.Add(save);
+            try { await save; }
+            catch
+            {
+                if (!exiting && !disposed)
+                    MessageBox.Show(QuotaHistory.ExportFailed, QuotaHistory.ExportTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                pendingWrites.Remove(save);
+                if (!disposed) item.Enabled = true;
+            }
+        }
+
+        internal async Task SaveQuotaHistoryAsync(string path)
+        {
+            var cycles = await store.ReadQuotaCyclesAsync(utcNow()).ConfigureAwait(false);
+            await File.WriteAllTextAsync(path, QuotaHistory.CreateCsv(cycles), QuotaHistory.CsvEncoding).ConfigureAwait(false);
+        }
 
         private void ShowMobileExport()
         {

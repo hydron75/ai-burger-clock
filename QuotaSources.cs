@@ -38,12 +38,15 @@ internal interface IQuotaSource
 
 internal sealed class QuotaReadResult
 {
-    private QuotaReadResult(QuotaReading? reading, QuotaFailure? failure) => (Reading, Failure) = (reading, failure);
+    private QuotaReadResult(QuotaReading? reading, QuotaFailure? failure, IReadOnlyDictionary<string, int>? resetPrecisionMinutes = null) =>
+        (Reading, Failure, ResetPrecisionMinutes) = (reading, failure, resetPrecisionMinutes);
 
     internal QuotaReading? Reading { get; }
     internal QuotaFailure? Failure { get; }
-    internal static QuotaReadResult Success(QuotaReading reading) =>
-        new(reading ?? throw new QuotaReadException(QuotaFailureKind.FormatChanged, "validate.reading"), null);
+    // Live metadata only: quota rows, cache JSON and the export payload do not carry this.
+    internal IReadOnlyDictionary<string, int>? ResetPrecisionMinutes { get; }
+    internal static QuotaReadResult Success(QuotaReading reading, IReadOnlyDictionary<string, int>? resetPrecisionMinutes = null) =>
+        new(reading ?? throw new QuotaReadException(QuotaFailureKind.FormatChanged, "validate.reading"), null, resetPrecisionMinutes);
     internal static QuotaReadResult Failed(QuotaFailure failure) => new(null, failure);
 }
 

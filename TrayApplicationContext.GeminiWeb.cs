@@ -25,7 +25,8 @@ internal sealed partial class TrayApplicationContext
         var sources = AccountQuotaMonitor.CreateSources(client, store, geminiWebSession, settings.Enabled,
             geminiWebSession as IAntigravityUsagePageReader, settings.AntigravityEnabled,
             session is null ? WindowsAntigravitySession.Readiness : null);
-        var quotas = new AccountQuotaMonitor(sources, store, utcNow, claudeAuthClient: client as IClaudeAuthClient);
+        var quotas = new AccountQuotaMonitor(sources, store, utcNow, claudeAuthClient: client as IClaudeAuthClient,
+            historyRecorder: new QuotaHistoryRecorder(store, geminiWebWarnings.Write));
         var access = new WindowsGeminiWebAccess(quotas, geminiWebSession, settingsStore, settings);
         geminiWebAccess = access;
 
