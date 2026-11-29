@@ -38,6 +38,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
     private readonly TimeZoneInfo zone;
     private readonly QuotaPollingDiagnosticLog? pollingLog;
     private readonly QuotaEarlyResetDiagnosticLog? earlyResetLog;
+    private readonly IQuotaHistoryRecorder? historyRecorder;
     private readonly object sync = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<QuotaProvider, SourceRun> sources;
@@ -52,18 +53,20 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
 
     public AccountQuotaMonitor(IAccountQuotaClient client, UsageStore? store = null, Func<DateTimeOffset>? utcNow = null,
         QuotaPollingDiagnosticLog? diagnosticLog = null, QuotaEarlyResetDiagnosticLog? earlyResetDiagnosticLog = null,
-        IGeminiUsagePageReader? geminiWebReader = null, bool geminiWebEnabled = false, TimeZoneInfo? geminiWebTimeZone = null)
+        IGeminiUsagePageReader? geminiWebReader = null, bool geminiWebEnabled = false, TimeZoneInfo? geminiWebTimeZone = null,
+        IQuotaHistoryRecorder? historyRecorder = null)
         : this(CreateSources(client, store, geminiWebReader, geminiWebEnabled), store, utcNow, diagnosticLog,
-            earlyResetDiagnosticLog, client as IClaudeAuthClient, geminiWebTimeZone)
+            earlyResetDiagnosticLog, client as IClaudeAuthClient, geminiWebTimeZone, historyRecorder)
     { }
 
     internal AccountQuotaMonitor(IEnumerable<(IQuotaSource Source, QuotaSourceMode Mode)> registration, UsageStore? store = null,
         Func<DateTimeOffset>? utcNow = null, QuotaPollingDiagnosticLog? diagnosticLog = null,
         QuotaEarlyResetDiagnosticLog? earlyResetDiagnosticLog = null, IClaudeAuthClient? claudeAuthClient = null,
-        TimeZoneInfo? zone = null)
+        TimeZoneInfo? zone = null, IQuotaHistoryRecorder? historyRecorder = null)
     {
         sources = registration.ToDictionary(item => item.Source.Provider, item => new SourceRun(item.Source, item.Mode));
         this.claudeAuthClient = claudeAuthClient;
+        this.historyRecorder = historyRecorder;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.zone = zone ?? TimeZoneInfo.Local;
         pollingLog = diagnosticLog ?? CreatePollingLog(store);
@@ -263,6 +266,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         if (!await entry.Gate.WaitAsync(0, linked.Token).ConfigureAwait(false)) return;
         QuotaObservation? observation = null;
+        QuotaHistorySample? history = null;
         QuotaPollingDiagnostic? diagnostic = null;
         bool started = false, readStarted = false;
         long generation = 0;
@@ -325,6 +329,8 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                         plan.SelectedResetUtc, reading is not null, entry.Failures, entry.Anchors.Length);
                 if (reading is not null)
                 {
+                    if (historyRecorder is not null && QuotaHistory.Providers.Contains(provider))
+                        history = new(reading, now, traits.Presentation.ApproximateReset, result.ResetPrecisionMinutes);
                     // Queue the write on the store before allowing a concurrent off/delete.
                     // The SQLite work and the wait both run outside this lock.
                     cacheWrite = WriteCacheAsync(entry, reading, now, linked.Token);
@@ -349,11 +355,20 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         finally
         {
             bool publish = false;
+            Task? historyWrite = null;
             try
             {
                 if (started)
                     publish = await FinishAsync(entry, generation, linked.Token, readStarted, attempted,
                         attemptId, observation).ConfigureAwait(false);
+                if (history is { } accepted)
+                {
+                    bool record;
+                    lock (sync) record = generation == entry.Generation && !linked.IsCancellationRequested;
+                    // Queue before releasing the provider gate so a subsequent read cannot
+                    // overtake this sample. Await only after notifying UI subscribers.
+                    if (record) historyWrite = RecordHistoryAsync(accepted, linked.Token);
+                }
             }
             finally
             {
@@ -362,6 +377,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                     RequestClaudeAuthAfterQuota(publish ? observation : null);
                 if (started || traits.EmitsObservations) RaiseChanged();
             }
+            if (historyWrite is not null) await historyWrite.ConfigureAwait(false);
         }
     }
 
@@ -377,12 +393,20 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             if (result.Reading is not { } reading) return result;
             // Preserve a classified CLI failure even if process cleanup ran past the outer deadline.
             readToken.ThrowIfCancellationRequested();
-            return QuotaReadResult.Success(ValidateReading(reading, source.Provider, utcNow(), source.Traits.Presentation));
+            return QuotaReadResult.Success(ValidateReading(reading, source.Provider, utcNow(), source.Traits.Presentation),
+                result.ResetPrecisionMinutes);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) when (readToken.IsCancellationRequested)
         { return QuotaReadResult.Failed(new(QuotaFailureKind.Timeout, "timeout")); }
         catch (QuotaReadException error) { return QuotaReadResult.Failed(error.Failure); }
+    }
+
+    private async Task RecordHistoryAsync(QuotaHistorySample sample, CancellationToken token)
+    {
+        try { await historyRecorder!.RecordAsync(sample, token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch { System.Diagnostics.Trace.TraceWarning(QuotaHistory.RecordFailed); }
     }
 
     internal static QuotaReading ValidateReading(QuotaReading candidate, QuotaProvider provider, DateTimeOffset now,
