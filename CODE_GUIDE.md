@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.13.0 기준**으로 `AccountQuotaMonitor.Auth.cs`는 Claude·Codex의 로그인 확인을 한도 조회와 별도 루프에서 실행합니다. Gemini 앱·Antigravity는 마지막 실시간 조회를 근거로 상태를 정하고, `QuotaPanelModel.cs`가 상세 표시를 공통으로 만듭니다. [2.13.0 배포 기록](MAINTENANCE_2_13_0.md)
+
 **Windows 2.12.0 기준**으로 `QuotaSources.cs`는 xAI·Gemini 앱·Antigravity에 30분 고정 주기를, Codex·Claude에 사용량 기반 주기를 적용합니다. Windows 트레이 호스트만 한도 주기 기록기를 주입합니다. `QuotaHistory.cs`는 주기 판정과 CSV 형식을, `UsageStore.QuotaHistory.cs`는 SQLite 저장·조회·보관을 담당합니다. [2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
 
 **Windows 2.11.0 기준**으로 `AntigravityUsagePage.cs`가 Antigravity의 두 한도와 추정 리셋을 파싱합니다. `WindowsAntigravitySession.cs`는 Gemini 웹 세션을 공유하며, `QuotaPanelModel.cs`와 `AccountQuotaView.cs`가 Gemini 박스 안의 두 부분을 표시합니다. [2.11.0 배포 기록](MAINTENANCE_2_11_0.md)
@@ -392,7 +394,15 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.12.0의 추적 C#은 루트·Properties 157개, Mac 34개, 공통 검사 입구 1개로 총 192개입니다. 공통 제품 원본 46개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.13.0의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| P3 로그인 상태에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [QuotaAuth.cs](QuotaAuth.cs) | 공통 로그인 상태, 종료 상한, 프로브 계약 |
+| [AccountQuotaClient.Auth.cs](AccountQuotaClient.Auth.cs) | 공식 Claude·Codex 상태 명령과 시간 제한 |
+| [ClaudeAuth.cs](ClaudeAuth.cs), [CodexAuth.cs](CodexAuth.cs) | 허용된 출력 판정과 Claude 만료 경고 |
+| [AccountQuotaMonitor.Auth.cs](AccountQuotaMonitor.Auth.cs), [QuotaPanelModel.cs](QuotaPanelModel.cs) | 프로브 예약·최근 상태 API, 공통 상세 표시 |
+| [QuotaAuthTests.cs](QuotaAuthTests.cs), [Mac/MacQuotaAuthSmoke.cs](Mac/MacQuotaAuthSmoke.cs) | 합성 상태 판정과 Mac 상세 검사 |
 
 | 2.12.0 한도 기록에서 찾을 파일 | 맡은 일 |
 |---|---|
