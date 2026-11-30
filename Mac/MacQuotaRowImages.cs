@@ -70,7 +70,7 @@ internal static class MacQuotaRowImages
             panel.SetSmokeAppearance(dark);
             foreach (var (name, xai) in scenes)
             {
-                QuotaState[] states = [codex, claude, gemini, xai];
+                QuotaState[] states = [codex, claude, gemini, xai, MacAntigravitySmoke.Off()];
                 panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
                 panel.Verify(schedule, providers, states);
                 panel.FitFor(restoreUsableHeight);
@@ -87,7 +87,7 @@ internal static class MacQuotaRowImages
         panel.FitFor(restoreUsableHeight);
     }
 
-    // Synthetic review pictures of the fixed-width Provider details: status card tip and quota box tip, four Providers each,
+    // Synthetic review pictures of the fixed-width Provider details: four status card tips and five quota box tips,
     // light appearance. The statuses, URLs and readings are made up (MacDetailTipSmoke); nothing is an account's or a provider's real state.
     internal static void RenderDetailTips(ScheduleSnapshot schedule, DateTimeOffset now,
         QuotaState codex, QuotaState claude, QuotaState gemini, QuotaState xai)

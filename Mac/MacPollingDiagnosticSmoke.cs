@@ -204,14 +204,15 @@ internal static class MacPollingDiagnosticSmoke
                   File.ReadAllBytes(Path.Combine(logs, LegacyDecisions)).SequenceEqual(legacyBytes),
                 "the old v1 diagnostic files must be kept byte for byte.");
             // Provider detail (what the Mac tooltips show; panel.Verify checks they equal this text): Codex and Claude state the
-            // usage-based policy, xAI the fixed cadence; Gemini's detail is the fixed "no automatic query" text instead.
+            // usage-based policy, xAI and Antigravity the fixed cadence; the unavailable Gemini detail is the fixed "no automatic query" text.
             QuotaState Sample(QuotaProvider provider, string id) => new(provider,
                 new(provider, [new QuotaWindow(id, "주간", 10, client.Clock.AddDays(3), 10080)]),
                 LastSuccessfulCheckUtc: client.Clock, NextCheckUtc: client.Clock.AddHours(1),
                 Mode: provider == QuotaProvider.Gemini ? QuotaSourceMode.Unavailable : QuotaSourceMode.Active);
             var details = QuotaPanelModel.Sections([Sample(QuotaProvider.Codex, "codex-weekly"), Sample(QuotaProvider.Claude, "weekly_all"),
-                Sample(QuotaProvider.Gemini, "gemini-weekly"), Sample(QuotaProvider.Xai, AccountQuotaParsers.GrokWeeklyWindowId)], client.Clock);
-            Check(details.Count == 4, "expected one Provider detail per quota box.");
+                Sample(QuotaProvider.Gemini, "gemini-weekly"), Sample(QuotaProvider.Xai, AccountQuotaParsers.GrokWeeklyWindowId),
+                MacAntigravitySmoke.On(client.Clock)], client.Clock);
+            Check(details.Count == 5, "expected one Provider detail per quota box.");
             foreach (var section in details)
             {
                 if (section.Provider == QuotaProvider.Gemini)
@@ -222,14 +223,14 @@ internal static class MacPollingDiagnosticSmoke
                     continue;
                 }
                 Check(!section.Detail.Contains("사용 0% 창의 리셋은 빠른 조회 기준에서 제외"), $"{section.Provider} detail has the retired Gemini 0% exception line.");
-                // xAI: the fixed cadence only, without a reset-period interval or a minimum-interval notice; the others are unchanged.
-                bool xai = section.Provider == QuotaProvider.Xai;
-                Check(section.Detail.Contains(FixedCadenceLine) == xai && section.Detail.Contains("기본 1시간") == !xai &&
-                      section.Detail.Contains("사용 90% 초과~100% 미만은 1시간") == !xai && section.Detail.Contains("리셋 전후 15분은 5분") == !xai &&
+                // xAI and Antigravity: the fixed cadence only, without a reset-period interval or a minimum-interval notice; the others are unchanged.
+                bool cadence = section.Provider is QuotaProvider.Xai or QuotaProvider.Antigravity;
+                Check(section.Detail.Contains(FixedCadenceLine) == cadence && section.Detail.Contains("기본 1시간") == !cadence &&
+                      section.Detail.Contains("사용 90% 초과~100% 미만은 1시간") == !cadence && section.Detail.Contains("리셋 전후 15분은 5분") == !cadence &&
                       !section.Detail.Contains("리셋 전후 15분은 10분") && !section.Detail.Contains("xAI 예약 조회는") && !section.Detail.Contains("기본 6시간"),
                     $"{section.Provider} detail states the wrong polling policy.");
             }
-            return $"polling diagnostics (Regular/ResetPeriod/ResetEntry/Exhausted/FailureRetry with next + selected reset, 1h default (Regular vs LowRemaining >90%, on Claude), policy text in the Codex/Claude/xAI details (Gemini: fixed no-query text, no polling entry), xAI own entries (+30m at 20/40/100% incl. near a reset and after 2 failures, no anchors, fixed-cadence text), v2 files + untouched v1 files, 1m jitter -> {jitterAnchors} anchors, " +
+            return $"polling diagnostics (Regular/ResetPeriod/ResetEntry/Exhausted/FailureRetry with next + selected reset, 1h default (Regular vs LowRemaining >90%, on Claude), policy text in the Codex/Claude/xAI/Antigravity details (Gemini: fixed no-query text, no polling entry), xAI own entries (+30m at 20/40/100% incl. near a reset and after 2 failures, no anchors, fixed-cadence text), v2 files + untouched v1 files, 1m jitter -> {jitterAnchors} anchors, " +
                    $"40s chain kept {chain}, 256 entries {bytes / 1024.0:0.0}KiB, 9 scheduling fields only)";
         }
         finally

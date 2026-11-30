@@ -361,15 +361,16 @@ internal static class MacGeminiWebSmoke
             return panel.Verify(schedule, providers, states);
         }
 
-        MacStatusPanel.Layout without = Show(codex, claude, xai);
+        QuotaState antigravity = MacAntigravitySmoke.Off();
+        MacStatusPanel.Layout without = Show(codex, claude, xai, antigravity);
         int baselineBars = panel.QuotaBarCount;
         var details = new List<string>();
         double largestTip = 0;
         foreach (var (name, gemini, expectedRow, expectedBars) in scenes)
         {
-            MacStatusPanel.Layout layout = Show(codex, claude, gemini, xai);
+            MacStatusPanel.Layout layout = Show(codex, claude, gemini, xai, antigravity);
             string where = name + ": ";
-            QuotaSectionText section = QuotaPanelModel.Sections([codex, claude, gemini, xai], now).Single(item => item.Provider == QuotaProvider.Gemini);
+            QuotaSectionText section = QuotaPanelModel.Sections([codex, claude, gemini, xai, antigravity], now).Single(item => item.Provider == QuotaProvider.Gemini);
             // Every row is the shared text (Verify checks it too) and the bars are exactly the rows that carry a value.
             Check(panel.QuotaRowIds(QuotaProvider.Gemini).Order(StringComparer.Ordinal).SequenceEqual(section.Rows.Select(row => row.WindowId).Order(StringComparer.Ordinal)),
                 where + "the Gemini box rows are not the shared rows.");
@@ -408,8 +409,8 @@ internal static class MacGeminiWebSmoke
             details.Add(name);
         }
 
-        // Normal state on the two usual screens: the whole popover fits, the boxes stay reachable.
-        Show(codex, claude, scenes[2].State, xai);
+        // Normal state on the two usual screens: the whole popover fits, every box stays reachable.
+        Show(codex, claude, scenes[2].State, xai, antigravity);
         double[] screens = [800, 640];
         double[] fitted = new double[screens.Length];
         for (int index = 0; index < screens.Length; index++)
@@ -417,11 +418,11 @@ internal static class MacGeminiWebSmoke
             double usable = screens[index] - (25 + 24);
             CGSize size = panel.FitFor((nfloat)usable);
             fitted[index] = size.Height;
-            Check(size.Height <= usable + 0.5 && panel.QuotaBoxScrollsIntoView(QuotaProvider.Gemini) && panel.QuotaBoxScrollsIntoView(QuotaProvider.Xai),
+            Check(size.Height <= usable + 0.5 && QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable),
                 $"popover {size.Height:0}pt is cut off or a box is out of reach on a {screens[index]}pt screen.");
         }
         panel.FitFor(without.UsableHeight);
-        Show(codex, claude, scenes[0].State, xai);
+        Show(codex, claude, scenes[0].State, xai, antigravity);
 
         return $"Gemini web states ({string.Join(" / ", details)}: shared rows and tip, notices whole on one line, 2 bars only for normal and for an earlier reading kept after a failed load, " +
                $"tip fits {MacDetailTip.Width}pt whole (tallest {largestTip:0}pt), other boxes unchanged, 1280x800 {fitted[0]:0}pt and 1024x640 {fitted[1]:0}pt not cut off)";

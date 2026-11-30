@@ -65,17 +65,19 @@ internal static class MacGeminiQuotaOffSmoke
             return panel.Verify(schedule, providers, states);
         }
 
-        // Baseline without any Gemini input: the other three boxes alone, to compare bars and heights with.
-        MacStatusPanel.Layout without = Show(codex, claude, xai);
+        // A host without web readers reports both web sources unavailable; the Antigravity box then shows its own notice.
+        QuotaState antigravity = MacAntigravitySmoke.Off() with { Mode = QuotaSourceMode.Unavailable };
+        // Baseline without any Gemini input: the other four boxes alone, to compare bars and heights with.
+        MacStatusPanel.Layout without = Show(codex, claude, xai, antigravity);
         int baselineBars = panel.QuotaBarCount;
 
         string? firstDetail = null;
         nfloat? firstBoxHeight = null, firstPopover = null, firstRows = null;
         foreach (var (name, gemini) in scenes)
         {
-            MacStatusPanel.Layout layout = Show(codex, claude, gemini, xai);
+            MacStatusPanel.Layout layout = Show(codex, claude, gemini, xai, antigravity);
             string where = name + ": ";
-            // One row (the notice), no bar, no time layer: the bar count is the other three boxes' count and nothing more.
+            // One row (the notice), no bar, no time layer: the bar count is the other four boxes' count and nothing more.
             Check(panel.QuotaRowIds(QuotaProvider.Gemini).SequenceEqual([""]), where + "the Gemini box must hold exactly one text row.");
             Check(panel.QuotaBarCount == baselineBars, $"{where}the Gemini box added bars ({panel.QuotaBarCount} vs {baselineBars} without it).");
             string row = panel.QuotaRowText(QuotaProvider.Gemini, "");
@@ -87,7 +89,7 @@ internal static class MacGeminiQuotaOffSmoke
             Check(panel.QuotaRowSpoken(QuotaProvider.Gemini, "") == notice, where + "the notice is not spoken as its plain text.");
             Check(!Regex.IsMatch(row, @"\d"), where + "the notice row shows a number.");
             // No second line under the notice: the shared metadata line is empty and takes no room; there is no scope line.
-            QuotaSectionText section = QuotaPanelModel.Sections([codex, claude, gemini, xai], now).Single(item => item.Provider == QuotaProvider.Gemini);
+            QuotaSectionText section = QuotaPanelModel.Sections([codex, claude, gemini, xai, antigravity], now).Single(item => item.Provider == QuotaProvider.Gemini);
             Check(section.Scope is null && section.Rows.Count == 1 && section.Metadata.Text.Length == 0 && panel.QuotaMetadataHidden(QuotaProvider.Gemini),
                 where + "the Gemini box must be heading + notice only (no scope line, no check-time line).");
             // The Provider detail is the same fixed text whatever the input: no old value, time or error leaks into it.
@@ -116,9 +118,11 @@ internal static class MacGeminiQuotaOffSmoke
         Check(firstBoxHeight!.Value < xaiBoxHeight - 0.5,
             $"the Gemini box ({firstBoxHeight.Value:0.#}pt) is not shorter than the xAI box ({xaiBoxHeight:0.#}pt).");
         // The other boxes are unaffected: same bars, same text as without Gemini input.
-        Show(codex, claude, scenes[0].State, xai);
+        Show(codex, claude, scenes[0].State, xai, antigravity);
         Check(panel.QuotaBarCount == baselineBars && panel.QuotaRowIds(QuotaProvider.Codex).Length == 2 && panel.QuotaRowIds(QuotaProvider.Claude).Length == 3 &&
-              panel.QuotaRowIds(QuotaProvider.Xai).Length == 1, "the other three boxes changed their rows.");
+              panel.QuotaRowIds(QuotaProvider.Xai).Length == 1 &&
+              panel.QuotaRowText(QuotaProvider.Antigravity, "") == AntigravityWebText.EnableGemini &&
+              panel.QuotaRowTextFits(QuotaProvider.Antigravity, ""), "the other four boxes changed their rows.");
 
         // A failed or waiting Gemini state still leaves the other boxes' bars and the popover alone, and a Gemini early-reset/recovery
         // record offered to the panel is ignored (the shared model returns the fixed text).
@@ -126,15 +130,16 @@ internal static class MacGeminiQuotaOffSmoke
         {
             [QuotaProvider.Gemini] = new(QuotaProvider.Gemini, 5, 1, now, [new("gemini-weekly", "합성 주간", 10080, 60, 4, now.AddDays(3), now.AddDays(7).AddMinutes(-1))])
         };
-        panel.Update(schedule, providers, [codex, claude, scenes[0].State, xai], false, now.AddMinutes(5), "", recent);
-        MacStatusPanel.Layout withRecord = panel.Verify(schedule, providers, [codex, claude, scenes[0].State, xai], recent);
+        QuotaState[] recordStates = [codex, claude, scenes[0].State, xai, antigravity];
+        panel.Update(schedule, providers, recordStates, false, now.AddMinutes(5), "", recent);
+        MacStatusPanel.Layout withRecord = panel.Verify(schedule, providers, recordStates, recent);
         Check(!panel.QuotaDetail(QuotaProvider.Gemini).Contains("조기 초기화", StringComparison.Ordinal) && panel.QuotaDetail(QuotaProvider.Gemini) == firstDetail &&
               Math.Abs(withRecord.Size.Height - firstPopover!.Value) < 0.5, "a Gemini early-reset record changed the Gemini box.");
 
         // Not cut off on the screens used before: the whole popover fits, the quota rows stay reachable by scrolling.
         double[] screens = [800, 640];
         double[] fitted = new double[screens.Length];
-        Show(codex, claude, scenes[2].State, xai);
+        Show(codex, claude, scenes[2].State, xai, antigravity);
         for (int index = 0; index < screens.Length; index++)
         {
             double usable = screens[index] - MenuBarAndMargin;
@@ -143,11 +148,11 @@ internal static class MacGeminiQuotaOffSmoke
             Check(size.Height <= usable + 0.5, $"popover {size.Height:0}pt is cut off on a {screens[index]}pt screen.");
             Check(panel.QuotaAreaHeight > 0 && panel.QuotaAreaHeight <= panel.QuotaRowsHeight + 0.5,
                 $"quota area {panel.QuotaAreaHeight:0}pt is not a window onto {panel.QuotaRowsHeight:0}pt of rows on a {screens[index]}pt screen.");
-            Check(panel.QuotaBoxScrollsIntoView(QuotaProvider.Gemini) && panel.QuotaBoxScrollsIntoView(QuotaProvider.Xai),
-                $"the Gemini and xAI boxes cannot be scrolled into view on a {screens[index]}pt screen.");
+            Check(QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable),
+                $"not every line of the five boxes can be scrolled into view on a {screens[index]}pt screen.");
         }
         panel.FitFor(without.UsableHeight);
-        Show(codex, claude, scenes[0].State, xai);
+        Show(codex, claude, scenes[0].State, xai, antigravity);
 
         return $"Gemini quota off ({scenes.Length} inputs incl. old values, 64 windows, refresh, error, waiting, no windows: one fixed notice row shown whole on one line, " +
                $"no bar/time layer/check-time line/scope line, {baselineBars} bars unchanged, fixed four-line tip (shared constant, fits the tip width), Gemini box {firstBoxHeight:0.#}pt (xAI box {xaiBoxHeight:0.#}pt), " +
