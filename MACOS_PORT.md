@@ -4147,3 +4147,25 @@ native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행�
 
 ### 병합 순서
 이 PR을 #223의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #223을 main에 병합한다(AGENTS 종속 PR 순서).
+
+## 106. 0.13.2 정리 (공식 상태 Google AI 표시)
+
+2026-11-30. Mac 0.13.1 / build 42 → **0.13.2 / build 43**. 공식 상태 `Google AI` 표시(공통 PR #223, Mac 호스트 PR #224)를 싣는 버전 올림이다. 이 PR은 버전 필드와 문서만 바꾼다. 배포는 메인 지시를 받고 한다.
+
+### 버전 필드
+`Version` 0.13.2, `AssemblyVersion` 0.13.2.0, `FileVersion` 0.13.2.0, `ApplicationVersion` 43(`CFBundleVersion`).
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 기준 main(PR #223 병합) | `37173c43b892718b1ee8de43dc6a8f2ae4972567`(파일 트리 `5d42928e095f65de6fda1e4a88d6f47a23997e59`, 합친 HEAD `aec6cf477541059ca494663a874ee71624a2ad77`·#224 HEAD `55c1e88caaa3b8d623ba558dc779760ca8b86254`와 같음) |
+| 버전 변경 커밋(앱 소스) | `22327701b2523e79d4fc534abbfdff1c261e5c4a`(브랜치 `claude/mac-0-13-2`, 기준 main과의 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드뿐. 이 절의 기록 커밋은 문서만 바꿈) |
+
+### 이번 번들에 실리는 변경 (0.13.1 배포 소스 `332d1dc` 대비)
+공식 서비스 상태의 `Gemini` 표시가 `Google AI`가 되고 상태 상세의 대상 문구가 바뀐다. 한도 박스 이름, 공식 상태 판정, 저장 값은 그대로다(105절). 105절의 공통 상태 사유 문구(`Gemini 진행 중 장애 없음` 등)는 메인 결정(2026-11-30)으로 그대로 둔다. 공통 `TrayPresentation.Tooltip`의 127자 처리 변경도 함께 실린다.
+
+### 검증 (임시 worktree, 저장소 경로 아님, 버전 변경 커밋 `2232770`)
+Shared.Tests **291,836건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / 오류 0, 번들 0.13.2 / 43, `codesign --verify --deep --strict` 통과. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 빌드만 했고 LaunchServices 등록 수는 1이다. 실행 중인 0.13.1 앱은 건드리지 않았다(프로세스 유지, 실행 파일·앱 DLL SHA-256 앞 16자리가 104절 값과 같음). native smoke는 지시에 따라 생략했다. 마지막 native smoke는 105절의 1회(커밋 `c4ee7a2`)이며, 그 커밋과 `2232770`의 Markdown 밖 차이는 Mac 버전 필드뿐이다.
+
+### 수행하지 않은 검증 (0.13.2)
+버전 변경 커밋의 native smoke. 배포와 운영 앱 교체, 105절의 미확인 항목(실제 상태 조회·장애 데이터, 실제 알림·툴팁·기록 창 화면, VoiceOver 실사용, 라이트 모드 실제 화면의 카드 사유 줄), 0.13.1로 되돌리기.

@@ -1,8 +1,12 @@
-# AI Burger Clock · macOS preview 0.13.1
+# AI Burger Clock · macOS preview 0.13.2
 
 Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../MACOS_PORT.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../MACOS_PORT.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../MACOS_PORT.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../MACOS_PORT.md#21-012-실제-mac-release-빌드-성공), [native 검사](../MACOS_PORT.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../MACOS_PORT.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
+
+## 0.13.2: 공식 상태 Google AI 표시
+
+공통 원본의 표시 이름 변경(PR #223)과 Mac 호스트 검사(PR #224)를 싣는 버전입니다. 공식 서비스 상태의 `Gemini`가 **Google AI**로 보이고(카드·툴팁·알림·기록 안내·통계), 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)입니다. 한도 박스 `Gemini`·`Antigravity`와 상태 사유 줄의 `Gemini` 문구는 그대로입니다. 아래 0.13.1 이하 버전 절의 상태 이름은 그 버전 기준입니다. 기록: [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트), [106절](../MACOS_PORT.md#106-0132-정리-공식-상태-google-ai-표시)
 
 ## 0.13.1: 한도 박스 순서
 
@@ -353,7 +357,7 @@ open "/Users/hydron/ai-burger-clock/Mac/bin/Release/net10.0-macos27.2/osx-arm64/
 - 개인 계정 한도: ChatGPT(Work/Codex), Claude, Gemini(Antigravity의 Gemini 모델 그룹, #30). 설치·로그인된 공식 CLI(`codex`, `claude`, `agy`)가 조회하며 앱은 토큰·Keychain·쿠키를 읽지 않습니다. Gemini는 Gemini Apps(웹·모바일) 전체 한도가 아니라 Antigravity CLI의 Gemini 모델 그룹 5시간·주간 한도(모델 전용 주간 한도가 있으면 추가 행)입니다. 아래 "Gemini 한도(agy)"를 보세요.
 - 조회 간격(공통 정책, #68): 기본 1시간(0.7.0까지는 6시간, 0.8.0부터 1시간), 사용 90% 초과~100% 미만 1시간, 사용 정확히 100%는 15분, 리셋 전후 각 15분은 5분, 실패하면 15분부터 최대 1시간 간격으로 재시도. 조건이 겹치면 짧은 주기가 적용됩니다. 예정 리셋 시각 경과만으로 100% 회복을 가정하지 않습니다. 이 앱이 쓰는 이유별 예약은 진단 파일에 `Regular`(기본)·`LowRemaining`(90% 초과)·`Exhausted`·`ResetPeriod`·`ResetEntry`·`FailureRetry`로 구분해 기록됩니다. xAI·Gemini 앱·Antigravity는 이 정책 대신 30분 고정입니다(PR #197, 0.11.1부터).
 - 수동 Refresh, 절전 복귀 조회, 연결 복구 조회(네트워크 이벤트는 1분 제한), 정상 종료 시 작업 취소.
-- 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(PR #223을 넣은 소스부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
+- 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(0.13.2부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
 - 메뉴바 또는 Provider의 기록 메뉴에서 Success·Slow·Error·Interrupted를 기록. 메모는 선택 사항이며 Windows와 같이 최대 1,000자입니다.
 - Statistics의 최근 7일·30일·전체 및 Provider·KST 시간대·Schedule/DST·공식 상태별 비교. n·No data·소표본을 표시합니다.
 - macOS 네이티브 Schedule/공식 상태 변화 알림과 로그인 자동 실행 옵션. 계정 한도 회복 알림과 조기 초기화 알림은 오른쪽 클릭 메뉴에서 각각 켭니다(기본 꺼짐, 위 "한도 회복 알림 연결"과 "한도 조기 초기화 알림 연결"). **리셋 예정 시각 알림과 크레딧은 구현하지 않았습니다.**
