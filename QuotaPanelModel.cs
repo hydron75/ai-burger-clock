@@ -14,13 +14,10 @@ internal sealed record QuotaLine(string Text, PanelTone Tone, string Detail, str
     string? ReadingText = null);
 
 internal sealed record QuotaSectionText(
-    QuotaProvider Provider, QuotaLine Heading, QuotaLine? Scope, IReadOnlyList<QuotaLine> Rows, QuotaLine Metadata,
-    IReadOnlyList<QuotaSectionPart>? Parts = null)
+    QuotaProvider Provider, QuotaLine Heading, QuotaLine? Scope, IReadOnlyList<QuotaLine> Rows, QuotaLine Metadata)
 {
     public string Detail => Heading.Detail;
 }
-
-internal sealed record QuotaSectionPart(QuotaProvider Source, QuotaLine Title, IReadOnlyList<QuotaLine> Rows, QuotaLine Metadata);
 
 // Shared quota presentation. Hosts own bars, palette, layout and tooltip behavior, not wording.
 internal static class QuotaPanelModel
