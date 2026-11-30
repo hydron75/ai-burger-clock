@@ -868,7 +868,7 @@ internal sealed class MacStatusPanel : IDisposable
             next.StringValue != schedule.Next || next.ToolTip != schedule.NextDetail || timeZone.StringValue != schedule.TimeZone)
             throw new InvalidOperationException("Schedule lines differ from the shared panel model.");
         if (cards.Count != 4 || !cards.Keys.SequenceEqual(Enum.GetValues<ProviderKind>()))
-            throw new InvalidOperationException("The popover must show four provider cards (ChatGPT, Claude, Gemini, xAI).");
+            throw new InvalidOperationException("The popover must show four provider cards (ChatGPT, Claude, Google AI, xAI).");
         foreach (ProviderCardText text in StatusPanelModel.Cards(states, snapshot.State))
         {
             Card card = cards[text.Provider];
@@ -901,6 +901,11 @@ internal sealed class MacStatusPanel : IDisposable
             throw new InvalidOperationException($"The provider cards are not evenly spaced ({string.Join(", ", gaps)}pt).");
         if (cards[ProviderKind.OpenAI].Heading.StringValue.Split(' ')[0] != "ChatGPT")
             throw new InvalidOperationException("The OpenAI card does not show the ChatGPT product name.");
+        // The official status of ProviderKind.Gemini is shown as Google AI (#223); the quota boxes keep their own names.
+        Card google = cards[ProviderKind.Gemini];
+        if (!google.Heading.StringValue.StartsWith("Google AI   ", StringComparison.Ordinal) ||
+            !google.View.Detail.Contains("\n대상: Google 공식 대시보드의 Gemini 제품 기준 · Gemini 앱·Antigravity 공통 · Gemini Notebook·기타 제품 제외\n", StringComparison.Ordinal))
+            throw new InvalidOperationException("The Gemini status card does not show the Google AI name and its scope line.");
         var sections = QuotaPanelModel.Sections(quotaStates, snapshot.NowUtc, recentEarlyResets);
         if (quotas.Count != sections.Count)
             throw new InvalidOperationException("Quota sections differ from the shared panel model.");

@@ -78,7 +78,7 @@ internal static class StatusPanelModel
     {
         ProviderKind.OpenAI => "ChatGPT/Work·대화·Agent·Deep Research·파일·검색·로그인·Apps/연결 서비스·Codex(Web/Desktop/API/VS Code/CLI)",
         ProviderKind.Claude => "Claude.ai·Claude Code·Claude Cowork·Claude API(api.anthropic.com)",
-        ProviderKind.Gemini => "Google 공식 대시보드의 Gemini 제품 · Gemini Notebook·기타 제품 제외",
+        ProviderKind.Gemini => "Google 공식 대시보드의 Gemini 제품 기준 · Gemini 앱·Antigravity 공통 · Gemini Notebook·기타 제품 제외",
         ProviderKind.Xai => "Grok·Cursor·Grok Bot · 공식 사건 피드 기준 (Imagine 제외)",
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };

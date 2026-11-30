@@ -5,12 +5,15 @@
 ## 준비와 사용자 실행
 
 1. Codex는 승인된 후보를 별도 `artifacts/<배포>/candidate/AI Burger Clock.exe`에 빌드·검사합니다. `build.ps1 -Publish`로 운영 dist를 바꾸는 대신 해당 배포의 후보 경로를 사용합니다. 빌드·self-test·smoke 통과 근거는 해당 버전 기록에 남깁니다.
+   - [Test-WindowsCandidatePdb.ps1](tools/Test-WindowsCandidatePdb.ps1)로 후보 EXE 내부의 `AI Burger Clock.dll`에 내장 PDB가 있는지 확인합니다. 종료 코드 0과 `EmbeddedPdb=true`를 확인하고 SHA-256이 포함된 JSON 결과를 후보 폴더의 상위에 `candidate-pdb.json`으로 보관합니다. 검사가 실패하면 영수증 생성을 보류합니다.
 2. Codex가 [New-WindowsDeploymentReceipt.ps1](tools/New-WindowsDeploymentReceipt.ps1)로 영수증을 만듭니다. 후보의 FileVersion·ProductVersion·소스 커밋·SHA-256·크기를 파일에서 읽고, 이전 배포의 `candidate.json` 또는 이 계약의 영수증에서 이전 EXE 신원을 가져옵니다. 생성기는 운영 dist·DB·레지스트리를 읽거나 앱을 실행하지 않습니다. 이전 기록을 잃었으면 임의 추정하지 않고 준비를 중단합니다.
 3. 사용자는 운영 앱을 트레이 → 종료로 정상 종료합니다. Codex가 제공한 **명령 한 줄**을 Codex 밖 비패키지 64비트 MSI PowerShell 7에서 실행합니다. 후보 경로·버전·해시를 직접 입력하지 않습니다. 관리자 권한은 필요 없습니다.
 
 준비 시 Codex가 사용하는 합성 예시:
 
 ```powershell
+& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoLogo -NoProfile -File ./tools/Test-WindowsCandidatePdb.ps1 -CandidatePath 'C:/Example/AiBurgerClock/artifacts/release-next/candidate/AI Burger Clock.exe' > 'C:/Example/AiBurgerClock/artifacts/release-next/candidate-pdb.json'
+if ($LASTEXITCODE -ne 0) { throw '후보 EXE의 내장 PDB 확인 실패' }
 pwsh -NoLogo -NoProfile -File ./tools/New-WindowsDeploymentReceipt.ps1 -CandidatePath 'C:/Example/AiBurgerClock/artifacts/release-next/candidate/AI Burger Clock.exe' -PreviousIdentityPath 'C:/Example/AiBurgerClock/artifacts/release-previous/candidate.json' -ReceiptPath 'C:/Example/AiBurgerClock/artifacts/release-next/deployment-receipt.json'
 ```
 

@@ -73,12 +73,13 @@ internal static class TrayPresentation
             if (official == OfficialStatus.Stale) label += "/STALE";
             return (displayName?.Invoke(provider) ?? provider.ToString()) + " " + label;
         }));
-        // With four long BURGER/STALE labels, omit only the redundant app-name prefix.
-        // Preserve every provider label, the schedule and the countdown within 127 characters.
+        // Fit all four Provider lines into NotifyIcon's 127-character limit.
         string remaining = minutePrecision
             ? DisplayFormatting.FormatRemainingMinutes(schedule.Remaining)
             : DisplayFormatting.FormatRemaining(schedule.Remaining);
-        string text = $"AI Burger Clock · {state}{holiday}\n전환까지 {remaining}\n{providers}";
-        return text.Length <= 127 ? text : $"{state}{holiday}\n전환까지 {remaining}\n{providers}";
+        string compact = $"{state}{holiday}\n전환까지 {remaining}\n{providers}";
+        string text = "AI Burger Clock · " + compact;
+        if (text.Length <= 127) return text;
+        return compact.Length <= 127 ? compact : $"{state}{holiday}\n{remaining} 후\n{providers}";
     }
 }

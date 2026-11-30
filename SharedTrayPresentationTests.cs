@@ -62,12 +62,13 @@ internal static class SharedTrayPresentationTests
 
             string tooltip = TrayPresentation.Tooltip(schedule, statuses, ProviderNames.Provider);
             Check(tooltip.Length <= 127, "NotifyIcon tooltip length: " + context + " (" + tooltip.Length + ")");
-            Check(tooltip.Contains("전환까지 " + DisplayFormatting.FormatRemaining(schedule.Remaining), StringComparison.Ordinal),
+            string[] lines = tooltip.Split('\n');
+            Check(lines.Length == 6, "One Schedule/countdown/provider line each: " + context);
+            string countdown = DisplayFormatting.FormatRemaining(schedule.Remaining);
+            Check(lines[1] == "전환까지 " + countdown || lines[1] == countdown + " 후",
                 "Tooltip retains countdown: " + context);
             Check(tooltip.Contains(schedule.State == AgentState.FullThrottle ? "FULL THROTTLE" : "BURGER TIME", StringComparison.Ordinal),
                 "Tooltip retains Schedule: " + context);
-            string[] lines = tooltip.Split('\n');
-            Check(lines.Length == 6, "One Schedule/countdown/provider line each: " + context);
             foreach (var status in statuses)
             {
                 Recommendation independent = ExpectedRecommendation(schedule.State, status.Status);
@@ -123,8 +124,9 @@ internal static class SharedTrayPresentationTests
             "Holiday marker remains within tooltip limit with four stale providers");
         Check(!TrayPresentation.Tooltip(unadjustedHoliday, allStale, ProviderNames.Provider).Contains("공휴일", StringComparison.Ordinal),
             "No holiday marker when policy is disabled");
-        Check(TrayPresentation.Tooltip(burger, allStale, ProviderNames.Provider).Length <= 127,
-            "Longest ordinary all-STALE Burger tooltip fits NotifyIcon");
+        string longestTooltip = TrayPresentation.Tooltip(burger, allStale, ProviderNames.Provider);
+        Check(longestTooltip.Length <= 127 && longestTooltip.Split('\n')[1] == DisplayFormatting.FormatRemaining(burger.Remaining) + " 후",
+            "Longest all-STALE Burger tooltip retains the full countdown in its shorter form");
 
         Check(ProviderKind.OpenAI.ToString() == "OpenAI", "Stored provider identity stays OpenAI");
         Check(TrayPresentation.Tooltip(full, allStale).Contains("\nOpenAI ", StringComparison.Ordinal),
@@ -139,8 +141,8 @@ internal static class SharedTrayPresentationTests
         Check(namedRecovery == ("ChatGPT 정상화", "ChatGPT: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
             "Recovery title and body use the host display name");
         Check(TrayPresentation.ProviderNotification(ProviderKind.Gemini, Recommendation.Go, "ignored", ProviderNames.Provider) ==
-            ("Gemini 정상화", "Gemini: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
-            "Gemini recovery body names the provider");
+            ("Google AI 정상화", "Google AI: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
+            "Google AI recovery body names the provider");
         Check(TrayPresentation.ProviderNotification(ProviderKind.Xai, Recommendation.Go, "Fixture", ProviderNames.Provider) ==
             ("xAI 정상화", "Grok·Cursor·Grok Bot: Fixture\n현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
             "xAI recovery title and product-scoped body stay unchanged");

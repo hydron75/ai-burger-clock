@@ -159,7 +159,7 @@ internal static class UIRegressionChecks
             "Shared Caution tone retains the Windows Provider HOLD color");
         Check(context.CurrentAppearance == new TrayAppearance(AgentState.FullThrottle, TrayAttention.Orange) &&
             context.TrayIcon.Text.Contains("ChatGPT HOLD") && context.TrayIcon.Text.Contains("Claude GO") &&
-            context.TrayIcon.Text.Contains("Gemini GO"), "Degraded provider makes orange F and independent tooltip recommendations");
+            context.TrayIcon.Text.Contains("Google AI GO"), "Degraded provider makes orange F and independent tooltip recommendations");
         Check(context.TrayIcon.BalloonTipTitle == "ChatGPT 작업 권고 변경" &&
             context.TrayIcon.BalloonTipText == TrayPresentation.ProviderNotification(ProviderKind.OpenAI, Recommendation.Hold,
                 monitor.Snapshot().Single(s => s.Provider == ProviderKind.OpenAI).Reason).Body,
@@ -177,7 +177,7 @@ internal static class UIRegressionChecks
         context.ShowWindow();
         SmokeTest.RenderAndCheckLayout(context.StatusWindow, "provider-outage.png", reportDirectory);
         Check(Descendants(context.StatusWindow).OfType<Label>().Any(l => l.Text == "Claude   GO") &&
-            Descendants(context.StatusWindow).OfType<Label>().Any(l => l.Text == "Gemini   GO"), "ChatGPT STOP leaves Claude and Gemini GO in UI");
+            Descendants(context.StatusWindow).OfType<Label>().Any(l => l.Text == "Google AI   GO"), "ChatGPT STOP leaves Claude and Google AI GO in UI");
         var deactivate = typeof(Form).GetMethod("OnDeactivate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         context.StatusWindow.WithoutAutoHide(() => deactivate.Invoke(context.StatusWindow, [EventArgs.Empty]));
         Check(context.StatusWindow.Visible, "Owned warning message does not auto-hide the status window");
@@ -311,7 +311,7 @@ internal static class UIRegressionChecks
             }
         }
         Check(total == 16, "Provider row/tray menu handlers store all 4 providers x 4 event types");
-        Check(trayRoot.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).SequenceEqual(new[] { "ChatGPT", "Claude", "Gemini", "xAI" }),
+        Check(trayRoot.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).SequenceEqual(new[] { "ChatGPT", "Claude", "Google AI", "xAI" }),
             "Windows recording menu shows ChatGPT without changing provider order");
         var events = await store.ReadUsageAsync(null);
         Check(events.All(e => e.SchedulePolicyVersion == AgentSchedule.HolidayPolicyVersion && e.HolidayAdjustmentEnabled == true &&

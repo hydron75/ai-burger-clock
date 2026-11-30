@@ -4098,3 +4098,52 @@ native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행�
 
 ### 수행하지 않은 검증 (0.13.1 배포)
 배포 번들의 native smoke, 값의 직접 대조, 실제 로그아웃·만료 상태, 운영 DB·로그 확인, 실제 1280×800·1024×640 디스플레이, VoiceOver 실사용, 재부팅 뒤 로그인 자동 실행, 0.13.0으로 되돌리기.
+
+## 105. 공식 상태 Google AI 표시(PR #223)의 Mac 호스트
+
+2026-11-30. 기준은 #223의 브랜치 `codex/google-ai-status-label` HEAD `5f4154558fc8fc3323a4f0909e38216b2561f68f`이다. 이 PR(Mac 파일·Mac 문서)의 base는 #223의 브랜치다. 버전은 올리지 않았다(0.13.1 / 42 그대로). 공통 원본과 Windows 파일은 고치지 않았다.
+
+### 동작
+- **공통 변경:** `ProviderNames.Provider`가 `ProviderKind.Gemini`(저장 문자열 `Gemini` 포함)를 **Google AI**로 표시한다. 상태 상세의 대상 줄은 `Google 공식 대시보드의 Gemini 제품 기준 · Gemini 앱·Antigravity 공통 · Gemini Notebook·기타 제품 제외`다.
+- **Mac 앱 코드:** 상태 쪽 표시에 `Gemini`를 직접 쓴 곳이 없다. 카드 제목, 메뉴바 툴팁, 상태 알림, 기록 메모 창 제목, 저장 안내, 통계 행이 모두 공통 함수를 거치므로 제품 동작을 위한 Mac 코드 변경은 없다. Mac 코드에 직접 쓴 `Gemini`는 한도 쪽(`Gemini 사용량` 메뉴와 로그인 창, 안내 문구, 막대 색 이름)과 smoke 검사의 문자열이다.
+- **바꾸지 않은 것:** 한도 박스 이름 `Gemini`·`Antigravity`, 공식 상태 판정, 저장 값.
+- **툴팁 길이:** 공통 `TrayPresentation.Tooltip`의 127자 처리가 Mac에도 적용된다. Mac은 분 단위 카운트다운이라 가장 긴 조합(네 Provider 모두 BURGER TIME의 STALE)에서도 `전환까지 HH:MM` 줄이 유지된다. 앞머리 `AI Burger Clock · `는 길면 빠지는 기존 규칙 그대로이며, 이름이 3자 길어졌다.
+
+### 표시 위치와 확인 방법
+
+| 위치 | 확인 |
+|---|---|
+| 상태 카드 제목(VoiceOver 라벨 포함) | native smoke: `Google AI   …` 제목, 가장 긴 `Google AI   BURGER + CHECK`가 잘리지 않음. 합성 그림 |
+| 상태 상세 대상 줄 | native smoke: 새 문구. 합성 상세 그림 |
+| 메뉴바 툴팁 | native smoke: `Google AI HOLD`, 가장 긴 조합의 줄 유지 |
+| 상태 알림 | native smoke: 알림 요청의 제목 `Google AI 작업 권고 변경`·`Google AI 정상화`와 정상화 본문. 실제 배너는 띄우지 않음 |
+| 통계 행 | native smoke: `Google AI · 전체`가 있고 Provider 비교 행에 `Gemini`가 없음 |
+| 기록 메모 창 제목·저장 안내 | 코드 확인(`ProviderNames.Provider`, `FeedbackText.RecordSaved`). 모달 창은 smoke에서 띄우지 않음 |
+| 카드의 오른쪽 클릭 기록 메뉴 | 항목에 Provider 이름이 없다. 공통 항목과 같은지는 기존 검사 |
+| 한도 박스 이름 | native smoke: `Gemini`·`Antigravity`를 직접 적어 대조. 합성 그림 |
+
+### 공통 상태 사유 문구 (고치지 않음)
+`ProviderStatusClient`가 만드는 사유·관련 구성요소 문구는 `Gemini 진행 중 장애 없음`, `Gemini · <상태>`, `Gemini incident …`처럼 `Gemini`를 그대로 쓴다. 그래서 실제 조회 결과에서는 `Google AI` 카드의 사유 줄·상세·장애 알림 본문에 `Gemini`가 함께 보일 수 있다. 공통 원본이라 고치지 않았다.
+
+### 변경 파일
+수정: `Mac/MacApplication.cs`(smoke), `Mac/MacStatusPanel.cs`(smoke 검사), `Mac/MacAntigravitySmoke.cs`(smoke), `Mac/README.md`, `MACOS_PORT.md`. 신규 파일은 없다.
+
+### 검증 (임시 worktree, 저장소 경로 아님)
+환경: Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 검사한 커밋은 `c4ee7a2d39d5382457f76bc220238cd29399f4d7`이며, 그 뒤의 커밋(이 기록)은 Markdown만 바꾼다.
+
+| 항목 | 결과 |
+|---|---|
+| `bash Mac/build.sh` 옵션 없음 | Shared.Tests **291,836건 PASS**, 경고 0 / 오류 0 |
+| native `--smoke-test` 1회 | 종료 코드 0, PASS, SKIP 0. 전체 화면 앱이 없는 디스플레이에서 창 검사. 팝오버는 이 화면의 1026pt 사용 높이에서 380×899pt, 751pt·591pt에서 잘리지 않음 |
+| 번들 | 0.13.1 / 42, `codesign --verify --deep --strict` 통과 |
+| 합성 그림 확인 | smoke가 저장한 그림 중 팝오버 3장(라이트 2장·다크 1장)과 Gemini 상태 상세 1장: 카드 `Google AI`, 상세의 새 대상 줄, 라이트 팝오버의 한도 박스 `Gemini`·`Antigravity` |
+| 임시 사본 정리 | smoke 뒤 `lsregister -u`, LaunchServices 등록 수 2 → **1** |
+| 운영 앱 | 0.13.1 프로세스 유지(같은 PID), 실행 파일·앱 DLL SHA-256 앞 16자리가 104절 값과 같음. 최근 30분의 이 앱 충돌 보고 없음 |
+
+### 수행하지 않은 검증
+- 실제 공식 상태 조회·장애 데이터, 실제 알림 배너, 기록 메모 창과 저장 안내의 화면, 실제 툴팁 화면, VoiceOver 실사용.
+- 라이트 모드 합성 팝오버 그림에서는 카드 사유 줄 같은 보조 색 글자가 보이지 않는다. #218 작업(102절)의 그림에서도 같으며, 그림 저장 방식의 문제인지 실제 화면도 그런지는 확인하지 않았다.
+- Windows 확인, 병합해 합친 HEAD의 확인, 운영 앱 교체.
+
+### 병합 순서
+이 PR을 #223의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #223을 main에 병합한다(AGENTS 종속 PR 순서).
