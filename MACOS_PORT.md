@@ -3924,3 +3924,27 @@ native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행�
 
 ### 병합 순서
 이 PR을 #211의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #211을 main에 병합한다(AGENTS 종속 PR 순서).
+
+## 100. 0.13.0 정리 (한도 박스 분리)
+
+2026-11-30. Mac 0.12.0 / build 40 → **0.13.0 / build 41**. 한도 박스 분리(P4, 공통 PR #211, Mac 호스트 PR #212)를 싣는 버전 올림이다. 이 PR은 버전 필드와 문서만 바꾼다. 배포는 메인 지시를 받고 한다.
+
+### 버전 필드
+`Version` 0.13.0, `AssemblyVersion` 0.13.0.0, `FileVersion` 0.13.0.0, `ApplicationVersion` 41(`CFBundleVersion`). `Info.plist`에는 적지 않는다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 기준 main(PR #211 병합) | `7ed585acf71640f0a88efcb09b7e3eb566bcea69`(파일 트리 `ba2c95da88d666ac692217c478fc8f4f2490ca49`, #211 HEAD `e32d17d3f9c5a1a820c106dc46a15ffa8e5d7245`와 같음) |
+| 버전 변경 커밋(앱 소스) | `c41b1f24b6384b52b12791ed2b75bd4fbd526aec`(브랜치 `claude/mac-0-13-0`, 기준 main과의 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드뿐. 이 절의 기록 커밋은 문서만 바꿈) |
+
+### 이번 번들에 실리는 변경 (0.12.0 배포 소스 `a372a65` 대비)
+- 팝오버 한도 박스가 Codex → Claude → Gemini → xAI → Antigravity 다섯 개가 된다. Gemini 박스는 Gemini 앱 한도만 보인다(99절).
+- xAI 박스 상세에 조회 성공이나 로그인 필요 근거가 있을 때 `로그인 상태` 절이 생긴다.
+- 공통 한도 기록은 리셋 시각과 허용 오차가 지난 열린 주기를 닫는다. 웹 한도 캐시의 추정 리셋 정밀도는 이전 캐시와 호환되는 선택 필드다. DB 이관은 없다(PR #211).
+
+### 배포 전 검증 (임시 worktree, 저장소 경로 아님, 버전 변경 커밋 `c41b1f2`)
+Shared.Tests **291,834건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / 오류 0, 번들 0.13.0 / 41, `codesign --verify --deep --strict` 통과. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 빌드만 했고 LaunchServices 등록 수는 1이다. 실행 중인 0.12.0 앱은 건드리지 않았다(프로세스 유지, 실행 파일·앱 DLL SHA-256이 98절 값과 같음). native smoke는 지시에 따라 생략했다(이 PR에 코드 변경 없음).
+
+### 수행하지 않은 검증 (0.13.0)
+버전 변경 커밋의 native smoke. 마지막 native smoke는 #212 작업의 1회(99절)이며, 그 뒤 검사 조건 한 줄과 공통의 미사용 선언을 지운 소스로는 실행하지 않았다. 배포와 운영 앱 교체, 99절의 미확인 항목(실제 계정의 팝오버 화면·조회, 실제 저해상도 디스플레이, 실제 Grok CLI의 로그인 상태 표시 등), 0.12.0으로 되돌리기.
