@@ -19,6 +19,7 @@ internal static class WindowsQuotaP0Checks
         try
         {
             await WebStatesAsync(directory, Check);
+            await AntigravityWireAsync(Check);
             await CoalescingAsync(directory, Check);
             await CancellationAsync(directory, Check);
             await LogoutAsync(directory, Check);
@@ -49,7 +50,7 @@ internal static class WindowsQuotaP0Checks
         var live = Provider(packets.Single());
         check(live.GetProperty("webState").GetString() == "ok" && live.GetProperty("reading").GetString() == "ok" &&
             live.GetProperty("rows").GetArrayLength() == 2 && live.GetProperty("nextCheckUtc").GetDateTimeOffset() == Epoch.AddMinutes(30),
-            "3.3-4 schema v2 sends both live Gemini rows and its deadline");
+            "3.3-4 schema v3 still sends both live Gemini rows and its deadline");
         h.RequestWeb();
         await h.ReadWebAsync();
         check(packets.Count == 1, "3.3-4 unchanged web results do not send");
@@ -80,9 +81,9 @@ internal static class WindowsQuotaP0Checks
             Provider(packets.Last()).GetProperty("nextCheckUtc").ValueKind == JsonValueKind.Null, "3.3-4 off is an explicit state with no deadline");
         using (var packet = JsonDocument.Parse(packets.First()))
         {
-            check(packet.RootElement.GetProperty("schemaVersion").GetInt32() == 2 &&
+            check(packet.RootElement.GetProperty("schemaVersion").GetInt32() == 3 &&
                 packet.RootElement.GetProperty("providers").EnumerateArray().Select(p => p.GetProperty("provider").GetString())
-                    .SequenceEqual(["Codex", "Claude", "Gemini", "Xai"]), "3.3-4/8 schema and identity order survive on the wire");
+                    .SequenceEqual(["Codex", "Claude", "Gemini", "Xai", "Antigravity"]), "3.3-4/8 schema v3 appends the fifth Provider");
         }
 
         using var cached = new QuotaP0Harness(Path.Combine(directory, "cache", "test.db"), hasWeb: true, enabled: true);
@@ -122,6 +123,103 @@ internal static class WindowsQuotaP0Checks
             check(sent.GetProperty("reading").GetString() == "none" && sent.GetProperty("rows").GetArrayLength() == 0 &&
                 sent.GetProperty("nextCheckUtc").GetDateTimeOffset() == Epoch.AddMinutes(30), "3.3-4 observed: cold web failures still carry nextCheckUtc");
         }
+    }
+
+    private static async Task AntigravityWireAsync(Action<bool, string> check)
+    {
+        var reader = new AntigravityUsageTests.Reader();
+        var gemini = new GeminiWireReader();
+        var now = AntigravityUsageTests.Epoch;
+        var registration = AccountQuotaMonitor.CreateSources(new AccountQuotaClient(), null, gemini, true, reader);
+        using var monitor = new AccountQuotaMonitor(registration, utcNow: () => now, zone: TimeZoneInfo.Utc);
+        var packets = new List<byte[]>();
+        var settings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
+            "00000000-0000-0000-0000-000000000001", 1);
+        byte[] Snapshot(IReadOnlyList<QuotaState> states) =>
+            WindowsQuotaExportSnapshot.Serialize(states, settings, now, "0.0.0-synthetic");
+        using var bridge = new WindowsQuotaExportBridge(monitor, states => packets.Add(Snapshot(states)));
+        async Task ReadAsync()
+        {
+            monitor.RequestSourceRefresh(Antigravity);
+            await monitor.RefreshSourceIfDueAsync(Antigravity);
+        }
+        JsonElement Last() => Provider(packets[^1], nameof(Antigravity));
+
+        monitor.SetMode(Antigravity, QuotaSourceMode.Active);
+        var awaiting = Provider(Snapshot(monitor.Snapshot()), nameof(Antigravity));
+        check(packets.Count == 0 && !awaiting.TryGetProperty("webState", out _) &&
+            awaiting.GetProperty("rows").GetArrayLength() == 0, "3.3-4 Antigravity awaiting its first result does not send");
+        await ReadAsync();
+        var first = Last();
+        var rows = first.GetProperty("rows");
+        check(packets.Count == 1 && first.GetProperty("webState").GetString() == "ok" &&
+            first.GetProperty("reading").GetString() == "ok" &&
+            rows.EnumerateArray().Select(row => row.GetProperty("id").GetString()).SequenceEqual(
+                [AntigravityUsagePage.FiveHourId, AntigravityUsagePage.WeeklyId]) &&
+            rows.EnumerateArray().Select(row => row.GetProperty("resetPrecisionMinutes").GetInt32()).SequenceEqual([1, 60]),
+            "3.3-4 v3 Antigravity rows include their positive reset precision, in order");
+        await ReadAsync();
+        check(packets.Count == 1, "3.3-4 unchanged Antigravity result does not send again");
+
+        reader.Page = AntigravityUsageTests.Valid(AntigravityUsageTests.Text
+            .Replace("You have used some of your 5-hour limit, it will fully refresh in 1 hour, 2 minutes.\n", "", StringComparison.Ordinal)
+            .Replace("61%", "100%", StringComparison.Ordinal));
+        await ReadAsync();
+        var noReset = Last().GetProperty("rows")[0];
+        check(packets.Count == 2 && noReset.GetProperty("resetsAtUtc").ValueKind == JsonValueKind.Null &&
+            !noReset.TryGetProperty("resetPrecisionMinutes", out _), "3.3-4 v3 omits precision when Antigravity has no reset estimate");
+
+        foreach (var (page, webState) in new[]
+        {
+            (AntigravityUsageTests.Valid("synthetic changed page"), "formatChanged"),
+            (AntigravityUsageTests.Valid() with { TimedOut = true }, "loadFailed")
+        })
+        {
+            int before = packets.Count;
+            reader.Page = page;
+            await ReadAsync();
+            var result = Last();
+            check(packets.Count == before + 1 && result.GetProperty("webState").GetString() == webState &&
+                result.GetProperty("reading").GetString() == "previous" && result.GetProperty("rows")[1]
+                    .GetProperty("resetPrecisionMinutes").GetInt32() == 60, "3.3-4 Antigravity " + webState + " retains previous rows");
+            await ReadAsync();
+            check(packets.Count == before + 1, "3.3-4 repeating Antigravity " + webState + " does not resend");
+        }
+
+        reader.Page = new(new Uri("https://accounts.google.com/"), null, null, null, false);
+        await ReadAsync();
+        var login = Last();
+        check(packets.Count == 5 && login.GetProperty("webState").GetString() == "loginRequired" &&
+            login.GetProperty("reading").GetString() == "none" && login.GetProperty("rows").GetArrayLength() == 0 &&
+            login.GetProperty("lastSuccessUtc").ValueKind == JsonValueKind.Null &&
+            login.GetProperty("nextCheckUtc").ValueKind == JsonValueKind.Null, "3.3-4 Antigravity login required clears rows and times");
+        await ReadAsync();
+        check(packets.Count == 5, "3.3-4 repeated Antigravity login requirement does not resend");
+        monitor.SetMode(Antigravity, QuotaSourceMode.Off);
+        monitor.SetMode(Antigravity, QuotaSourceMode.Off);
+        check(packets.Count == 6 && Last().GetProperty("webState").GetString() == "off" &&
+            Last().GetProperty("rows").GetArrayLength() == 0, "3.3-4 Antigravity off sends the transition only");
+
+        reader.Page = AntigravityUsageTests.Valid();
+        monitor.SetMode(Antigravity, QuotaSourceMode.Active);
+        await ReadAsync();
+        check(packets.Count == 7 && Last().GetProperty("rows").GetArrayLength() == 2,
+            "3.3-4 Antigravity resumes with fresh usage after re-enable");
+        int loaded = reader.Calls;
+        await monitor.RefreshSourceIfDueAsync(Gemini);
+        check(packets.Count == 8 && Provider(packets[^1]).GetProperty("webState").GetString() == "loginRequired" &&
+            Last().GetProperty("webState").GetString() == "loginRequired" && Last().GetProperty("rows").GetArrayLength() == 0,
+            "3.3-4 shared login loss hides both web results in one packet");
+        await ReadAsync();
+        check(reader.Calls == loaded && packets.Count == 8 &&
+            monitor.Snapshot().Single(state => state.Provider == Antigravity).Reading is not null,
+            "3.3-4 deferral keeps the Antigravity snapshot without contacting the reader or sending twice");
+    }
+
+    private sealed class GeminiWireReader : IGeminiUsagePageReader
+    {
+        public Task<GeminiUsagePageLoad> LoadAsync(string url, string script, CancellationToken cancellationToken) =>
+            Task.FromResult(WebSignedOut);
     }
 
     private static async Task CoalescingAsync(string directory, Action<bool, string> check)

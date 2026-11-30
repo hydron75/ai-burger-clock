@@ -59,7 +59,9 @@ internal static class QuotaViewportUiChecks
         var client = new TestAccountQuotaClient(() => now);
         var states = new List<QuotaState>();
         foreach (var provider in QuotaProviders.Boxes)
-            states.Add(new QuotaState(provider, await client.ReadAsync(provider, CancellationToken.None),
+            states.Add(new QuotaState(provider, provider == QuotaProvider.Antigravity
+                    ? AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), now).Reading
+                    : await client.ReadAsync(provider, CancellationToken.None),
                 LastSuccessfulCheckUtc: now, NextCheckUtc: now.AddHours(1),
                 Mode: provider == QuotaProvider.Gemini ? QuotaSourceMode.Unavailable : QuotaSourceMode.Active));
         var failures = new List<string>();
@@ -92,9 +94,10 @@ internal static class QuotaViewportUiChecks
                 var cardSizes = boxes.Select(box => box.Size).ToArray();
                 int gap = caption.Top - view.Bottom;
                 Check(view.Top == originalBounds[view].Top, prefix + ": quota viewport preserves its header baseline");
-                Check(view.Visible && boxes.Length == 4 && boxes.Sum(box => box.Controls.OfType<QuotaBalanceBar>().Count()) == 6 &&
-                    boxes.Single(box => box.Name == "GeminiQuotaBox").Controls.OfType<QuotaBalanceBar>().Count() == 0,
-                    prefix + ": four synthetic Providers retain enabled quota bars and Gemini policy notice");
+                Check(view.Visible && boxes.Length == 5 && boxes.Sum(box => box.Controls.OfType<QuotaBalanceBar>().Count()) == 8 &&
+                    boxes.Single(box => box.Name == "GeminiQuotaBox").Controls.OfType<QuotaBalanceBar>().Count() == 0 &&
+                    boxes[^1].Name == "AntigravityQuotaBox" && boxes[^1].Controls.OfType<QuotaBalanceBar>().Count() == 2,
+                    prefix + ": independent fifth box shows both Antigravity rows");
                 Check(gap >= 0 && gap <= Scale(6), prefix + ": quota bottom/caption gap is at most 6 DIP (actual=" + gap + "px)");
                 Check(window.Size == originalSize, prefix + ": quota toggle preserves window dimensions");
                 Check(view.VerticalScroll.Visible && !view.HorizontalScroll.Visible, prefix + ": quota contents retain vertical-only scrolling");
@@ -321,14 +324,15 @@ internal static class AccountQuotaUiChecks
         context.RefreshStatus(false);
         boxes = context.StatusWindow.QuotaView.Controls.OfType<Panel>().ToArray();
         labels = QuotaLabels();
-        Check(boxes.Select(box => box.Name).SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "XaiQuotaBox" }),
-            "Gemini and xAI follow ChatGPT and Claude without another status card");
+        Check(boxes.Select(box => box.Name).SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "XaiQuotaBox", "AntigravityQuotaBox" }),
+            "Antigravity follows xAI as the fifth quota box");
         var xaiBox = Box(QuotaProvider.Xai);
         Check(xaiBox.Controls.OfType<QuotaBalanceBar>() is var xaiBars && xaiBars.Count() == 1 &&
             xaiBars.Single().ElapsedPercent is > 42 and < 43 &&
             ProviderLabels(QuotaProvider.Xai).Any(label => label.Text.StartsWith("주간 크레딧  37.5% 사용", StringComparison.Ordinal)) &&
-            context.StatusWindow.QuotaView.DetailFor(xaiBox).Contains("자동 30분 · 수동 Refresh · 실패 시 30분 뒤 다시 조회", StringComparison.Ordinal),
-            "xAI has one weekly-credit row, time boundary and ten-minute scheduled-policy detail");
+            context.StatusWindow.QuotaView.DetailFor(xaiBox).Contains("자동 30분 · 수동 Refresh · 실패 시 30분 뒤 다시 조회", StringComparison.Ordinal) &&
+            context.StatusWindow.QuotaView.DetailFor(xaiBox).Contains("\n로그인 상태\n로그인 확인\n", StringComparison.Ordinal),
+            "xAI has a weekly credit row, time boundary and sign-in evidence from its successful quota read");
         var geminiBox = Box(QuotaProvider.Gemini);
         const string geminiWebOff = "꺼짐 · 로그인하면 Gemini 앱 사용량 조회";
         Check(geminiBox.BackColor == Color.White && geminiBox.BorderStyle == boxes[0].BorderStyle &&
@@ -349,9 +353,9 @@ internal static class AccountQuotaUiChecks
         Check(context.StatusWindow.ClientSize == size && context.StatusWindow.QuotaView.VerticalScroll.Visible &&
             !context.StatusWindow.QuotaView.HorizontalScroll.Visible && boxes.All(box =>
                 box.Controls.OfType<Label>().All(label => label.Bottom <= box.Height)),
-            "Four Provider boxes scroll only inside the existing quota viewport without enlarging the popup");
+            "Five Provider boxes scroll only inside the existing quota viewport without enlarging the popup");
         Check(labels.All(l => l.Height >= TextRenderer.MeasureText(l.Text, l.Font).Height),
-            "All four Provider boxes accommodate DPI-scaled text height");
+            "All five Provider boxes accommodate DPI-scaled text height");
         foreach (var section in QuotaPanelModel.Sections(monitor.Snapshot(), clock()))
         {
             var providerLabels = ProviderLabels(section.Provider);

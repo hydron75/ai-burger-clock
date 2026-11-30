@@ -529,7 +529,7 @@ internal static class AccountQuotaMonitorTests
     private static async Task CacheContinuityTestsAsync(string directory, Action<bool, string> check)
     {
         var store = new UsageStore(Path.Combine(directory, "continuity-cache.db"));
-        foreach (QuotaProvider provider in QuotaProviders.Boxes)
+        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
             await store.SaveQuotaAsync(new(1, Reading(provider, 80), Now.AddMinutes(-10), []));
         var release = Signal();
         var client = new FakeClient(async (provider, token) =>
@@ -777,7 +777,7 @@ internal static class AccountQuotaMonitorTests
         check(codex is { Version: 1 } && codex.SuccessfulAtUtc == Now && codex.Reading.Windows[0].UsedPercent == 25,
             "Reopened DB returns exact normalized quota and successful time");
         check(claude?.Reading.Windows[0].UsedPercent == 75, "Provider caches persist independently");
-        check(Scalar(path, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count,
+        check(Scalar(path, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count(provider => provider != QuotaProvider.Antigravity),
             "Repeated polling overwrites one bounded metadata cache entry per Provider");
         QuotaCache? geminiCache = await reopened.ReadQuotaAsync(QuotaProvider.Gemini);
         check(geminiCache?.Reading.Provider == QuotaProvider.Gemini && geminiCache.Reading.Windows[0].UsedPercent == 75,
@@ -789,7 +789,7 @@ internal static class AccountQuotaMonitorTests
         string legacyPath = Path.Combine(directory, "quota-legacy-cache.db");
         var legacyStore = new UsageStore(legacyPath);
         await legacyStore.InitializeAsync();
-        foreach (var provider in QuotaProviders.Boxes)
+        foreach (var provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
         {
             var legacy = new QuotaCache(1, new(provider,
                 [new("account:5h", "5시간", 100, Now.AddHours(5), 300),
@@ -814,7 +814,7 @@ internal static class AccountQuotaMonitorTests
                 "Source-generated quota save and restart preserve every normalized field");
         }
         check(Scalar(legacyPath, "PRAGMA user_version;") == 2 &&
-              Scalar(legacyPath, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count,
+              Scalar(legacyPath, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count(provider => provider != QuotaProvider.Antigravity),
             "Source generation changes neither SQLite schema nor quota metadata keys");
 
         var offline = new FakeClient((_, _) => Task.FromException<QuotaReading>(new IOException("Offline")));

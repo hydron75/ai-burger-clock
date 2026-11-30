@@ -101,19 +101,21 @@ internal static class WindowsGeminiWebUiChecks
                 state.Reading is not null && !state.IsRefreshing));
             context.RefreshStatus(false);
             Panel GeminiBox() => view.Controls.OfType<Panel>().Single(box => box.Name == "GeminiQuotaBox");
-            var combined = GeminiBox();
-            view.ScrollControlIntoView(combined);
+            Panel AntigravityBox() => view.Controls.OfType<Panel>().Single(box => box.Name == "AntigravityQuotaBox");
+            var antigravity = AntigravityBox();
+            view.ScrollControlIntoView(antigravity.Controls.Cast<Control>().MaxBy(control => control.Bottom)!);
             await SmokeUiProbe.SettleAsync(window);
-            check(view.Controls.OfType<Panel>().Count() == 4 && combined.Controls.OfType<QuotaBalanceBar>().Count() == 4 &&
-                combined.Controls.OfType<Label>().Any(label => label.Text == "Gemini 앱") &&
-                combined.Controls.OfType<Label>().Any(label => label.Text == "Antigravity") &&
-                view.DetailFor(combined).Contains("약 ", StringComparison.Ordinal),
-                "Antigravity and Gemini render as two parts of one four-row box with approximate reset detail");
-            SmokeTest.RenderAndCheckLayout(window, "antigravity-two-parts-synthetic.png", reportDirectory);
+            check(view.Controls.OfType<Panel>().Count() == 5 && GeminiBox().Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+                antigravity.Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+                antigravity.Controls.OfType<Label>().Any(label => label.Text == "Antigravity") &&
+                view.DetailFor(antigravity).Contains("약 ", StringComparison.Ordinal),
+                "Gemini and Antigravity render separate two-row boxes and Antigravity has approximate reset detail");
+            SmokeTest.RenderAndCheckLayout(window, "antigravity-fifth-box-synthetic.png", reportDirectory);
             WithMenu(() => items[3].PerformClick());
             context.RefreshStatus(false);
-            check(GeminiBox().Controls.OfType<QuotaBalanceBar>().Count() == 2 && session.AntigravityReads == 1,
-                "turning Antigravity off restores the original Gemini box");
+            check(GeminiBox().Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+                !AntigravityBox().Controls.OfType<QuotaBalanceBar>().Any() && session.AntigravityReads == 1,
+                "turning Antigravity off clears only the fifth box");
 
             int reads = session.Reads;
             var trayRefresh = menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == "상태·한도 새로 고침");

@@ -18,6 +18,7 @@ internal static class AntigravityWebText
 {
     internal const string MenuLabel = "Antigravity 사용량 조회";
     internal const string EnableGemini = "Gemini 웹 조회를 먼저 켜세요.";
+    internal const string OffText = "꺼짐 · Gemini 사용량 메뉴에서 Antigravity 조회 켜기";
     internal const string GeminiLoginRequired = "Gemini 로그인 필요 · Antigravity 사용량";
 }
 
@@ -27,6 +28,8 @@ internal static partial class AntigravityUsagePage
     internal const int PollMinutes = 30;
     internal const string FiveHourId = "antigravity-web:five-hour";
     internal const string WeeklyId = "antigravity-web:weekly";
+    private const string FiveHourLabel = "5시간";
+    private const string WeeklyLabel = "주간";
     private const string Title = "Gemini Models";
     private const string FiveHour = "Five Hour Limit Remaining";
     private const string Weekly = "Weekly Limit Remaining";
@@ -86,10 +89,10 @@ internal static partial class AntigravityUsagePage
         int fiveHour = Array.IndexOf(lines, FiveHour);
         int weekly = Array.IndexOf(lines, Weekly);
         string? issue = ReadWindow(lines.AsSpan(fiveHour + 1, (fiveHour < weekly ? weekly : lines.Length) - fiveHour - 1),
-            now, FiveHourId, "5시간", 300, out var shortWindow, out int shortPrecision);
+            now, FiveHourId, FiveHourLabel, 300, out var shortWindow, out int shortPrecision);
         if (issue is not null) return Format(issue);
         issue = ReadWindow(lines.AsSpan(weekly + 1, (weekly < fiveHour ? fiveHour : lines.Length) - weekly - 1),
-            now, WeeklyId, "주간", 10080, out var longWindow, out int longPrecision);
+            now, WeeklyId, WeeklyLabel, 10080, out var longWindow, out int longPrecision);
         return issue is null ? QuotaReadResult.Success(new(QuotaProvider.Antigravity, [shortWindow!, longWindow!]),
             new Dictionary<string, int> { [FiveHourId] = shortPrecision, [WeeklyId] = longPrecision }) : Format(issue);
     }
@@ -153,11 +156,12 @@ internal static partial class AntigravityUsagePage
 
     internal static bool IsWebReading(QuotaReading? reading) =>
         reading is { Provider: QuotaProvider.Antigravity, Windows.Count: 2 } &&
-        reading.Windows.Count(window => IsWindow(window, FiveHourId, 300)) == 1 &&
-        reading.Windows.Count(window => IsWindow(window, WeeklyId, 10080)) == 1;
+        IsWindow(reading.Windows[0], FiveHourId, FiveHourLabel, 300) &&
+        IsWindow(reading.Windows[1], WeeklyId, WeeklyLabel, 10080);
 
-    private static bool IsWindow(QuotaWindow? window, string id, int minutes) =>
-        window is { UsedPercent: >= 0 and <= 100 } && window.Id == id && window.WindowMinutes == minutes &&
+    private static bool IsWindow(QuotaWindow? window, string id, string label, int minutes) =>
+        window is { UsedPercent: >= 0 and <= 100 } && window.UsedPercent == Math.Truncate(window.UsedPercent) &&
+        window.Id == id && window.Label == label && window.WindowMinutes == minutes &&
         (window.ResetsAtUtc is { Offset: var offset } ? offset == TimeSpan.Zero : window.UsedPercent == 0);
 
     [GeneratedRegex(@"^([0-9]{1,3})%$", RegexOptions.CultureInvariant)]

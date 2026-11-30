@@ -10,7 +10,10 @@ internal static class LiveQuotaProbe
         foreach (var provider in QuotaProviders.Boxes)
         {
             if (!QuotaNames.HasCliRoute(provider))
-            { Console.WriteLine(QuotaNames.GeminiUnavailableText); continue; }
+            {
+                if (provider == QuotaProvider.Gemini) Console.WriteLine(QuotaNames.GeminiUnavailableText);
+                continue;
+            }
             try
             {
                 var reading = await client.ReadAsync(provider, CancellationToken.None);

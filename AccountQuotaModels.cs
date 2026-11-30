@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AiBurgerClock;
 
 // Append new providers: cached v1 JSON stores the existing numeric identities.
@@ -6,14 +8,13 @@ internal enum QuotaProvider { Codex, Claude, Gemini, Xai, Antigravity }
 internal static class QuotaProviders
 {
     internal static IReadOnlyList<QuotaProvider> Boxes { get; } =
-        Array.AsReadOnly(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai });
-    internal static IReadOnlyList<QuotaProvider> All { get; } =
-        Array.AsReadOnly(Boxes.Append(QuotaProvider.Antigravity).ToArray());
+        Array.AsReadOnly(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai, QuotaProvider.Antigravity });
+    internal static IReadOnlyList<QuotaProvider> All => Boxes;
 }
 
 internal static class QuotaNames
 {
-    // Default CLI route and quota alert/export eligibility. Gemini web activation
+    // Default CLI route. Gemini web activation
     // is separate and deliberately does not change the enum or wire identity.
     public static bool HasCliRoute(QuotaProvider provider) =>
         provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai;
@@ -32,7 +33,8 @@ internal static class QuotaNames
 
 // These are account quotas, not service-health observations or measured task results.
 internal sealed record QuotaWindow(
-    string Id, string Label, double UsedPercent, DateTimeOffset? ResetsAtUtc, int? WindowMinutes = null)
+    string Id, string Label, double UsedPercent, DateTimeOffset? ResetsAtUtc, int? WindowMinutes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ResetPrecisionMinutes = null)
 {
     public double RemainingPercent => 100 - UsedPercent;
 }

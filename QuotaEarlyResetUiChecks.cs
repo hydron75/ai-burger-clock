@@ -473,7 +473,7 @@ internal static class QuotaEarlyResetUiChecks
             // weekly windows. Prepare this duplicate-only restart fixture explicitly:
             // otherwise a fresh zero reading is a legitimate cached early reset now.
             bool zeroCachesReady = true;
-            foreach (QuotaProvider provider in QuotaProviders.Boxes)
+            foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
             {
                 await store.SaveQuotaAsync(new(1, new(provider, Rows(0, 0)), now.AddMinutes(-1), []));
                 QuotaCache? cached = await store.ReadQuotaAsync(provider);

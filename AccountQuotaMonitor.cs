@@ -7,7 +7,8 @@ internal sealed record QuotaState(QuotaProvider Provider, QuotaReading? Reading 
     DateTimeOffset? NextCheckUtc = null, bool IsRefreshing = false, bool IsPrevious = false,
     string CacheError = "", long ContinuityId = 0, QuotaAuth? Auth = null,
     QuotaFailure? Failure = null, QuotaPresentationPolicy? Presentation = null,
-    QuotaSourceMode Mode = QuotaSourceMode.Active, bool HasResultSinceModeChange = false);
+    QuotaSourceMode Mode = QuotaSourceMode.Active, bool HasResultSinceModeChange = false,
+    QuotaExportMode Export = QuotaExportMode.Completion, QuotaProvider? DependsOn = null);
 
 // Only normalized quota numbers/timestamps are cached, never CLI output or credentials.
 internal sealed record QuotaCache(int Version, QuotaReading Reading, DateTimeOffset SuccessfulAtUtc,
@@ -93,7 +94,8 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
     }
 
     private static QuotaState InitialState(IQuotaSource source, QuotaSourceMode mode) =>
-        new(source.Provider, ContinuityId: 1, Mode: mode, Presentation: source.Traits.Presentation);
+        new(source.Provider, ContinuityId: 1, Mode: mode, Presentation: source.Traits.Presentation,
+            Export: source.Traits.Export, DependsOn: source.Traits.DependsOn);
 
     internal bool EmitsObservations(QuotaProvider provider) => sources[provider].Source.Traits.EmitsObservations;
 
@@ -403,6 +405,12 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             if (result.Reading is not { } reading) return result;
             // Preserve a classified CLI failure even if process cleanup ran past the outer deadline.
             readToken.ThrowIfCancellationRequested();
+            if (source.Traits.Presentation.ApproximateReset && result.ResetPrecisionMinutes is { } precision)
+                reading = reading with { Windows = reading.Windows.Select(window => window with
+                {
+                    ResetPrecisionMinutes = window.ResetsAtUtc is not null && precision.GetValueOrDefault(window.Id) is > 0 and var minutes
+                        ? minutes : null
+                }).ToArray() };
             return QuotaReadResult.Success(ValidateReading(reading, source.Provider, utcNow(), source.Traits.Presentation),
                 result.ResetPrecisionMinutes);
         }

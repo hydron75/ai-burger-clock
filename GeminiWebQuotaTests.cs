@@ -31,7 +31,8 @@ internal static class GeminiWebQuotaTests
             missingReader.RequestSourceRefresh(QuotaProvider.Gemini);
             await missingReader.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
             var state = GeminiState(missingReader);
-            Check(state == new QuotaState(QuotaProvider.Gemini, ContinuityId: 1, Mode: QuotaSourceMode.Unavailable, Presentation: QuotaPresentationPolicy.Cli), "saved opt-in alone leaves the old state unchanged");
+            Check(state == new QuotaState(QuotaProvider.Gemini, ContinuityId: 1, Mode: QuotaSourceMode.Unavailable,
+                Presentation: QuotaPresentationPolicy.Cli, Export: QuotaExportMode.None), "saved opt-in alone leaves the old state unchanged");
             var disabled = QuotaPanelModel.Section(state, now);
             Check(disabled.Detail == QuotaPanelModel.GeminiUnavailableDetail && disabled.Rows.Single().Text == QuotaNames.GeminiUnavailableText,
                 "missing reader keeps the exact disabled UI");

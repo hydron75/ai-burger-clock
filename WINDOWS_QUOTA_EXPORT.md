@@ -1,5 +1,22 @@
 # Windows 모바일 사이트 한도 송신기
 
+## P4 계약 — schemaVersion 3
+
+- `PUT /api/quota`의 봉투, 인증, 크기 제한, 재시도 및 15분 하트비트는 기존과 같습니다. `schemaVersion`은 3이며, `providers`는 `Codex` → `Claude` → `Gemini` → `Xai` → `Antigravity` 순으로 중복 없이 정확히 다섯 항목입니다. 다른 버전의 필수 목록과 서로 바꿔 쓸 수 없습니다.
+- 브리지는 조회원의 `Traits.Export`를 따릅니다. CLI 세 곳은 완료마다, Gemini 앱과 Antigravity는 `webState`·`reading`·행이 바뀔 때 보냅니다. 조회 시작, 캐시 복원, 조회 시각만의 변경은 단독 송신을 만들지 않습니다. CLI 완료와 웹 변경이 겹치면 완료 스냅샷에 함께 들어갑니다.
+
+| `webState` | 두 웹 조회원의 송신 내용 |
+|---|---|
+| 생략(아직 결과 없음 또는 리더 미등록) | `reading=none`, 빈 행과 null 시각 |
+| `off`, `loginRequired` | `reading=none`, 빈 행과 null 시각 |
+| `formatChanged`, `loadFailed` | 유효한 이전 조회값은 `previous`, 없으면 `none`과 빈 행. 다음 조회 시각 포함 |
+| `ok` | 검증된 행과 성공·다음 조회 시각. 오래된 값은 기존 이전 값 표시 규칙 적용 |
+
+- Antigravity는 `antigravity-web:five-hour`와 `antigravity-web:weekly` 순서입니다. 리셋 시각이 없는 행은 사용률 0%일 때만 허용합니다. 추정 리셋의 원본 정밀도를 알면 그 행에만 `resetPrecisionMinutes`(분 단위 양의 정수)를 씁니다. 리셋이 없거나 예전 캐시에 정밀도가 없으면 필드를 생략합니다. 사이트는 이 필드가 있을 때 추정 리셋에 "약"을 붙입니다.
+- 켜진 Antigravity는 공유 세션의 Gemini 앱이 로그인 필요가 되면 사이트에도 `loginRequired`와 빈 행으로 보냅니다. Gemini 앱이 다시 로그인되면 Antigravity 자체 조회 상태를 따릅니다.
+- 실패 종류·진단 코드·인증 상태·계정 정보는 송신 허용 목록에 포함되지 않습니다.
+- 사이트는 v2(기존 네 Provider)와 v3(다섯 Provider)를 각각 검증해 모두 수신해야 합니다. 별도 Antigravity 박스와 추정 리셋 표시를 지원하는 사이트를 **먼저 배포**한 뒤 v3 Windows 앱을 배포합니다.
+
 ## Windows 2.9.7 후보와 사이트 v18
 
 스키마 v2의 네 Provider 순서와 기존 전송 주기를 사용합니다. 선택 필드 `webState`는 Gemini에만 추가합니다. 상태가 아직 확정되지 않은 경우 사이트에 수신 대기를 표시합니다.

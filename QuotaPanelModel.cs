@@ -28,7 +28,7 @@ internal static class QuotaPanelModel
     public const string AccessibleName = "개인 계정 사용량";
     public const string ShowQuotas = "한도 보기";
     public const string ShowStatus = "상태 보기";
-    public const string ToggleDetail = "ChatGPT (Work/Codex) · Claude · xAI (Grok 주간 크레딧) 계정 한도. Gemini는 자동 조회하지 않습니다. 일반 채팅의 모든 모델 한도를 뜻하지 않습니다. 공식 서비스 상태는 그대로 유지합니다.";
+    public const string ToggleDetail = "ChatGPT (Work/Codex) · Claude · Gemini 앱 · xAI (Grok 주간 크레딧) · Antigravity 한도. Gemini 앱과 Antigravity는 각각 켠 경우에 조회합니다.";
     public const string Caption = "진함: 사용 · 연함/선: 조회 당시 시간\n마우스 올리기: 상세 · Refresh: 다시 조회";
     public const string CodexScope = "Work/Codex";
     public const string CodexScopeDetail = "ChatGPT 계정의 Work/Codex 한도입니다. 일반 채팅의 모든 모델 한도를 뜻하지 않습니다.";
@@ -90,32 +90,20 @@ internal static class QuotaPanelModel
     public static IReadOnlyList<QuotaSectionText> Sections(IReadOnlyList<QuotaState> states, DateTimeOffset now,
         IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
     {
-        var antigravity = states.FirstOrDefault(state => state.Provider == QuotaProvider.Antigravity);
+        var gemini = states.FirstOrDefault(state => state.Provider == QuotaProvider.Gemini);
         return states.Where(state => QuotaProviders.Boxes.Contains(state.Provider)).Select(state =>
         {
-            var section = Section(state, now, recentEarlyResets?.GetValueOrDefault(state.Provider));
-            if (state.Provider != QuotaProvider.Gemini || antigravity is not { Mode: QuotaSourceMode.Active })
-                return section;
-
-            bool geminiLoginRequired = state.Failure?.Kind == QuotaFailureKind.LoginRequired;
-            var other = Section(geminiLoginRequired ? antigravity with { Reading = null } : antigravity, now);
-            if (geminiLoginRequired)
-            {
-                string detail = other.Detail + "\n" + AntigravityWebText.GeminiLoginRequired;
-                other = other with { Heading = other.Heading with { Detail = detail },
-                    Rows = [new(AntigravityWebText.GeminiLoginRequired, PanelTone.Danger, detail)] };
-            }
-            static QuotaSectionPart Part(QuotaSectionText source, string title) =>
-                new(source.Provider, source.Heading with { Text = title }, source.Rows
-                    .Select(row => row.WindowId.Length == 0 ? row with { WindowId = source.Provider + ":placeholder" } : row)
-                    .ToArray(), source.Metadata);
-            var geminiPart = Part(section, section.Heading.Text.Insert("Gemini".Length, " 앱"));
-            var antigravityPart = Part(other, other.Heading.Text);
+            bool needsGeminiLogin = state.Provider == QuotaProvider.Antigravity && state.Mode == QuotaSourceMode.Active &&
+                gemini?.Failure?.Kind == QuotaFailureKind.LoginRequired;
+            var section = Section(needsGeminiLogin ? state with { Reading = null } : state, now,
+                recentEarlyResets?.GetValueOrDefault(state.Provider));
+            if (!needsGeminiLogin) return section;
+            string detail = section.Detail + "\n" + AntigravityWebText.GeminiLoginRequired;
             return section with
             {
-                Heading = section.Heading with { Text = "Gemini", Detail = section.Detail + "\n\n" + other.Detail },
-                Rows = geminiPart.Rows,
-                Parts = [geminiPart, antigravityPart]
+                Heading = section.Heading with { Detail = detail },
+                Rows = [new(AntigravityWebText.GeminiLoginRequired, PanelTone.Danger, detail)],
+                Metadata = section.Metadata with { Detail = detail }
             };
         }).ToArray();
     }
@@ -139,21 +127,6 @@ internal static class QuotaPanelModel
                 Number(row.WindowId.Length);
                 key.Append(row.WindowId);
             }
-            if (section.Parts is { Count: > 0 } parts)
-            {
-                key.Append('|');
-                Number(parts.Count);
-                foreach (var part in parts)
-                {
-                    Number((int)part.Source);
-                    Number(part.Rows.Count);
-                    foreach (var row in part.Rows)
-                    {
-                        Number(row.WindowId.Length);
-                        key.Append(row.WindowId);
-                    }
-                }
-            }
         }
         return key.ToString();
     }
@@ -163,8 +136,13 @@ internal static class QuotaPanelModel
         if (state.Mode is QuotaSourceMode.Off or QuotaSourceMode.Unavailable)
         {
             if (state.Provider == QuotaProvider.Antigravity)
-                return new(state.Provider, new("Antigravity", PanelTone.Normal, AntigravityScopeDetail), null,
-                    [new(AntigravityWebText.EnableGemini, PanelTone.Muted, AntigravityScopeDetail)], new("", PanelTone.Muted, AntigravityScopeDetail));
+            {
+                string noticeText = state.Mode == QuotaSourceMode.Off
+                    ? AntigravityWebText.OffText : AntigravityWebText.EnableGemini;
+                string offDetail = "Antigravity 한도 · 꺼짐\n" + AntigravityScopeDetail + "\n" + noticeText;
+                return new(state.Provider, new("Antigravity", PanelTone.Normal, offDetail), null,
+                    [new(noticeText, PanelTone.Muted, offDetail)], new("", PanelTone.Muted, offDetail));
+            }
             bool webOff = state.Mode == QuotaSourceMode.Off;
             string detail = webOff ? GeminiWebOffDetail : GeminiUnavailableDetail;
             string notice = webOff ? GeminiWebOffText : QuotaNames.GeminiUnavailableText;

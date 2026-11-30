@@ -82,6 +82,7 @@ internal sealed partial class UsageStore(string? databasePath = null)
             cache.Reading.Windows.Any(w => w is null || string.IsNullOrWhiteSpace(w.Id) || w.Id.Length > 512 ||
                 string.IsNullOrWhiteSpace(w.Label) || w.Label.Length > 180 || !double.IsFinite(w.UsedPercent) ||
                 w.UsedPercent < 0 || w.UsedPercent > 100 || w.WindowMinutes is <= 0 ||
+                w.ResetPrecisionMinutes is { } precision && (provider != QuotaProvider.Antigravity || precision <= 0 || w.ResetsAtUtc is null) ||
                 w.ResetsAtUtc is { } reset && (reset.Year < 1970 || reset.Year > 9000)) ||
             cache.ResetAnchors.Any(r => r.Year < 1970 || r.Year > 9000) ||
             cache.Reading.Windows.Select(w => w.Id).Distinct(StringComparer.Ordinal).Count() != cache.Reading.Windows.Count)

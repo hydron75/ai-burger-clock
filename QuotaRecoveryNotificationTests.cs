@@ -42,7 +42,7 @@ internal static class QuotaRecoveryNotificationTests
             bool eligible = QuotaNames.HasCliRoute(provider);
             Check(engine.Observe(Provider(provider, 1, Row()), true, eligible) is null, provider + " silent first observation");
             QuotaRecoveryAlert? alert = engine.Observe(Provider(provider, 2, Row(used: 20)), true, eligible);
-            if (provider == QuotaProvider.Gemini)
+            if (!eligible)
             {
                 Check(alert is null, "Gemini cannot produce recovery alerts from synthetic observations");
                 Check(engine.Observe(Provider(provider, 3, Row()), true, eligible) is null &&

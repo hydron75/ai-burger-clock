@@ -30,8 +30,15 @@ internal sealed partial class AccountQuotaClient
             if (!root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number
                 || !id.TryGetInt32(out int number) || number != expected)
                 throw GrokInvalid();
-            if (root.TryGetProperty("error", out _))
+            if (root.TryGetProperty("error", out var error))
+            {
+                // ACP v1 reserves -32000 for authentication required.
+                if (expected > 1 && error.ValueKind == JsonValueKind.Object &&
+                    error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number &&
+                    code.TryGetInt32(out int errorCode) && errorCode == -32000)
+                    throw new QuotaReadException(QuotaFailureKind.LoginRequired, "grok.auth-required");
                 throw new QuotaReadException(QuotaFailureKind.Rejected, "grok.rpc-error");
+            }
             if (!root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.Object) throw GrokInvalid();
             if (expected == 1)
             {

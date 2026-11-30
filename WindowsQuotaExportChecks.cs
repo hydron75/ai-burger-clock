@@ -77,7 +77,11 @@ internal static class WindowsQuotaExportChecks
     internal static IReadOnlyList<QuotaState> Readings(DateTimeOffset now, double used = 37.5) =>
         QuotaProviders.Boxes.Select(provider => new QuotaState(provider,
             new(provider, [new("synthetic-weekly", "주간 합성 모델 👩🏽‍💻", used, now.AddDays(2), 10080)]),
-            now, now, now.AddHours(1), Failure: new(QuotaFailureKind.Unreachable, "SYNTHETIC-PRIVATE-ERROR"), CacheError: "SYNTHETIC-PRIVATE-CACHE", ContinuityId: 1234)).ToArray();
+            now, now, now.AddHours(1), Failure: new(QuotaFailureKind.Unreachable, "SYNTHETIC-PRIVATE-ERROR"),
+            CacheError: "SYNTHETIC-PRIVATE-CACHE", ContinuityId: 1234,
+            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.Cli,
+            Export: provider == QuotaProvider.Gemini ? QuotaExportMode.OnChange :
+                provider == QuotaProvider.Antigravity ? QuotaExportMode.None : QuotaExportMode.Completion)).ToArray();
 
     private sealed class Client(Clock clock) : IAccountQuotaClient
     {
@@ -181,19 +185,20 @@ internal static class WindowsQuotaExportChecks
             Check(f.Http.Count == 1 && f.Service.Status.LastSuccessUtc == f.Time.GetUtcNow(), "successful completed read is sent");
             using var doc = Body(f.Http.Last); var root = doc.RootElement;
             Check(root.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "schema", "schemaVersion", "type", "sourceId", "seq", "appVersion", "generatedAtUtc", "heartbeatSeconds", "providers" }), "envelope allowlist");
-            Check(root.GetProperty("schema").GetString() == "aiburgerclock.export" && root.GetProperty("schemaVersion").GetInt32() == 2
-                && root.GetProperty("heartbeatSeconds").GetInt32() == 900, "v2 schema and unchanged heartbeat contract");
-            Check(root.GetProperty("providers").EnumerateArray().Select(p => p.GetProperty("provider").GetString()).SequenceEqual(new[] { "Codex", "Claude", "Gemini", "Xai" }), "exact Provider order");
+            Check(root.GetProperty("schema").GetString() == "aiburgerclock.export" && root.GetProperty("schemaVersion").GetInt32() == 3
+                && root.GetProperty("heartbeatSeconds").GetInt32() == 900, "v3 schema and unchanged heartbeat contract");
+            Check(root.GetProperty("providers").EnumerateArray().Select(p => p.GetProperty("provider").GetString())
+                .SequenceEqual(new[] { "Codex", "Claude", "Gemini", "Xai", "Antigravity" }), "exact Provider order");
             foreach (var provider in root.GetProperty("providers").EnumerateArray())
             {
                 Check(provider.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "provider", "reading", "lastSuccessUtc", "nextCheckUtc", "rows" }), "Provider allowlist");
-                if (provider.GetProperty("provider").GetString() == "Gemini")
+                if (provider.GetProperty("provider").GetString() is "Gemini" or "Antigravity")
                 {
                     Check(provider.GetProperty("reading").GetString() == "none" &&
                         provider.GetProperty("lastSuccessUtc").ValueKind == JsonValueKind.Null &&
                         provider.GetProperty("nextCheckUtc").ValueKind == JsonValueKind.Null &&
                         provider.GetProperty("rows").GetArrayLength() == 0,
-                        "Gemini historical readings are suppressed as none/null/null/empty rows");
+                        "web history without a result or registered reader is suppressed as none/null/null/empty rows");
                     continue;
                 }
                 Check(provider.GetProperty("reading").GetString() == "ok" &&
@@ -214,7 +219,8 @@ internal static class WindowsQuotaExportChecks
             f.Service.Completed(f.States); await f.Service.WaitForIdleAsync();
             using var previous = Body(f.Http.Last);
             Check(previous.RootElement.GetProperty("providers").EnumerateArray().All(p => p.GetProperty("reading").GetString() ==
-                (p.GetProperty("provider").GetString() == "Gemini" ? "none" : "previous")), "failed enabled Provider read keeps previous readings while Gemini remains none");
+                (p.GetProperty("provider").GetString() is "Gemini" or "Antigravity" ? "none" : "previous")),
+                "failed CLI reads keep previous readings while inactive web sources remain none");
             Check(Seq(f.Http.Last) == first + 1, "new snapshot reserves a greater sequence");
             f.States = QuotaProviders.Boxes.Select(p => new QuotaState(p,
                 CacheError: Credentials.SyntheticToken, Failure: new(QuotaFailureKind.FormatChanged, "parser.synthetic-private"))).ToArray();
@@ -304,8 +310,11 @@ internal static class WindowsQuotaExportChecks
         {
             await f.Service.Initialization;
             var cachedStore = new UsageStore(Path.Combine(f.DirectoryPath, "synthetic-cache.db"));
-            foreach (var state in f.States)
+            foreach (var state in f.States.Where(state => state.Provider != QuotaProvider.Antigravity))
                 await cachedStore.SaveQuotaAsync(new(1, state.Reading!, f.Time.GetUtcNow().AddHours(-1), []));
+            var cachedAntigravity = AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), f.Time.GetUtcNow()).Reading!;
+            await QuotaCacheAdapter.ForAntigravityWeb(cachedStore).WriteAsync(cachedAntigravity,
+                f.Time.GetUtcNow().AddHours(-1), [], default);
             var client = new Client(f.Time) { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
             using var monitor = new AccountQuotaMonitor(client, cachedStore, f.Time.GetUtcNow);
             int completions = 0;
@@ -316,6 +325,9 @@ internal static class WindowsQuotaExportChecks
                 await Wait(() => monitor.Snapshot().Where(s => QuotaNames.HasCliRoute(s.Provider)).All(s => s.IsRefreshing && s.Reading is not null));
                 Check(monitor.Snapshot().Single(s => s.Provider == QuotaProvider.Gemini) is { IsRefreshing: false, Reading: null, NextCheckUtc: null },
                     "startup ignores historical Gemini cache and starts no Gemini query");
+                Check(monitor.Snapshot().Single(s => s.Provider == QuotaProvider.Antigravity) is
+                    { Mode: QuotaSourceMode.Unavailable, IsRefreshing: false, Reading: null, NextCheckUtc: null },
+                    "startup with an unregistered Antigravity reader ignores its web cache");
                 Check(completions == 0 && f.Http.Count == 0 && f.Vault.Reads == 0, "startup/cache/start events do not export");
                 client.Gate.SetResult();
                 await Wait(() => Volatile.Read(ref completions) == QuotaProviders.Boxes.Count(QuotaNames.HasCliRoute));
@@ -453,12 +465,12 @@ internal static class WindowsQuotaExportChecks
             Check(f.Http.Count == 1, "a regular export carries the valid Gemini web result");
             using var doc = Body(f.Http.Last);
             var exported = doc.RootElement.GetProperty("providers")[2];
-            Check(doc.RootElement.GetProperty("schemaVersion").GetInt32() == 2 &&
+            Check(doc.RootElement.GetProperty("schemaVersion").GetInt32() == 3 &&
                 exported.GetProperty("provider").GetString() == "Gemini" && exported.GetProperty("reading").GetString() == "ok" &&
                 exported.GetProperty("webState").GetString() == "ok" &&
                 exported.GetProperty("lastSuccessUtc").GetDateTimeOffset() == now &&
                 exported.GetProperty("nextCheckUtc").GetDateTimeOffset() == now.AddMinutes(15),
-                "schema v2 supplies Gemini web state and the existing timestamps");
+                "schema v3 preserves the Gemini web state and timestamp fields");
             var rows = exported.GetProperty("rows");
             Check(rows.GetArrayLength() == 2 && rows[0].GetProperty("id").GetString() == "gemini-web:five-hour" &&
                 rows[0].GetProperty("windowMinutes").GetInt32() == 300 &&
@@ -491,7 +503,7 @@ internal static class WindowsQuotaExportChecks
                 using var packet = Body(f.Http.Last);
                 var gemini = packet.RootElement.GetProperty("providers")[2];
                 Check(gemini.GetProperty("webState").GetString() == webState && gemini.GetProperty("reading").GetString() == reading,
-                    $"Gemini {webState} is included in the existing v2 envelope");
+                    $"Gemini {webState} is included in the v3 envelope");
                 return gemini.Clone();
             }
 
