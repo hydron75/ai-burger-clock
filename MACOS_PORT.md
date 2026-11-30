@@ -4057,3 +4057,44 @@ Shared.Tests **291,834건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / �
 
 ### 수행하지 않은 검증 (0.13.1)
 버전 변경 커밋의 native smoke. 배포와 운영 앱 교체, 102절의 미확인 항목(실제 계정의 팝오버 화면, 실제 저해상도 디스플레이, VoiceOver 실사용), 0.13.0으로 되돌리기.
+
+## 104. 0.13.1 배포 (main `332d1dc`)
+
+2026-11-30. 메인 "배포 진행" 지시에 따라 Claude Code가 Mac 0.13.0 / build 41을 **0.13.1 / build 42**로 교체했다. 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절).
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main(PR #219 병합) | `332d1dc52d781aff30c9bf8e807f2349d69c7abe`(파일 트리 `55dbdf957bf5bbff85811d0ed0272032b8086e28`, #219 HEAD `18a2132a0e99661a0e5fa9a3ddb2798729350d1f`와 같음) |
+| PR #216 병합(한도 박스 화면 순서, #218 포함) | `59a18be55d116c6a655b0006af38055876517493` |
+| PR #218 병합(#216 브랜치로) | `944a4b51cad5e4e2c51b0de1464f668b5d3dd39b` |
+
+- Mac에서 마지막으로 native smoke를 통과한 것은 #218 작업의 1회다(102절, 커밋 `85c8aa55ad1be870999babe5276ea0de6a5dbf97`). 그 커밋과 `332d1dc`의 Markdown 밖 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드뿐이다.
+
+### 이번 번들에 실리는 변경
+103절의 "이번 번들에 실리는 변경"과 같다(팝오버 한도 박스의 화면 순서).
+
+### 저장소 경로 빌드와 실행 (Claude Code 수행, 2026-11-30)
+main `332d1dc`, 작업 트리 깨끗한 상태에서 AGENTS.md "Mac 배포" 절 순서로 진행했다.
+
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.13.0 / 41 앱 실행 중(PID 29433). 실행 파일·앱 DLL의 SHA-256이 101절 기록과 같음. LaunchServices 등록 수 1 |
+| 빌드 | `bash Mac/build.sh --quit-running`(21:31:18~21:31:58 KST). `--quit-running`의 종료 요청 뒤 앱 종료 확인. Shared.Tests 291,834 PASS, 경고 0 / 오류 0, 종료 코드 0. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000 |
+| 번들 | `CFBundleShortVersionString` **0.13.1**, `CFBundleVersion` **42**, `codesign --verify --deep --strict` 통과(실행 전과 후) |
+| 실행 | `open`으로 실행(21:32:05). 프로세스 **1개**(PID 35207). 21:32:45에도 같은 PID, 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `89d6309f950b876cf6d60fbbf6b4c5ddacc97dd785f2d726a1312c46bebe24a8` |
+| SHA-256 앱 DLL | `2b570ff43e11f5d1e6b65c492882a8bcdec26922b4a3734b168ea6a9bb5a28c4` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+
+native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행하지 않았다. 0.13.0 번들의 사본은 따로 만들지 않았다.
+
+### 사용자 확인 항목 (팝오버의 실제 화면)
+Claude Code는 팝오버를 열거나 화면을 확인하지 않았다. 결과는 메인 지시로 전달받으면 채운다. 결과만 적고 실제 계정 값은 적지 않는다.
+
+| 항목 | 기대 | 결과 |
+|---|---|---|
+| 한도 영역의 박스 순서 | 위에서부터 `ChatGPT`(Codex) → `Claude` → `Gemini` → `Antigravity` → `xAI`(영역이 낮으면 아래 박스는 스크롤) | 확인 대기 |
+
+### 수행하지 않은 검증 (0.13.1 배포)
+배포 번들의 native smoke, 값의 직접 대조, 실제 로그아웃·만료 상태, 운영 DB·로그 확인, 실제 1280×800·1024×640 디스플레이, VoiceOver 실사용, 재부팅 뒤 로그인 자동 실행, 0.13.0으로 되돌리기.
