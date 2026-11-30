@@ -349,11 +349,11 @@ open "/Users/hydron/ai-burger-clock/Mac/bin/Release/net10.0-macos27.2/osx-arm64/
 
 - 메뉴바의 F/B 아이콘과 공식 상태에 따른 색상, KST 카운트다운.
 - 미국 ET 09:00~PT 18:00 업무시간, DST, 미국 연방 공휴일 보정. Windows와 같은 정책입니다.
-- OpenAI·Claude·Gemini 공식 상태와 Provider별 독립 권고. 클릭하면 기본 브라우저에서 공식 상태 페이지를 엽니다. 카드에는 마지막으로 응답을 정상 수신한 시각이 함께 표시됩니다(0.4.1).
+- OpenAI·Claude·Google AI 공식 상태와 Provider별 독립 권고. 클릭하면 기본 브라우저에서 공식 상태 페이지를 엽니다. 카드에는 마지막으로 응답을 정상 수신한 시각이 함께 표시됩니다(0.4.1).
 - 개인 계정 한도: ChatGPT(Work/Codex), Claude, Gemini(Antigravity의 Gemini 모델 그룹, #30). 설치·로그인된 공식 CLI(`codex`, `claude`, `agy`)가 조회하며 앱은 토큰·Keychain·쿠키를 읽지 않습니다. Gemini는 Gemini Apps(웹·모바일) 전체 한도가 아니라 Antigravity CLI의 Gemini 모델 그룹 5시간·주간 한도(모델 전용 주간 한도가 있으면 추가 행)입니다. 아래 "Gemini 한도(agy)"를 보세요.
 - 조회 간격(공통 정책, #68): 기본 1시간(0.7.0까지는 6시간, 0.8.0부터 1시간), 사용 90% 초과~100% 미만 1시간, 사용 정확히 100%는 15분, 리셋 전후 각 15분은 5분, 실패하면 15분부터 최대 1시간 간격으로 재시도. 조건이 겹치면 짧은 주기가 적용됩니다. 예정 리셋 시각 경과만으로 100% 회복을 가정하지 않습니다. 이 앱이 쓰는 이유별 예약은 진단 파일에 `Regular`(기본)·`LowRemaining`(90% 초과)·`Exhausted`·`ResetPeriod`·`ResetEntry`·`FailureRetry`로 구분해 기록됩니다. xAI·Gemini 앱·Antigravity는 이 정책 대신 30분 고정입니다(PR #197, 0.11.1부터).
 - 수동 Refresh, 절전 복귀 조회, 연결 복구 조회(네트워크 이벤트는 1분 제한), 정상 종료 시 작업 취소.
-- 화면의 Provider 이름은 ChatGPT·Claude·Gemini 제품 이름으로 표시합니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지).
+- 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(PR #223을 넣은 소스부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
 - 메뉴바 또는 Provider의 기록 메뉴에서 Success·Slow·Error·Interrupted를 기록. 메모는 선택 사항이며 Windows와 같이 최대 1,000자입니다.
 - Statistics의 최근 7일·30일·전체 및 Provider·KST 시간대·Schedule/DST·공식 상태별 비교. n·No data·소표본을 표시합니다.
 - macOS 네이티브 Schedule/공식 상태 변화 알림과 로그인 자동 실행 옵션. 계정 한도 회복 알림과 조기 초기화 알림은 오른쪽 클릭 메뉴에서 각각 켭니다(기본 꺼짐, 위 "한도 회복 알림 연결"과 "한도 조기 초기화 알림 연결"). **리셋 예정 시각 알림과 크레딧은 구현하지 않았습니다.**

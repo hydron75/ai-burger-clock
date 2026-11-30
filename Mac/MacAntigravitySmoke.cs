@@ -450,7 +450,7 @@ internal static class MacAntigravitySmoke
               panel.QuotaBoxHeight(QuotaProvider.Gemini) == geminiHeight &&
               panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines!),
               "switching Antigravity on did not add two bars to its own box only.");
-        Check(both.Gemini.Heading.Text == ProviderNames.Quota(QuotaProvider.Gemini) && both.Antigravity.Heading.Text == "Antigravity" &&
+        Check(both.Gemini.Heading.Text == "Gemini" && both.Antigravity.Heading.Text == "Antigravity" &&
               panel.QuotaRowIds(QuotaProvider.Gemini).Length == 2 && panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2 &&
               both.Antigravity.Rows.All(row => row.Text.Contains("약 ", StringComparison.Ordinal) && row.Detail.Contains("약 20", StringComparison.Ordinal)) &&
               !both.Gemini.Detail.Contains("약 20", StringComparison.Ordinal) &&

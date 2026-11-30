@@ -681,9 +681,31 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             smokeNotificationLooks[2].Kind != MacNotificationKind.ProviderRecovered)
             throw new InvalidOperationException("A new xAI issue and its explicit resolution must each request an alert (after an expiry normalization).");
 
+        // The official status of ProviderKind.Gemini through the same apply path: the tooltip and both notices say Google AI.
+        ProviderStatus[] Google(OfficialStatus google) => Enum.GetValues<ProviderKind>().Select(provider =>
+            new ProviderStatus(provider, provider == ProviderKind.Gemini ? google : OfficialStatus.Operational,
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, provider == ProviderKind.Gemini ? "합성 사유" : "관련 서비스 정상")).ToArray();
+        var googleProbe = new StatusTicker(ProviderNames.Provider, strictInput: true);
+        smokeNotifications.Clear();
+        smokeNotificationLooks.Clear();
+        ApplyTick(googleProbe.Tick(full, Google(OfficialStatus.Operational), TickReason.Initial));
+        ApplyTick(googleProbe.Tick(full, Google(OfficialStatus.Degraded), TickReason.ProviderChanged));
+        if (button.ToolTip?.Contains("\nGoogle AI HOLD", StringComparison.Ordinal) != true)
+            throw new InvalidOperationException("The tooltip must show Google AI for the Gemini official status.");
+        ApplyTick(googleProbe.Tick(full, Google(OfficialStatus.Operational), TickReason.ProviderChanged));
+        if (smokeNotifications is not [var googleIssue, var googleRecovered] || googleIssue.Title != "Google AI 작업 권고 변경" ||
+            googleRecovered != ("Google AI 정상화", "Google AI: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."))
+            throw new InvalidOperationException("The Gemini official status notices must name Google AI.");
+        // The longest tooltip (every provider STALE in BURGER TIME) keeps the countdown line at minute precision.
+        ApplyTick(googleProbe.Tick(burger, Enum.GetValues<ProviderKind>().Select(provider =>
+            new ProviderStatus(provider, OfficialStatus.Stale, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "합성 사유")).ToArray(), TickReason.Timer));
+        if (button.ToolTip is not { Length: <= 127 } longest || !longest.Contains("\n전환까지 ", StringComparison.Ordinal) ||
+            !longest.Contains("\nGoogle AI BURGER+CHECK/STALE\n", StringComparison.Ordinal))
+            throw new InvalidOperationException($"The longest tooltip lost a line: {button.ToolTip}");
+
         // Back to the real state for the rest of the smoke run.
         RefreshDisplay(TickReason.Initial);
-        return "display decisions via StatusTicker (no first alert, provider alert, normalization, transition only, icon reuse, notification picture appearance = menu-bar icon appearance, duplicate kept-first + logged once, xAI issue alert / 24-hour expiry normalization without alert / new issue and explicit resolution alerts)";
+        return "display decisions via StatusTicker (no first alert, provider alert, normalization, transition only, icon reuse, notification picture appearance = menu-bar icon appearance, duplicate kept-first + logged once, xAI issue alert / 24-hour expiry normalization without alert / new issue and explicit resolution alerts, Google AI tooltip and issue/recovery notices, longest tooltip keeps the countdown line)";
     }
 
     private async Task RunSmokeAsync()
@@ -850,6 +872,10 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             if (!MacStatisticsWindow.FormatRows(report.Providers).Contains("n=4", StringComparison.Ordinal) ||
                 !MacStatisticsWindow.FormatRows(report.Hours).Contains("No data", StringComparison.Ordinal))
                 throw new InvalidOperationException("Statistics sample sizes/No data were not rendered.");
+            // The stored provider identity stays Gemini; its statistics rows say Google AI.
+            string providerRows = MacStatisticsWindow.FormatRows(report.Providers);
+            if (!providerRows.Contains("Google AI · 전체", StringComparison.Ordinal) || providerRows.Contains("Gemini", StringComparison.Ordinal))
+                throw new InvalidOperationException("Statistics rows must show Google AI for the Gemini provider.");
             // Shared statistics text; the empty state names the Mac way to record (card right-click).
             if (MacStatisticsWindow.SummaryFor(0, "No data", 0) !=
                 "직접 기록한 표본 n = 0 · 정책: No data\nNo data · " + MacStatisticsWindow.HowToRecord ||
@@ -912,6 +938,11 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             panel.Update(burgerNow, xaiIssue, quotas, false, now.AddMinutes(5), "");
             panel.Verify(burgerNow, xaiIssue, quotas);
             string cardGeometry = panel.CardGeometry();
+            // The longest Google AI heading ("Google AI   BURGER + CHECK") is whole on its card.
+            ProviderStatus[] googleUnknown = [.. healthy.Select(item =>
+                item.Provider == ProviderKind.Gemini ? ProviderStatus.Unknown(ProviderKind.Gemini) : item)];
+            panel.Update(burgerNow, googleUnknown, quotas, false, now.AddMinutes(5), "");
+            panel.Verify(burgerNow, googleUnknown, quotas);
             string xaiDetail = StatusPanelModel.Cards(xaiIssue, burgerNow.State).Single(item => item.Provider == ProviderKind.Xai).Detail;
             if (!xaiDetail.Contains("대상: Grok·Cursor·Grok Bot", StringComparison.Ordinal) ||
                 xaiDetail.Contains("사용량 보기", StringComparison.Ordinal) || xaiDetail.Contains("grok.com/dashboard", StringComparison.Ordinal) ||
