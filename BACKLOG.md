@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.14.1에 반영 · 한도 화면 순서와 Esc 검사
+
+- #216·#218의 ChatGPT → Claude → Gemini → Antigravity → xAI 화면 순서를 Windows와 사이트 v21에 반영했습니다. v3 송신 순서는 유지했습니다. 후보의 첫 smoke는 수정한 상세 Esc 검사를 포함해 1,229건 통과했고, 외부 배포와 운영 화면 순서를 사용자가 확인했습니다. [Windows 2.14.1 배포 기록](MAINTENANCE_2_14_1.md)
+
 ## Windows 2.14.0에 반영 · P4 송신 일반화와 Antigravity 분리
 
 - #211/#212의 독립 Antigravity 박스, Gemini 앱 단일 박스, xAI 로그인 상태 표시, 한도 기록 주기 경계 보정을 배포했습니다. 사이트 v20에서 v2·v3를 함께 받도록 먼저 배포했고, Windows 배포 뒤 Antigravity 표시로 v3 수신을 사용자가 확인했습니다. [Windows 2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
