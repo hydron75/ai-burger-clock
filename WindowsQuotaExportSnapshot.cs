@@ -23,6 +23,8 @@ internal partial class WindowsQuotaExportJson : JsonSerializerContext;
 internal static class WindowsQuotaExportSnapshot
 {
     internal const int MaximumBytes = 1024 * 1024;
+    private static readonly QuotaProvider[] ProviderOrder =
+        [QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai, QuotaProvider.Antigravity];
 
     internal static byte[] Serialize(IReadOnlyList<QuotaState> states, WindowsQuotaExportSettings settings,
         DateTimeOffset generatedAtUtc, string appVersion)
@@ -35,10 +37,10 @@ internal static class WindowsQuotaExportSnapshot
                 else if (char.IsLowSurrogate(value[i])) return false;
             return true;
         }
-        if (states.Count != QuotaProviders.Boxes.Count || !Guid.TryParseExact(settings.SourceId, "D", out _) || settings.Seq < 1 ||
+        if (states.Count != ProviderOrder.Length || !Guid.TryParseExact(settings.SourceId, "D", out _) || settings.Seq < 1 ||
             settings.Seq > WindowsQuotaExportSettingsStore.MaximumSequence || !Text(appVersion, 64))
             throw new InvalidDataException("Invalid quota export envelope.");
-        var providers = QuotaProviders.Boxes.Select(provider =>
+        var providers = ProviderOrder.Select(provider =>
         {
             var state = states.Single(s => s.Provider == provider);
             if (state.Export == QuotaExportMode.OnChange) return OnChange(state, states, generatedAtUtc);

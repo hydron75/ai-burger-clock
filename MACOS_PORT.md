@@ -3993,3 +3993,45 @@ native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행�
 
 ### 수행하지 않은 검증 (0.13.0 배포)
 배포 번들의 native smoke, CLI·사용량 페이지의 값을 직접 조회해 화면과 대조하는 것, 실제 로그아웃·만료 상태, 운영 DB·로그 확인, 실제 1280×800·1024×640 디스플레이, 화면 잠금·디스플레이 잠자기에서의 미루기, 재부팅 뒤 로그인 자동 실행, 0.12.0으로 되돌리기.
+
+## 102. 한도 박스 화면 순서 변경(PR #216)의 Mac 호스트
+
+2026-11-30. 기준은 #216의 브랜치 `codex/quota-box-display-order` HEAD `4b6faa1e53c4ed56c3e7ea32af486d3869967aad`이다. 이 PR(Mac 파일·Mac 문서)의 base는 #216의 브랜치다. 버전은 올리지 않았다(0.13.0 / 41 그대로). 공통 원본과 Windows 파일은 고치지 않았다.
+
+#216의 브랜치는 #215 병합 전의 main(`e732818`)에서 갈라졌다. 이 절을 101절 뒤에 쓰고 병합 충돌을 피하려고 main `175d0451be16636ae280c1a978637c33c32c617e`(#215, Mac 문서 2개)를 이 브랜치에 병합했다(커밋 `30e8b1c85775478b9843a16a103cca1bc013dc83`). 그래서 이 PR의 차이에는 101절과 `Mac/README.md`의 #215 변경도 보인다.
+
+### 동작
+- **팝오버 한도 영역:** 위에서부터 `ChatGPT`(Codex) → `Claude` → `Gemini` → `Antigravity` → `xAI`. 공통 `QuotaProviders.Boxes`가 바뀐 결과다(2026-11-30 사용자 결정).
+- **Mac 앱 코드:** 박스 순서를 따로 고정한 곳이 없다. 박스는 공통 `QuotaPanelModel.Sections` 순서로 쌓이고 상세도 같은 섹션에서 오므로 제품 동작을 위한 Mac 코드 변경은 없다. `Boxes`를 쓰는 다른 두 곳(모니터가 없을 때의 대기 상태, 조기 초기화 기록 사전)은 순서에 따라 결과가 달라지지 않는다.
+- **바꾸지 않은 것:** 박스 내용과 문구, 한도 영역의 최대 높이(340pt)와 스크롤 방식, 조회 일정, 모니터 스냅샷 순서(`QuotaProviders.All`).
+
+### 변경 파일
+수정: `Mac/MacAntigravitySmoke.cs`, `Mac/MacApplication.cs`(smoke의 주석·메시지), `Mac/MacQuotaLayoutKeySmoke.cs`(주석), `Mac/MacQuotaRowImages.cs`(주석), `Mac/MacStatusPanel.cs`(주석), `Mac/README.md`, `MACOS_PORT.md`. 신규 파일은 없다.
+
+### native 검사
+- **시작 스냅샷:** 실제 공통 monitor의 스냅샷 순서를 `QuotaProviders.Boxes` 대신 `QuotaProviders.All`과 대조한다.
+- **Antigravity 패널:** Gemini·Antigravity 섹션을 위치(세 번째·다섯 번째) 대신 Provider로 고른다.
+- **화면 순서(추가):** Codex, Claude, Gemini, Antigravity, xAI를 검사에 직접 적어, 공통 섹션 순서와 화면에 쌓인 박스 순서(`NSStackView` 배치)를 대조한다. 검사에 넣는 상태는 다른 순서(xAI가 Antigravity 앞)다.
+- 로그인 상태·상세 팁·박스 구조 키 등 나머지 검사는 화면 위치에 의존하지 않아 기대값을 바꾸지 않았다.
+
+### 검증 (임시 worktree, 저장소 경로 아님)
+환경: Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 검사한 커밋은 `85c8aa55ad1be870999babe5276ea0de6a5dbf97`이며, 그 뒤의 커밋(위 main 병합과 이 기록)은 Markdown만 바꾼다.
+
+| 항목 | 결과 |
+|---|---|
+| `bash Mac/build.sh` 옵션 없음 | Shared.Tests **291,834건 PASS**, 경고 0 / 오류 0 |
+| native `--smoke-test` 1회 | 종료 코드 0, PASS, SKIP 0. 전체 화면 앱이 없는 디스플레이에서 창 검사(다른 한 대는 전체 화면 앱이 덮고 있어 건드리지 않음). 팝오버는 이 화면의 936pt 사용 높이에서 380×899pt |
+| 1280×800에 해당하는 751pt | 팝오버 751pt로 잘리지 않음, 한도 영역 192pt 스크롤. 표준 구성(Antigravity 꺼짐)과 행이 가장 많은 구성(박스 합계 474pt) 모두 다섯 박스의 모든 줄(맨 아래 xAI 포함)이 스크롤로 닿음 |
+| 1024×640에 해당하는 591pt | 팝오버 591pt로 잘리지 않음, 한도 영역 340pt, 팝오버 전체 899pt 스크롤. 두 구성 모두 다섯 박스의 모든 줄이 스크롤로 닿음 |
+| 번들 | 0.13.0 / 41, `codesign --verify --deep --strict` 통과 |
+| 합성 그림 확인 | smoke가 저장한 다크 그림 3장: 값이 있는 구성의 위·아래에서 새 순서를 확인. 591pt 화면에서 한도 영역을 위에 둔 그림은 xAI가 영역 아래에 걸쳐 있다(닿는 것은 위의 위치 검사로 확인) |
+| 임시 사본 정리 | smoke 뒤 `lsregister -u`, LaunchServices 등록 수 2 → **1** |
+| 운영 앱 | 0.13.0 프로세스 유지(같은 PID), 실행 파일·앱 DLL SHA-256이 101절 값과 같음. 이 앱의 충돌 보고 없음 |
+
+### 수행하지 않은 검증
+- 실제 계정의 팝오버 화면, 실제 1280×800·1024×640 해상도 디스플레이(높이를 주입해 계측), VoiceOver 실사용.
+- 검사를 고치기 전 상태(#216 HEAD 그대로)의 smoke. 이전 기대값 두 곳이 새 순서와 맞지 않는 것은 코드로 확인했다.
+- Windows 빌드(이 PR은 Mac 파일만), 병합해 합친 HEAD의 확인, 운영 앱 교체.
+
+### 병합 순서
+이 PR을 #216의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #216을 main에 병합한다(AGENTS 종속 PR 순서).

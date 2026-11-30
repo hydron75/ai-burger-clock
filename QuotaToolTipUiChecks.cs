@@ -472,7 +472,10 @@ internal static class QuotaToolTipUiChecks
             host.Close();
             check(!host.IsDisposed && host.Visible && Box().Parent == view && !view.Details.Visible,
                 "User close request also preserves an idle fixture without reopening the dismissed tooltip");
-            check(!Input(0x0100, Keys.Escape), "Escape is not swallowed when no detail is pending or visible");
+            // Other views on this thread register their own filters. Check the idle quota view alone.
+            var idleEscape = Message.Create(host.Handle, 0x0100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+            check(!((IMessageFilter)view).PreFilterMessage(ref idleEscape),
+                "The quota view does not swallow Escape when its tooltip is idle");
             await Reenter();
             check(view.Details.Visible, "Provider can reopen after an Escape dismissal and actual box exit");
             Leave();

@@ -78,13 +78,13 @@ internal static class MacQuotaLayoutKeySmoke
         Step("single row", Boxes(QuotaProvider.Codex, 10, "한도🍔,w|e,e:k,a,b"), Claude("세션"), Gemini("g5h"));
 
         // Only values change: the boxes are kept, not rebuilt (no scroll or hover reset).
-        // The fourth box (xAI weekly credits): it appears, changes its row ID, waits, and disappears like the others.
+        // The xAI box (weekly credits, last on screen): it appears, changes its row ID, waits, and disappears like the others.
         Step("xAI box appears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"));
         Step("xAI row id changes", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week,x"));
         Step("xAI waiting box", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Placeholder(QuotaProvider.Xai));
         Step("xAI box disappears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"));
 
-        // The fifth box (Antigravity): it appears as the off notice, turns into rows, and disappears.
+        // The Antigravity box (above xAI): it appears as the off notice, turns into rows, and disappears.
         Step("Antigravity off box appears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.Off());
         Step("Antigravity on", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.On(Now));
         Check(panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2, "the Antigravity box does not show its two rows.");

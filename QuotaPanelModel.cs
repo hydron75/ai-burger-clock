@@ -88,7 +88,8 @@ internal static class QuotaPanelModel
         IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
     {
         var gemini = states.FirstOrDefault(state => state.Provider == QuotaProvider.Gemini);
-        return states.Where(state => QuotaProviders.Boxes.Contains(state.Provider)).Select(state =>
+        var orderedStates = QuotaProviders.Boxes.Select(provider => states.FirstOrDefault(state => state.Provider == provider));
+        return orderedStates.OfType<QuotaState>().Select(state =>
         {
             bool needsGeminiLogin = state.Provider == QuotaProvider.Antigravity && state.Mode == QuotaSourceMode.Active &&
                 gemini?.Failure?.Kind == QuotaFailureKind.LoginRequired;

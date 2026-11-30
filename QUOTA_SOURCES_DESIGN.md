@@ -329,7 +329,7 @@ internal sealed record QuotaState(QuotaProvider Provider, QuotaReading? Reading 
   - `OnChange`: Gemini 앱·Antigravity는 `webState`, reading, 행이 바뀔 때만 보내고, 아직 결과가 없어 `webState`가 null이면 단독 송신하지 않는다.
   - `None`: 리더 미등록 조회원은 송신을 일으키지 않는다. 스냅샷에서 자리만 유지한다.
   - 3.3-4의 겹침·기준 갱신·취소 규칙은 그대로다.
-  - `schemaVersion=3`은 박스 순서대로 5곳을 보낸다. Antigravity 추정 리셋의 정밀도만 선택 행 필드 `resetPrecisionMinutes`에 담는다. 사이트는 v2도 계속 받아야 한다. [계약](WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
+  - `schemaVersion=3`은 Codex, Claude, Gemini, xAI, Antigravity 순서로 5곳을 보낸다. Antigravity 추정 리셋의 정밀도만 선택 행 필드 `resetPrecisionMinutes`에 담는다. 사이트는 v2도 계속 받아야 한다. [계약](WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
 
 ### 4.7 Antigravity 웹 조회원 (P2.5)
 
@@ -375,9 +375,9 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 - `QuotaNames.HasCliRoute(Antigravity)`는 거짓이다. `MacCliPaths`의 후보도 비어 있다.
 - P4에서는 모니터 상태, 박스, 송신에 Antigravity가 들어간다.
   - `QuotaProviders.All`: 열거형 전체. 모니터 내부 사전, 캐시, 진단이 쓴다.
-  - `QuotaProviders.Boxes`: Codex, Claude, Gemini, xAI, Antigravity. 박스와 송신의 공통 순서다.
+  - `QuotaProviders.Boxes`: Codex, Claude, Gemini, Antigravity, xAI. Windows와 Mac 화면의 박스 순서다.
 - 제품 코드의 `Enum.GetValues<QuotaProvider>()`는 모두 둘 중 하나로 바꾼다. 2026-11-26 기준 위치는 다음과 같다. PR에서 `grep`으로 남은 곳이 없음을 확인한다.
-  - 두 호스트의 모니터가 박스 순서로 상태를 넘기며 `QuotaPanelModel.Sections`는 그 순서를 유지한다. `WindowsQuotaExportSnapshot.Serialize`는 `Boxes` 순서로 직렬화한다.
+  - 모니터의 스냅샷은 `All` 순서다. `QuotaPanelModel.Sections`는 `Boxes` 순서로 화면을 구성하고, `WindowsQuotaExportSnapshot.Serialize`는 v3 계약의 고정 순서로 직렬화한다.
   - `TrayApplicationContext.cs:210,426,430`, `Mac/MacApplication.cs:312,771`, `Mac/MacQuotaNotifications.cs:162`, `QuotaEarlyResetNotifications.cs:31`, `LiveQuotaProbe.cs:10`, `Mac/MacQuotaLayoutKeySmoke.cs:88`(smoke)
   - 모니터 내부 사전(`AccountQuotaMonitor.cs:36-45`)은 `All`, 루프 시작(`:101`)은 P2 조회원 목록을 따른다.
 - `QuotaProvider`에 대한 알림 매핑은 알림 대상 여부를 검사한다. Antigravity는 `EmitsObservations`가 거짓이므로 한도 알림을 만들지 않는다.
@@ -509,6 +509,7 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 - **Antigravity는 Gemini와 다른 조회원이다.** 로그인·실패·켜기·캐시가 따로 움직이기 때문이다(예: Gemini 앱은 정상인데 Antigravity 형식만 바뀜). P2.5에서는 표시를 Gemini 박스에 합쳤다. "Provider당 조회원 하나" 원칙으로 열거형 끝에 `Antigravity`를 추가했다.
 - **P4에서 Antigravity를 다섯 번째 박스로 분리한다(2026-11-28, 사용자 결정).** Windows·Mac·모바일 사이트에 함께 반영한다. Gemini 앱과 Antigravity는 같은 구독에 포함되지만 제공 방식·쓰임새·사용량이 각각 다른 서비스다. P2.5에서 두 부분으로 나눴던 Gemini 박스를 정리한다. 같은 로그인 세션과 Gemini에 대한 `DependsOn` 관계를 유지하며, 로그아웃하면 두 조회원을 모두 끈다.
 - **xAI 로그인 상태는 한도 조회 결과로 표시한다(2026-11-29).** 성공은 로그인 확인, [ACP 인증 필요 코드](https://agentclientprotocol.com/protocol/v1/error#error-codes)는 로그인 필요, 그 외 실패는 Unknown으로 두고 상세 절을 숨긴다.
+- **Windows와 Mac의 한도 화면에서 Antigravity를 Gemini 다음, xAI 앞에 둔다(2026-11-30, 사용자 결정).** v3 송신 순서는 Codex, Claude, Gemini, xAI, Antigravity로 유지한다.
 - **기록 주기 경계(P4):** 끝 시각과 허용 오차를 지나면 그 관측 시각으로 주기를 닫고 마지막 사용률·관측 시각·표본 수를 보존한다. 처음과 이번 추정 정밀도를 모두 고려한다. 이후 사용률이 양수이고 새 리셋 시각이 있을 때 새 주기가 열린다. 저장된 행에 대한 일괄 이관은 없다.
 - **숨김 읽기는 가시성 판정에 기댄다.** 문서에 없는 동작이라 깨질 수 있음을 알고 택했다. 깨지면 진단 코드로 바로 드러나게 한다(4.7 가시성 의존 대응).
 

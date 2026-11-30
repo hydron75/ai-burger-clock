@@ -347,7 +347,7 @@ internal static class PanelModelTests
         check(QuotaPanelModel.Tone(new QuotaWindow("w", "w", 100, now), false, now) == PanelTone.Muted, "reset at now counts as elapsed");
 
         var sections = QuotaPanelModel.Sections([claude, codex], now);
-        check(sections.Select(s => s.Provider).SequenceEqual([QuotaProvider.Claude, QuotaProvider.Codex]), "sections keep the monitor's order");
+        check(sections.Select(s => s.Provider).SequenceEqual([QuotaProvider.Codex, QuotaProvider.Claude]), "sections use display order regardless of snapshot order");
 
         var gemini = new QuotaState(QuotaProvider.Gemini, new(QuotaProvider.Gemini,
             [new("gemini-5h", "5시간", 2.012, now.AddHours(2), 300),
