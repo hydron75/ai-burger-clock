@@ -40,12 +40,14 @@ internal static class PanelModelTests
     {
         same(ProviderNames.Provider(ProviderKind.OpenAI), "ChatGPT", "OpenAI is shown as ChatGPT");
         same(ProviderNames.Provider(ProviderKind.Claude), "Claude", "Claude name");
-        same(ProviderNames.Provider(ProviderKind.Gemini), "Gemini", "Gemini name");
+        same(ProviderNames.Provider(ProviderKind.Gemini), "Google AI", "Gemini official status is shown as Google AI");
         same(ProviderNames.Provider("OpenAI"), "ChatGPT", "stored provider value is shown as ChatGPT");
+        same(ProviderNames.Provider("Gemini"), "Google AI", "stored Gemini identity is shown as Google AI");
         same(ProviderNames.Provider("Unlisted"), "Unlisted", "unknown stored value is shown unchanged");
         same(ProviderNames.Quota(QuotaProvider.Codex), "ChatGPT", "Codex quota heading");
         same(ProviderNames.Quota(QuotaProvider.Claude), "Claude", "Claude quota heading");
         same(ProviderNames.Quota(QuotaProvider.Gemini), "Gemini", "Gemini quota heading");
+        same(ProviderNames.Quota(QuotaProvider.Antigravity), "Antigravity", "Antigravity quota heading");
         check(QuotaNames.For(QuotaProvider.Codex) == "Work / Codex", "quota identity names stay unchanged");
     }
 
@@ -142,7 +144,7 @@ internal static class PanelModelTests
             "full card detail");
 
         var unknown = StatusPanelModel.Card(ProviderStatus.Unknown(ProviderKind.Gemini), AgentState.BurgerTime);
-        same(unknown.Heading, "Gemini   BURGER + CHECK", "unchecked heading during BURGER TIME");
+        same(unknown.Heading, "Google AI   BURGER + CHECK", "unchecked heading during BURGER TIME");
         same(unknown.Official, "Official: UNKNOWN · 확인 불가 · 마지막 확인 없음", "unchecked official line");
         same(unknown.Detail, "클릭: 공식 상태 페이지 열기 · 우클릭: 사용 경험 기록\n현재 판정: 아직 확인하지 않음\n대상: " + StatusPanelModel.ProviderScope(ProviderKind.Gemini) + "\n\n조회 상태\n최근 조회 시도: 없음\n" +
             "마지막 확인(응답 수신): 없음\n마지막 확인 당시 상태: 없음\n\n사건\n진행 중 사건: 없음\n\n출처\n—", "unchecked card detail retains sections without inventing evidence");

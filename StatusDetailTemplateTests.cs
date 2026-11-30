@@ -62,7 +62,7 @@ internal static class StatusDetailTemplateTests
         {
             ProviderKind.OpenAI => "ChatGPT/Work·대화·Agent·Deep Research·파일·검색·로그인·Apps/연결 서비스·Codex(Web/Desktop/API/VS Code/CLI)",
             ProviderKind.Claude => "Claude.ai·Claude Code·Claude Cowork·Claude API(api.anthropic.com)",
-            ProviderKind.Gemini => "Google 공식 대시보드의 Gemini 제품 · Gemini Notebook·기타 제품 제외",
+            ProviderKind.Gemini => "Google 공식 대시보드의 Gemini 제품 기준 · Gemini 앱·Antigravity 공통 · Gemini Notebook·기타 제품 제외",
             _ => "Grok·Cursor·Grok Bot · 공식 사건 피드 기준 (Imagine 제외)"
         };
         (string reason, string receipt, string historical, string failure, string events) = scenario switch
@@ -98,7 +98,7 @@ internal static class StatusDetailTemplateTests
             """.ReplaceLineEndings("\n");
     }
 
-    // Synthetic be58d8d baselines, clearing Detail only.
+    // Synthetic be58d8d baselines with Detail cleared and only the Gemini display heading renamed.
     private static readonly IReadOnlyDictionary<string, string> CardHashes = new Dictionary<string, string>
     {
         ["OpenAI/normal"] = "F60C66012CDDE0B541E77D232332FAAAFD353915123FA5C73383423F8C745C3F",
@@ -109,10 +109,10 @@ internal static class StatusDetailTemplateTests
         ["Claude/incident"] = "044BFCBE7CB4F6F56794398E64E893A36C229C75789945904BAED455B78E0CEE",
         ["Claude/uncertain"] = "0E0050328F9D5512DF2C9667CA3C0CB384CCE4E86CDE635C20FEB48D30BAA668",
         ["Claude/failed"] = "38DCE9176BC17C22A70E91F9F5C024D2EEB6269A0420EE969010913CC11BAD9C",
-        ["Gemini/normal"] = "360ADD91E4AF0445ABE2FDA3DEB841D084F07B751A3D86DD8CCB6A96C88F8600",
-        ["Gemini/incident"] = "175B5F150587567C3D61D798E30A2096DA8AC301DA3B6E4E23482D1ABEA3C04E",
-        ["Gemini/uncertain"] = "94E2C0F344B19EC579047A164D055177890E2F286706C5750B3F454A7FDD4895",
-        ["Gemini/failed"] = "891E6B2EB0E109533FFA7472F57D51B5AFDA5DBBDC0F83929F11B8FAE966D6A6",
+        ["Gemini/normal"] = "B7153C80588EA0FF821033A636ABB32C21A88F03F3EEA515EF8618AE84D2E65C",
+        ["Gemini/incident"] = "B9ADE109E0A8983ADBCA29BB223EE266AA2A03E84B674658F259D2CB5197B3CA",
+        ["Gemini/uncertain"] = "C68F2D70DD69952FA4264D3A87AC1272498DE4E3470C14AE1CC4D6E39FCAD41C",
+        ["Gemini/failed"] = "1FDFCBEDDFD72617E03359ECD1CA990315814DC10E2D2BCD4315C00F1B6EAA54",
         ["Xai/normal"] = "E24529DFECD431CB834A5DAB1011B1B4202CC22F7052AA6395D99520C6AEADF2",
         ["Xai/incident"] = "563C0DD8D336D335A6EEEFACD9C6AD000C1242F27571F538AA5CBBCEFF39466B",
         ["Xai/uncertain"] = "C7728F69B3FD1EB4BDD71092D38576B30327FA8A541EA370C87CCCCF637D7E99",

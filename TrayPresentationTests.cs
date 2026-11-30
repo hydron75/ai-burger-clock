@@ -14,8 +14,9 @@ internal static class TrayPresentationTests
 
         Check(WindowsProviderNames.Provider(ProviderKind.OpenAI) == "ChatGPT", "Windows provider identity displays ChatGPT");
         Check(WindowsProviderNames.Provider("OpenAI") == "ChatGPT", "Existing statistics provider text displays ChatGPT");
-        Check(WindowsProviderNames.Provider(ProviderKind.Claude) == "Claude" && WindowsProviderNames.Provider(ProviderKind.Gemini) == "Gemini",
-            "Other Windows provider names stay unchanged");
+        Check(WindowsProviderNames.Provider(ProviderKind.Claude) == "Claude" &&
+            WindowsProviderNames.Provider(ProviderKind.Gemini) == "Google AI" && WindowsProviderNames.Provider("Gemini") == "Google AI",
+            "Windows official status and statistics use the Google AI display name");
         Check(WindowsProviderNames.Provider("Other") == "Other", "Unrecognized statistics text is preserved");
 
         foreach (var state in Enum.GetValues<AgentState>())

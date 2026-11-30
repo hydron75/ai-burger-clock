@@ -139,8 +139,8 @@ internal static class SharedTrayPresentationTests
         Check(namedRecovery == ("ChatGPT 정상화", "ChatGPT: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
             "Recovery title and body use the host display name");
         Check(TrayPresentation.ProviderNotification(ProviderKind.Gemini, Recommendation.Go, "ignored", ProviderNames.Provider) ==
-            ("Gemini 정상화", "Gemini: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
-            "Gemini recovery body names the provider");
+            ("Google AI 정상화", "Google AI: 관련 서비스가 정상화되었습니다. 현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
+            "Google AI recovery body names the provider");
         Check(TrayPresentation.ProviderNotification(ProviderKind.Xai, Recommendation.Go, "Fixture", ProviderNames.Provider) ==
             ("xAI 정상화", "Grok·Cursor·Grok Bot: Fixture\n현재 FULL THROTTLE이므로 대규모 작업 재개 가능."),
             "xAI recovery title and product-scoped body stay unchanged");
