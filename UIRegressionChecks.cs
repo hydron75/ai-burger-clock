@@ -544,8 +544,9 @@ internal static class UIRegressionChecks
                 context.ShowWindow();
                 var quotaView = context.StatusWindow.Controls.OfType<AccountQuotaView>().Single();
                 Check(quotaView.Visible && quotaView.Controls.OfType<Panel>().Select(p => p.Name)
-                    .SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "XaiQuotaBox" }) && panels.All(p => !p.Visible),
-                    "Combined quota/note save keeps all four Provider boxes visible and status cards hidden");
+                    .SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "XaiQuotaBox", "AntigravityQuotaBox" }) &&
+                    panels.All(p => !p.Visible),
+                    "Combined quota/note save keeps all five quota boxes visible and status cards hidden");
                 var gemini = quotaView.Controls.OfType<Panel>().Single(panel => panel.Name == "GeminiQuotaBox");
                 Check(!gemini.Controls.OfType<QuotaBalanceBar>().Any() &&
                     gemini.Controls.OfType<Label>().Any(label => label.Text == "꺼짐 · 로그인하면 Gemini 앱 사용량 조회"),
