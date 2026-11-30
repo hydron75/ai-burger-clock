@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](MAINTENANCE_2_14_2.md)
+
 **Windows 2.14.1 기준**으로 `AccountQuotaModels.cs`와 `QuotaPanelModel.cs`가 Windows·Mac 한도 화면에 Antigravity를 xAI보다 먼저 표시합니다. `WindowsQuotaExportSnapshot.cs`는 별도 v3 송신 순서를 사용합니다. `QuotaToolTipUiChecks.cs`는 유휴 Esc 판정에서 해당 한도 팝업의 필터를 직접 확인합니다. [2.14.1 배포 기록](MAINTENANCE_2_14_1.md)
 
 **Windows 2.14.0 기준**으로 `QuotaPanelModel.cs`가 Antigravity를 별도 한도 박스로 만들고, xAI 로그인 상세에 조회 결과를 사용합니다. `WindowsQuotaExportSnapshot.cs`는 `Traits.Export`에 따라 전송을 요청하고 다섯 Provider와 선택 필드 `resetPrecisionMinutes`를 스키마 v3로 직렬화합니다. `QuotaHistory.cs`는 리셋과 허용 오차가 지난 주기를 닫습니다. [2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
@@ -398,7 +400,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.14.1의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.14.2의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | P4에서 찾을 파일 | 맡은 일 |
 |---|---|

@@ -1,6 +1,8 @@
-# AI Burger Clock 2.14.1
+# AI Burger Clock 2.14.2
 
-**Windows 2.14.1(2026-11-30 KST)**은 한도 박스를 ChatGPT → Claude → Gemini → Antigravity → xAI 순서로 표시합니다. 사이트 v21에도 같은 순서를 적용했으며 v3 송신 순서는 유지합니다. 상세 팝업의 Esc 검사 범위를 보정했습니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_14_1.md)
+**Windows 2.14.2(2026-11-30 KST)**는 공식 상태 카드에 **Google AI**를 표시합니다. 상태 사유의 Gemini와 Gemini·Antigravity 한도 박스 이름은 그대로입니다. 사이트 v22에도 같은 상태 표시를 적용했으며, Windows 배포 후보는 내장 PDB를 검사합니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_14_2.md)
+
+**Windows 2.14.1(2026-11-30 KST)**은 한도 박스를 ChatGPT → Claude → Gemini → Antigravity → xAI 순서로 표시합니다. 사이트 v21에도 같은 순서를 적용했으며 v3 송신 순서는 유지합니다. 상세 팝업의 Esc 검사 범위를 보정했습니다. [2.14.1 변경·검사·외부 배포](MAINTENANCE_2_14_1.md)
 
 **Windows 2.14.0(2026-11-30 KST)**은 Antigravity를 다섯 번째 한도 박스로 분리하고, xAI의 한도 상세에 로그인 상태를 표시합니다. 사이트 v20을 먼저 배포해 v2와 v3를 함께 받고 Antigravity의 추정 리셋을 표시합니다. Windows 한도 기록은 종료된 주기에 새 표본을 계속 붙이지 않도록 보정했습니다. [2.14.0 변경·검사·외부 배포](MAINTENANCE_2_14_0.md)
 
@@ -150,7 +152,7 @@ dist\win-x64\AI Burger Clock.exe
 | 하고 싶은 일 | 조작 |
 |---|---|
 | 현재 상태 보기 | 트레이 아이콘 왼쪽 클릭 |
-| 공식 공지 직접 보기 | 앱 안의 ChatGPT·Claude·Gemini 상태 영역 왼쪽 클릭 |
+| 공식 공지 직접 보기 | 앱 안의 ChatGPT·Claude·Google AI·xAI 상태 영역 왼쪽 클릭 |
 | 지금 다시 조회하기 | Refresh |
 | Work/Codex·Claude·Gemini 앱·Antigravity·xAI 사용량 보기 | 한도 보기 → 한도 영역 안에서 세로로 스크롤 → 상태 보기로 복귀 |
 | 내 사용 경험 남기기 | Provider 행 우클릭 → 결과 선택 |
@@ -394,6 +396,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_14_2.md](MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_1.md](MAINTENANCE_2_14_1.md)에는 한도 박스 순서, 사이트 v21, Esc 검사 결과와 단일 EXE 번들 비교가 있습니다.
 - [MAINTENANCE_2_14_0.md](MAINTENANCE_2_14_0.md)에는 P4 한도 박스 분리, 사이트 v20과 송신 v3, 실행별 smoke 결과와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_13_0.md](MAINTENANCE_2_13_0.md)에는 P3 로그인 상태 표시와 Codex 확인 경로, 외부 배포 결과가 있습니다.
