@@ -4035,3 +4035,25 @@ native `--smoke-test`는 배포 지시의 확인 항목이 아니어서 실행�
 
 ### 병합 순서
 이 PR을 #216의 브랜치에 먼저 병합하고, 합친 HEAD를 Windows·Mac에서 확인한 뒤 #216을 main에 병합한다(AGENTS 종속 PR 순서).
+
+## 103. 0.13.1 정리 (한도 박스 화면 순서)
+
+2026-11-30. Mac 0.13.0 / build 41 → **0.13.1 / build 42**. 한도 박스 화면 순서 변경(공통 PR #216, Mac 호스트 PR #218)을 싣는 버전 올림이다. 이 PR은 버전 필드와 문서만 바꾼다. 배포는 메인 지시를 받고 한다.
+
+### 버전 필드
+`Version` 0.13.1, `AssemblyVersion` 0.13.1.0, `FileVersion` 0.13.1.0, `ApplicationVersion` 42(`CFBundleVersion`).
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 기준 main(PR #216 병합) | `59a18be55d116c6a655b0006af38055876517493`(#216 HEAD `944a4b51cad5e4e2c51b0de1464f668b5d3dd39b`와의 차이는 #217의 Markdown뿐) |
+| 버전 변경 커밋(앱 소스) | `75c5c45c9ad03169afdf6f0b1a0d80eca8110eb0`(브랜치 `claude/mac-0-13-1`, 기준 main과의 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드뿐. 이 절의 기록 커밋은 문서만 바꿈) |
+
+### 이번 번들에 실리는 변경 (0.13.0 배포 소스 `1e9f97c` 대비)
+팝오버 한도 박스의 화면 순서가 Codex → Claude → Gemini → Antigravity → xAI가 된다(102절). 박스 내용·문구·조회 일정은 바꾸지 않았다.
+
+### 검증 (임시 worktree, 저장소 경로 아님, 버전 변경 커밋 `75c5c45`)
+Shared.Tests **291,834건 PASS**, `bash Mac/build.sh` 옵션 없음 경고 0 / 오류 0, 번들 0.13.1 / 42, `codesign --verify --deep --strict` 통과. Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000. 빌드만 했고 LaunchServices 등록 수는 1이다. 실행 중인 0.13.0 앱은 건드리지 않았다(프로세스 유지, 실행 파일·앱 DLL SHA-256이 101절 값과 같음). native smoke는 지시에 따라 생략했다. 마지막 native smoke는 102절의 1회(커밋 `85c8aa5`)이며, 그 커밋과 `75c5c45`의 Markdown 밖 차이는 Mac 버전 필드뿐이다.
+
+### 수행하지 않은 검증 (0.13.1)
+버전 변경 커밋의 native smoke. 배포와 운영 앱 교체, 102절의 미확인 항목(실제 계정의 팝오버 화면, 실제 저해상도 디스플레이, VoiceOver 실사용), 0.13.0으로 되돌리기.
