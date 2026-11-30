@@ -101,7 +101,7 @@ internal sealed class CliQuotaSource(QuotaProvider provider, IAccountQuotaClient
             : new UsageBasedSchedule(provider),
         provider == QuotaProvider.Xai ? AccountQuotaClient.GrokTimeout : TimeSpan.FromSeconds(40),
         EmitsObservations: true, DueCheckBeforeRead: false, StickyManualRefresh: false, RefreshOnRecovery: true,
-        QuotaPresentationPolicy.Cli, QuotaExportMode.Completion);
+        QuotaPresentationPolicy.Cli, QuotaExportMode.Completion, AuthFromRead: provider == QuotaProvider.Xai);
 
     public async Task<QuotaReadResult> ReadAsync(Func<DateTimeOffset> utcNow, TimeZoneInfo zone, CancellationToken cancellationToken)
     {
@@ -144,7 +144,7 @@ internal sealed class AntigravityWebQuotaSource(IAntigravityUsagePageReader read
     public QuotaSourceTraits Traits { get; } = new(
         new FixedSchedule(TimeSpan.FromMinutes(AntigravityUsagePage.PollMinutes), stopOnLoginRequired: true),
         Timeout: null, EmitsObservations: false, DueCheckBeforeRead: true, StickyManualRefresh: true, RefreshOnRecovery: false,
-        QuotaPresentationPolicy.AntigravityWeb, QuotaExportMode.None,
+        QuotaPresentationPolicy.AntigravityWeb, QuotaExportMode.OnChange,
         CancelLifetimeAsynchronously: true, CanSetMode: true, DependsOn: QuotaProvider.Gemini, AuthFromRead: true);
 
     public QuotaReadiness CheckReadiness() => hostReadiness?.Invoke() ?? QuotaReadiness.Ready;

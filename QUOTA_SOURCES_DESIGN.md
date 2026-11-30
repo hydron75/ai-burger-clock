@@ -39,7 +39,7 @@ Provider나 경로가 바뀔 때마다 모니터·상태·표시·송신·양쪽
   - `QuotaPendingAlertPolicy.cs:10,17`
   - 모니터(`:90,106,159`)
 - **`QuotaPanelModel`(공통):** Gemini 웹 상태와 Claude 로그인 상태를 전용 분기로 표시한다.
-- **송신(`WindowsQuotaExportBridge`, Windows):** CLI는 조회 시작→완료 전이로 송신한다. Gemini만 값·상태 변화 비교로 송신한다.
+- **송신(`WindowsQuotaExportBridge`, Windows):** CLI는 조회 시작→완료 전이로 송신한다. Gemini 앱·Antigravity는 값·상태 변화로 송신한다.
 - **호스트:** Gemini 메뉴(로그인·끄기·로그아웃)와 Claude 로그인 알림 메뉴를 각자 만든다.
 
 ## 3. 지켜야 할 동작(불변 조건)
@@ -101,7 +101,7 @@ Provider나 경로가 바뀔 때마다 모니터·상태·표시·송신·양쪽
    - v1 JSON과 키(`AccountQuota.v1.{Provider}`, `AccountQuota.v1.GeminiWeb`)를 유지한다.
    - 웹 캐시는 기준점 0개, 정책 버전 0이다.
    - **`AccountQuota.v1.Gemini`(옛 agy 캐시)는 어떤 조회원도 읽거나 쓰거나 옮기지 않는다.**
-4. **송신(스키마 v2):**
+4. **송신(스키마 v2에서 고정한 P0 규칙, P4의 v3에서 두 웹 조회원에 적용):**
    - `webState`는 off, loginRequired, formatChanged, loadFailed, ok에 더해 **null(켜져 있지만 아직 이번 켜기 뒤 결과 없음, 캐시 복원 포함)** 상태가 있다.
    - null이면 Gemini 변화로 송신하지 않는다. 그래서 시작이나 캐시 로드는 송신을 만들지 않는다.
    - Gemini `nextCheckUtc`는 `webState`가 ok, formatChanged, loadFailed일 때 보낸다. 이전 값이 없어 `reading=none`이고 `rows`가 비어 있어도 포함한다. off, loginRequired, null이면 보내지 않는다(P0 #177로 확인).
@@ -190,7 +190,7 @@ internal interface IQuotaAuthProbe
   - Claude는 `claude auth status`(#171)를 실행하고 기존 로그인 판정과 종료 상한을 `QuotaAuth`에 담는다.
   - Codex는 `codex login status`를 실행한다. 종료 코드와 표준 오류의 허용 목록이 함께 맞을 때만 판정한다. 종료 상한은 제공되지 않는다. 근거는 8절 참고.
   - Gemini 앱·Antigravity는 별도 프로브 없이 현재 모드의 마지막 실시간 조회를 근거로 성공은 `SignedIn`, 로그인 필요는 `SignedOut`, 그 밖의 실패는 `Unknown`으로 본다.
-  - Grok CLI 1.0.92에는 상태 명령이 없어 프로브를 등록하지 않는다.
+  - xAI는 상태 명령을 실행하지 않는다. P4부터 마지막 Grok 한도 조회의 성공·로그인 필요 실패·기타 실패를 각각 `SignedIn`·`SignedOut`·`Unknown`으로 본다.
 - **확인 일정:** 3.2의 계약(시점, 버림과 우선순위, 회복 확인, 확인 시각)을 조회원 단위로 일반화한다. 일정은 조회 루프와 별개의 경량 루프로 돌고, 조회 게이트를 쓰지 않는다.
 - **표시와 알림:**
   - 공통 모델이 박스 상세에 "로그인 상태" 절을 표시한다. xAI의 `Unknown` 상태에서는 절을 숨긴다. Claude 구독 로그인의 종료 상한이 있으면 7일 전부터 "로그인 만료 임박" 경고 줄을 보인다.
@@ -209,7 +209,7 @@ internal sealed record QuotaSourceTraits(
     bool StickyManualRefresh,        // 진행 중 수동 요청을 남김(웹)
     bool RefreshOnRecovery,          // 절전 복귀·네트워크 복구 때 조회(CLI)
     QuotaPresentationPolicy Presentation,
-    QuotaExportMode Export,          // Completion / OnChange / None(Antigravity, P4 전까지)
+    QuotaExportMode Export,          // CLI Completion, 웹 OnChange, 미등록 None
     bool CancelLifetimeAsynchronously = false, // UI 취소 콜백을 사용하는 웹 조회원
     bool CanSetMode = false,         // 등록된 웹 조회원만 켜기·끄기 지원
     QuotaProvider? DependsOn = null); // 의존 조회원이 LoginRequired면 미룸
@@ -281,15 +281,17 @@ internal sealed record QuotaState(QuotaProvider Provider, QuotaReading? Reading 
     string CacheError = "", long ContinuityId = 0,
     QuotaSourceMode Mode = QuotaSourceMode.Active,     // 끝에 선택 인자로 추가(위치 인자 호환)
     QuotaFailure? Failure = null, QuotaAuth? Auth = null,
-    bool HasResultSinceModeChange = false);            // 송신 webState null 판정
+    bool HasResultSinceModeChange = false,              // 송신 webState null 판정
+    QuotaExportMode Export = QuotaExportMode.Completion, QuotaProvider? DependsOn = null);
 ```
 
 - `Error` 문자열과 `GeminiWeb`, `ClaudeAuth` 전용 필드는 마이그레이션 단계에서 계산 속성으로 남겼다가, 호출부를 옮긴 뒤 지운다(6절).
-- **Gemini `webState` 계산:**
+- **두 웹 조회원의 `webState` 계산:**
 
 | 조건 | webState |
 |---|---|
 | `Mode == Off` | off |
+| 켜진 조회원의 `DependsOn` 대상이 로그인 필요 | loginRequired |
 | `Mode == Active`, `HasResultSinceModeChange` 거짓(캐시 복원 포함) | **null** |
 | `Failure.Kind == LoginRequired` | loginRequired |
 | `Failure.Kind == FormatChanged` | formatChanged |
@@ -323,12 +325,14 @@ internal sealed record QuotaState(QuotaProvider Provider, QuotaReading? Reading 
 - **회복·조기 초기화·대기 알림:** 인자로 받은 대상 여부를 쓴다. 결과는 지금과 같다(Gemini 웹 제외).
 - **송신:** 연결부가 `Traits.Export`를 본다.
   - `Completion`: CLI 조회가 완료될 때마다 보낸다.
-  - `OnChange`: Gemini가 `webState`, reading, 행이 바뀔 때만 보내고, null이면 보내지 않는다.
+  - `OnChange`: Gemini 앱·Antigravity는 `webState`, reading, 행이 바뀔 때만 보내고, 아직 결과가 없어 `webState`가 null이면 단독 송신하지 않는다.
+  - `None`: 리더 미등록 조회원은 송신을 일으키지 않는다. 스냅샷에서 자리만 유지한다.
   - 3.3-4의 겹침·기준 갱신·취소 규칙은 그대로다.
+  - `schemaVersion=3`은 박스 순서대로 5곳을 보낸다. Antigravity 추정 리셋의 정밀도만 선택 행 필드 `resetPrecisionMinutes`에 담는다. 사이트는 v2도 계속 받아야 한다. [계약](WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
 
 ### 4.7 Antigravity 웹 조회원 (P2.5)
 
-Gemini 앱과 Antigravity는 한도가 따로다. 2026-11-26 사용자가 Gemini 박스에 Antigravity "Gemini Models" 묶음의 5시간·주간 한도를 함께 자동 표시하기로 정했다(5절 결정 기록). P2의 조회원 구조 위에 조회원 하나를 더하는 방식으로 만든다.
+Gemini 앱과 Antigravity는 한도가 따로다. P2.5에서 Antigravity "Gemini Models" 묶음의 5시간·주간 한도를 조회하기 시작했고(P2 조회원 사용), P4에서 Gemini 앱에서 분리해 독립 박스로 표시한다(5절).
 
 **근거: 페이지 probe (2026-11-26, 제품 코드 변경 없음, 계정 값 미기록)**
 
@@ -368,21 +372,21 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 
 - `QuotaProvider.Antigravity`를 열거형 끝에 추가한다(3.3-8, 기존 숫자 값 유지). `QuotaNames.For(Antigravity)`는 `"Antigravity"`다.
 - `QuotaNames.HasCliRoute(Antigravity)`는 거짓이다. `MacCliPaths`의 후보도 비어 있다.
-- 모니터 상태와 `Snapshot()`에는 Antigravity 상태가 들어간다(5개). 박스와 송신은 4개 그대로다. 그래서 공통에 두 목록을 둔다.
+- P4에서는 모니터 상태, 박스, 송신에 Antigravity가 들어간다.
   - `QuotaProviders.All`: 열거형 전체. 모니터 내부 사전, 캐시, 진단이 쓴다.
-  - `QuotaProviders.Boxes`: Codex, Claude, Gemini, xAI. 박스 구성, 송신, 알림, 툴팁, 최근 조기 초기화 표시가 쓴다.
+  - `QuotaProviders.Boxes`: Codex, Claude, Gemini, xAI, Antigravity. 박스와 송신의 공통 순서다.
 - 제품 코드의 `Enum.GetValues<QuotaProvider>()`는 모두 둘 중 하나로 바꾼다. 2026-11-26 기준 위치는 다음과 같다. PR에서 `grep`으로 남은 곳이 없음을 확인한다.
-  - `QuotaPanelModel.Sections`(상태마다 박스를 만듦 → `Boxes` 기준, Antigravity 상태는 Gemini 박스로 넘김)
-  - `WindowsQuotaExportSnapshot.Serialize`(`states.Count != 4` 검사와 Provider 순회 → `Boxes` 기준)
+  - 두 호스트의 모니터가 박스 순서로 상태를 넘기며 `QuotaPanelModel.Sections`는 그 순서를 유지한다. `WindowsQuotaExportSnapshot.Serialize`는 `Boxes` 순서로 직렬화한다.
   - `TrayApplicationContext.cs:210,426,430`, `Mac/MacApplication.cs:312,771`, `Mac/MacQuotaNotifications.cs:162`, `QuotaEarlyResetNotifications.cs:31`, `LiveQuotaProbe.cs:10`, `Mac/MacQuotaLayoutKeySmoke.cs:88`(smoke)
   - 모니터 내부 사전(`AccountQuotaMonitor.cs:36-45`)은 `All`, 루프 시작(`:101`)은 P2 조회원 목록을 따른다.
-- `QuotaProvider`에 대한 `switch`(예: `WindowsNotificationRequest.cs:25`, `QuotaNames.For`)는 Antigravity 분기를 더하거나, `Boxes` 대상만 들어온다는 전제를 검사로 고정한다. 알림 매핑은 Antigravity를 받지 않는다(`EmitsObservations` 거짓).
+- `QuotaProvider`에 대한 알림 매핑은 알림 대상 여부를 검사한다. Antigravity는 `EmitsObservations`가 거짓이므로 한도 알림을 만들지 않는다.
 - 검사의 열거형 순회는 P2.5 PR에서 하나씩 보고, CLI 호출 수를 세는 검사는 `HasCliRoute` 대상만 세도록 바꾼다. 바꾼 검사 수를 PR에 적는다.
 
-**송신 제외 (P4 전까지)**
+**송신 (P4)**
 
-- `WindowsQuotaExportBridge`는 P2.5 시점에도 Provider별 분기다(`Traits.Export`는 P4에서 읽는다). 그래서 P2.5에서 브리지가 Antigravity 상태 변화로 송신하지 않도록 명시적으로 거른다. `QuotaExportMode.None`은 P4의 목표 값이다.
-- 검사: Antigravity 조회 성공·실패·켜기·끄기 뒤 송신 횟수 0, 다른 Provider 송신 바이트가 P2.5 전과 같음(P0 하네스).
+- Antigravity는 `OnChange`를 쓴다. 상태별 송신·이전 값·타임스탬프 규칙은 Gemini 앱과 같고, 웹 행 검증에는 각각의 조회원 정책을 쓴다.
+- 켜진 조회원은 `DependsOn` 대상이 로그인 필요면 송신에 `loginRequired`를 적용하고 값을 비운다. 자체 조회 상태와 캐시는 유지한다.
+- `resetPrecisionMinutes`는 Antigravity의 추정 리셋에만 보낸다. 웹 캐시 v1에는 아는 정밀도만 저장하며, 정밀도가 없는 기존 캐시도 읽는다. DB 이관은 없다.
 
 **캐시와 받은 값 검증**
 
@@ -452,7 +456,7 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 | `CanSetMode` | 참 | 사용자가 별도로 켜고 끈다 |
 | `DependsOn` | Gemini | 공용 세션이므로 Gemini 로그인 필요 상태에서 읽지 않는다 |
 | `Presentation` | 로그인 필요·형식 변경이면 값 숨김, `AcceptForDisplay = AntigravityUsagePage.IsWebReading`, `ShowEarlyResetDetail` 거짓, `ApproximateReset` 참 | Gemini 웹과 같은 숨김 규칙에 Antigravity 판정 |
-| `Export` | `None`(P4 목표 값, P2.5에서는 브리지가 직접 거름) | 사이트를 먼저 바꿔야 한다(6.2 P4) |
+| `Export` | `OnChange` | P4 v3 수신 사이트를 먼저 배포한다(6.2 P4) |
 
 - **수동 Refresh:** 최소 간격 없이 요청한다. 조회가 진행 중이면 끝난 뒤 한 번 더 조회한다. Gemini 로그인 상태와 호스트 준비 상태에 따른 지연은 계속 적용한다.
 
@@ -470,15 +474,11 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 
 **표시**
 
-- Antigravity가 Active이거나 값·상태가 있으면, Gemini 박스는 두 부분으로 나뉜다. 첫 부분은 Gemini 앱 5시간·주간, 둘째 부분은 Antigravity 5시간·주간이다. 꺼져 있으면 지금과 같은 한 부분이다.
-- **모델:** `QuotaSectionText`에 선택 필드 `Parts`(`QuotaSectionPart(QuotaProvider Source, QuotaLine Title, IReadOnlyList<QuotaLine> Rows, QuotaLine Metadata)` 목록)를 더한다.
-  - 한 부분 박스는 `Parts`가 비어 있고 지금 필드를 그대로 쓴다. 기존 박스 3개와 Antigravity가 꺼진 Gemini 박스는 바뀌지 않는다.
-  - 두 부분 박스에서는 `Rows`와 `Metadata`가 첫 부분과 같다. 호스트는 `Parts`가 있으면 부분마다 제목·행·상태 줄을 그린다.
-- **행 ID:** 결과가 없을 때의 자리 표시 행은 `WindowId`가 빈 문자열이라, 두 부분에 하나씩 생기면 호스트 행 캐시 키가 겹친다(`AccountQuotaView.cs:333`, `Mac/MacStatusPanel.cs:296`). 자리 표시 행 ID를 `{Source}:placeholder`로 정한다.
-- **`LayoutKey`:** 부분 수, 각 부분의 `Source`와 행 ID 목록을 포함한다. 부분이 생기거나 사라지면 호스트가 박스를 다시 만든다.
-- **톤:** 박스 제목(`Heading`)은 지금처럼 Normal이다. 톤은 각 부분의 행과 상태 줄에만 붙는다. 박스 전체 톤은 두지 않는다.
+- Gemini 박스에는 Gemini 앱 5시간·주간만 표시한다. 다섯 번째 Antigravity 박스는 항상 있으며, 켜면 자체 5시간·주간을 표시하고 끄면 켜는 방법을 안내한다.
+- `QuotaSectionText`는 조회원마다 한 건을 만든다. `LayoutKey`는 박스 순서·Provider·행 ID를 사용한다. Windows는 기존 창 크기와 한도 영역의 세로 스크롤을 유지한다.
+- **톤:** 박스 제목(`Heading`)은 Normal이다. 톤은 개별 행과 상태 줄에 붙인다.
 - **문구:** 실패 문구는 4.1 표의 Gemini 웹 열과 같은 틀이고, 뒤의 출처 설명만 "Antigravity 사용량"으로 바뀐다. Gemini 로그인 필요로 미룬 경우, Gemini 웹이 꺼져 있는 경우의 문구를 더한다. 문구는 공통에만 둔다.
-- 이 변경은 `QuotaPanelModel`을 고치므로 PR 본문에 "모바일 사이트 반영 필요"를 적는다. 단, 송신에 Antigravity가 들어가는 P4 전까지 사이트가 할 일은 없다는 점도 함께 적는다.
+- 사이트는 다섯 번째 박스와 추정 리셋의 "약" 표기를 반영한다. 앱에 앞서 v2·v3 수신기를 배포한다.
 
 **구현 확인 항목 (PR 통과 기준에 더함)**
 
@@ -486,8 +486,8 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
   - 파서: 정상, 단수형, 1성분 기간, 상한 초과, 단위 순서 위반, 100% 기간 없음, 라벨 중복·누락, 비율 범위 밖, 구간 안 비율 2개, 비영어, 판정 순서.
   - 조회원 특성, 사용량·리셋 시각과 무관한 30분 주기, 수동 Refresh, 로그인 필요 시 중지, Deferred에서 상태 불변, 예상 시각 경과 판정.
   - 로그아웃 순서, Gemini 웹 끄기·켜기 연동, 재로그인 깨우기.
-  - 송신 0회와 다른 Provider 송신 바이트 불변.
-  - 박스 구성: Antigravity 꺼짐 시 기존 `LayoutKey`·문구 불변, 두 부분 박스의 자리 표시 행 ID 중복 없음.
+  - 송신 v3의 순서, 두 웹 조회원의 상태별 내용, 추정 리셋 정밀도, 같은 상태·값에서 단독 송신 0회.
+  - 박스 구성: 독립된 다섯 박스, Gemini 단일 박스, Antigravity 꺼짐·로그인 필요·추정 리셋.
 - Windows: 실제 조회에서 창·작업 표시줄·Alt+Tab 비노출, 세션 잠금 때 미룸.
 - Mac:
   - 실제 조회에서 창·Dock·Mission Control 비노출, 앱 비활성 상태에서 값 표시(`fullScreenAuxiliary` 없이).
@@ -505,8 +505,10 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 - **웹과 CLI의 표시 차이는 정책 객체로 표현한다.** 불리언 하나로는 박스·송신·성공 시각 처리의 차이를 담을 수 없다(검토 지적).
 - **Antigravity 한도를 자동으로 읽는다(2026-11-26, 사용자 결정).** Antigravity 약관 §6은 제3자 소프트웨어로 서비스에 접근하는 것을 위반으로 보고, Antigravity·Gemini CLI 계정 정지를 언급한다. 사용자는 이 위험을 알고 받아들였다. 위험을 줄이는 장치는 1시간 주기, 별도 켜기와 기본 꺼짐, Models 설정 화면 읽기만(클릭·원격 세션 조작·내부 API·쿠키·토큰 사용 없음), UA 변경 없음이다(4.7).
 - **xAI·Gemini 웹·Antigravity를 30분 고정으로 조회한다(2026-11-28, 사용자 결정).** 세 조회원은 성공과 실패에 같은 주기를 쓰고, Antigravity의 수동 Refresh 최소 간격은 없앤다. [Antigravity 약관 §6](https://antigravity.google/terms)은 접근 방식을 다루며 조회 빈도에 따른 예외를 두지 않는다. 빈도는 탐지 가능성에만 영향을 준다는 것이 사용자의 위험 판단 전제다. 별도 켜기와 기본 꺼짐은 유지한다.
-- **Antigravity는 Gemini와 다른 조회원이다.** 로그인·실패·켜기·캐시가 따로 움직이기 때문이다(예: Gemini 앱은 정상인데 Antigravity 형식만 바뀜). 표시는 Gemini 박스 하나로 합친다. "Provider당 조회원 하나" 원칙을 지키려고 열거형 끝에 `Antigravity`를 추가한다.
+- **Antigravity는 Gemini와 다른 조회원이다.** 로그인·실패·켜기·캐시가 따로 움직이기 때문이다(예: Gemini 앱은 정상인데 Antigravity 형식만 바뀜). P2.5에서는 표시를 Gemini 박스에 합쳤다. "Provider당 조회원 하나" 원칙으로 열거형 끝에 `Antigravity`를 추가했다.
 - **P4에서 Antigravity를 다섯 번째 박스로 분리한다(2026-11-28, 사용자 결정).** Windows·Mac·모바일 사이트에 함께 반영한다. Gemini 앱과 Antigravity는 같은 구독에 포함되지만 제공 방식·쓰임새·사용량이 각각 다른 서비스다. P2.5에서 두 부분으로 나눴던 Gemini 박스를 정리한다. 같은 로그인 세션과 Gemini에 대한 `DependsOn` 관계를 유지하며, 로그아웃하면 두 조회원을 모두 끈다.
+- **xAI 로그인 상태는 한도 조회 결과로 표시한다(2026-11-29).** 성공은 로그인 확인, [ACP 인증 필요 코드](https://agentclientprotocol.com/protocol/v1/error#error-codes)는 로그인 필요, 그 외 실패는 Unknown으로 두고 상세 절을 숨긴다.
+- **기록 주기 경계(P4):** 끝 시각과 허용 오차를 지나면 그 관측 시각으로 주기를 닫고 마지막 사용률·관측 시각·표본 수를 보존한다. 처음과 이번 추정 정밀도를 모두 고려한다. 이후 사용률이 양수이고 새 리셋 시각이 있을 때 새 주기가 열린다. 저장된 행에 대한 일괄 이관은 없다.
 - **숨김 읽기는 가시성 판정에 기댄다.** 문서에 없는 동작이라 깨질 수 있음을 알고 택했다. 깨지면 진단 코드로 바로 드러나게 한다(4.7 가시성 의존 대응).
 
 ## 6. 단계별 PR
@@ -528,7 +530,7 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 | P2 | **조회원 인터페이스와 공통 루프.** `IQuotaSource`, 어댑터, 주기 정책, `SetMode`, `RequestSourceRefresh`, `ClearCacheAsync`, 호환 팩토리, `IsQueryEnabled` 대체, Gemini 전용 루프·상태 필드 제거, 호스트의 Gemini 메뉴 연결 변경, 기존 검사·smoke의 호출부 이전(건수 증감 기록). **Claude 로그인 확인 루프와 `LatestClaudeAuth`, `QuotaState.ClaudeAuth`는 그대로 둔다** | 없음(P0 검사 그대로 통과) | Windows·Mac(회귀만 관찰) |
 | P2.5 | **Antigravity 웹 조회원(4.7).** P2가 운영에서 3일 이상 회귀 없이 돈 뒤 시작한다. 공통 파서·조회원·표시, 두 호스트의 리더·메뉴·로그아웃 연동. 송신 제외. P3와 순서는 준비된 쪽이 먼저지만, 같은 배포에 묶지 않는다 | 켜면 Gemini 박스가 네 줄 | Windows·Mac |
 | P3 | **로그인 상태 일반화.** Claude·Codex에 공통 경량 확인 루프를 적용한다. Gemini 앱·Antigravity는 마지막 실시간 조회에서 판정한다. `LatestAuth`와 공통 상세 표시를 적용하고, Claude 알림 방식과 모바일 송신 계약을 유지한다. | Codex·Gemini 앱·Antigravity 상세에 로그인 상태 표시 | Windows·Mac |
-| P4 | **송신 일반화.** `Traits.Export` 기반 송신, Antigravity 줄 송신, Antigravity 다섯 번째 박스 분리(두 부분 Gemini 박스 정리), (선택) v2에 실패 종류 선택 필드 추가. 사이트가 허용 목록 밖 필드를 지우므로 **사이트를 먼저 배포하고 앱을 그다음 배포한다** | Windows·Mac·사이트에서 Antigravity를 별도 박스로 표시, 사이트에 로그인 필요 표시(선택 시) | 사이트 → Windows·Mac |
+| P4 | **송신 일반화.** `Traits.Export` 기반 v3 송신, v2·v3 수신, 추정 리셋 정밀도. Antigravity 다섯 번째 박스 분리, xAI 한도 조회 기반 로그인 상세, 기록 주기 경계 수정 | 독립 Antigravity 박스와 두 웹 조회원의 송신 상태 표시 | 사이트 → Windows·Mac |
 
 - **통과 기준:**
   - P0 검사가 통과 기준이다.

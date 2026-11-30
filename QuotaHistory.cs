@@ -49,8 +49,8 @@ internal static class QuotaHistory
     internal static TimeSpan ResetTolerance(int? first, int? current) => TimeSpan.FromMinutes(
         first is null && current is null ? 2 : Math.Max(120, Math.Max(first ?? 0, current ?? 0)));
 
-    // An open cycle keeps its original reset as its identity; losing the reset
-    // from one response does not erase its maximum or close it.
+    // Keep the original reset as the cycle identity. A missing reset may still
+    // sample the cycle until its reset and tolerance have elapsed.
     internal static (QuotaCycle? Closed, QuotaCycle? Open) Apply(QuotaCycle? latest,
         QuotaProvider provider, QuotaWindow window, DateTimeOffset seenAt, int? resetPrecisionMinutes)
     {
@@ -62,9 +62,13 @@ internal static class QuotaHistory
             if (seen < (latest.ClosedAtUtc ?? latest.LastSeenUtc)) return default;
             TimeSpan shift = reset is { } next ? next - latest.CycleResetUtc : TimeSpan.Zero;
             TimeSpan tolerance = ResetTolerance(latest.FirstResetPrecisionMinutes, resetPrecisionMinutes);
-            if (shift < -tolerance) return default; // An older reset must not reopen or overwrite a cycle.
             if (shift <= tolerance)
-                return latest.ClosedAtUtc is not null ? default : (null, latest with
+            {
+                if (latest.ClosedAtUtc is not null) return default;
+                if (seen - latest.CycleResetUtc > tolerance)
+                    return (latest with { ClosedAtUtc = seen }, null);
+                if (shift < -tolerance) return default; // Do not overwrite with an older reset.
+                return (null, latest with
                 {
                     Label = window.Label,
                     WindowMinutes = window.WindowMinutes ?? latest.WindowMinutes,
@@ -73,6 +77,7 @@ internal static class QuotaHistory
                     LastUsedPercent = window.UsedPercent,
                     Samples = latest.Samples + 1
                 });
+            }
             if (latest.ClosedAtUtc is null)
                 closed = latest with { ClosedAtUtc = seen, EndedEarly = latest.CycleResetUtc - seen >= TimeSpan.FromMinutes(15) };
         }

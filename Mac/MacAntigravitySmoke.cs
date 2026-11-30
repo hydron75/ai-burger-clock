@@ -11,7 +11,7 @@ namespace AiBurgerClock;
 //   2. the screen decision (locked / asleep / covered / unknown), the display functions and the read window's settings,
 //   3. the Antigravity menu item, its setting and the logout order (recording fake backend),
 //   4. the real backend with a monitor that is never started and a temporary database: source modes and both caches,
-//   5. the two-part Gemini box, its states, and the unchanged one-part box while Antigravity is off.
+//   5. the separate Antigravity box (fifth) in its states, with the Gemini app box unchanged by it.
 internal static class MacAntigravitySmoke
 {
     private static void Check(bool condition, string message)
@@ -275,6 +275,8 @@ internal static class MacAntigravitySmoke
                 (false, true, QuotaSourceMode.Off), (false, false, QuotaSourceMode.Off) })
             {
                 using var started = Create(geminiOn, antigravityOn);
+                Check(started.Snapshot().Select(state => state.Provider).SequenceEqual(QuotaProviders.Boxes),
+                    "the real monitor does not report the five quota sources in the box order.");
                 Check(Mode(started) == expected, $"start-up with Gemini {geminiOn} / Antigravity {antigravityOn} was not {expected}.");
             }
 
@@ -356,80 +358,105 @@ internal static class MacAntigravitySmoke
         new(AntigravityUsagePage.WeeklyId, "주간", 55, utc.ToUniversalTime().AddDays(4), 10080)
     ]);
 
+    private static QuotaState Web(QuotaProvider provider, DateTimeOffset utc, QuotaReading? reading, QuotaFailure? failure = null) =>
+        new(provider, reading, CheckedAtUtc: utc.AddMinutes(-2), LastSuccessfulCheckUtc: reading is null ? null : utc.AddMinutes(-2),
+            NextCheckUtc: utc.AddMinutes(13), ContinuityId: 1, Failure: failure, HasResultSinceModeChange: true,
+            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
+
+    // The Antigravity box while its source is switched off, as the shared monitor reports it: one muted notice.
+    internal static QuotaState Off() => new(QuotaProvider.Antigravity, ContinuityId: 1, Mode: QuotaSourceMode.Off,
+        Presentation: QuotaPresentationPolicy.AntigravityWeb);
+
+    // The Antigravity box while it is on and holds a synthetic reading.
+    internal static QuotaState On(DateTimeOffset now) =>
+        Web(QuotaProvider.Antigravity, now.ToUniversalTime(), Reading(now.ToUniversalTime()));
+
+    // The five boxes in the shared order with both Google web sources holding a synthetic reading: the most rows and bars.
+    internal static QuotaState[] FiveBoxes(QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now) =>
+        [codex, claude, Web(QuotaProvider.Gemini, now.ToUniversalTime(), GeminiReading(now.ToUniversalTime())), xai, On(now)];
+
     internal static string VerifyPanel(MacStatusPanel panel, ScheduleSnapshot schedule, IReadOnlyList<ProviderStatus> providers,
         QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now)
     {
         DateTimeOffset utc = now.ToUniversalTime();
-        QuotaState Web(QuotaProvider provider, QuotaReading? reading, QuotaFailure? failure = null) => new(provider, reading,
-            CheckedAtUtc: utc.AddMinutes(-2), LastSuccessfulCheckUtc: reading is null ? null : utc.AddMinutes(-2), NextCheckUtc: utc.AddMinutes(13),
-            ContinuityId: 1, Failure: failure, HasResultSinceModeChange: true,
-            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
         QuotaFailure signIn = new(QuotaFailureKind.LoginRequired, "synthetic");
-        QuotaState gemini = Web(QuotaProvider.Gemini, GeminiReading(utc));
-        QuotaState antigravity = Web(QuotaProvider.Antigravity, Reading(utc));
+        QuotaState gemini = Web(QuotaProvider.Gemini, utc, GeminiReading(utc));
+        QuotaState antigravity = Web(QuotaProvider.Antigravity, utc, Reading(utc));
         QuotaState Waiting(QuotaProvider provider) => new(provider, ContinuityId: 1,
             Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
-        QuotaState off = new(QuotaProvider.Antigravity, ContinuityId: 1, Mode: QuotaSourceMode.Off,
-            Presentation: QuotaPresentationPolicy.AntigravityWeb);
 
-        // Draws the states and compares the Gemini box's painted lines with the shared model, top to bottom.
-        (MacStatusPanel.Layout Layout, QuotaSectionText Section, string[] Lines) Show(QuotaState first, QuotaState? second)
+        // Draws the five boxes and compares both Google boxes' painted lines with the shared sections, top to bottom.
+        (MacStatusPanel.Layout Layout, QuotaSectionText Gemini, QuotaSectionText Antigravity) Show(QuotaState app, QuotaState other)
         {
-            QuotaState[] states = second is null ? [codex, claude, first, xai] : [codex, claude, first, xai, second];
+            QuotaState[] states = [codex, claude, app, xai, other];
             panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
+            // Verify also checks the box order (the shared order of the states), each box's rows, bars and single detail.
             var layout = panel.Verify(schedule, providers, states);
-            QuotaSectionText section = QuotaPanelModel.Sections(states, now).Single(item => item.Provider == QuotaProvider.Gemini);
-            var expected = new List<string> { section.Heading.Text };
-            if (section.Scope is { } scope) expected.Add(scope.Text);
-            foreach (QuotaSectionPart part in section.Parts ?? [new(section.Provider, section.Heading, section.Rows, section.Metadata)])
+            IReadOnlyList<QuotaSectionText> sections = QuotaPanelModel.Sections(states, now);
+            Check(panel.QuotaBoxCount == 5 && sections.Select(item => item.Provider).SequenceEqual(QuotaProviders.Boxes),
+                $"expected the five boxes in the shared order, found {panel.QuotaBoxCount}.");
+            foreach (QuotaSectionText section in sections.Where(item => item.Provider is QuotaProvider.Gemini or QuotaProvider.Antigravity))
             {
-                if (section.Parts is not null) expected.Add(part.Title.Text);
-                foreach (QuotaLine row in part.Rows)
+                var expected = new List<string> { section.Heading.Text };
+                if (section.Scope is { } scope) expected.Add(scope.Text);
+                foreach (QuotaLine row in section.Rows)
                 {
                     expected.Add(row.Text);
                     if (row.UsedPercent is not null) expected.Add("(bar)");
+                    else Check(panel.QuotaRowTextFits(section.Provider, row.WindowId), $"the {section.Provider} notice '{row.Text}' is cut off.");
                 }
-                if (part.Metadata.Text.Length > 0) expected.Add(part.Metadata.Text);
+                if (section.Metadata.Text.Length > 0) expected.Add(section.Metadata.Text);
+                string[] lines = panel.QuotaBoxLines(section.Provider);
+                Check(lines.SequenceEqual(expected),
+                    $"the {section.Provider} box lines are [{string.Join(" | ", lines)}], expected [{string.Join(" | ", expected)}].");
+                Check(panel.QuotaDetail(section.Provider) == section.Detail,
+                    $"the {section.Provider} box carries a text other than the shared detail.");
+                MacDetailTip.Metrics tip = MacDetailTip.Measure(section.Detail);
+                Check(Math.Abs((double)tip.Size.Width - MacDetailTip.Width) < 0.5 && tip.PlacedCharacters == tip.Characters,
+                    $"the {section.Provider} tip does not lay out whole at {MacDetailTip.Width}pt.");
             }
-            string[] lines = panel.QuotaBoxLines(QuotaProvider.Gemini);
-            Check(lines.SequenceEqual(expected), $"the Gemini box lines are [{string.Join(" | ", lines)}], expected [{string.Join(" | ", expected)}].");
-            Check(panel.QuotaDetail(QuotaProvider.Gemini) == section.Detail, "the Gemini box carries a text other than the shared detail.");
-            MacDetailTip.Metrics tip = MacDetailTip.Measure(section.Detail);
-            Check(Math.Abs((double)tip.Size.Width - MacDetailTip.Width) < 0.5 && tip.PlacedCharacters == tip.Characters,
-                $"the tip does not lay out whole at {MacDetailTip.Width}pt.");
-            return (layout, section, lines);
+            return (layout, sections[2], sections[4]);
         }
 
-        // Off (and a host without the source) is the one-part box as before: same structure key, lines and height.
-        var without = Show(gemini, null);
-        string key = QuotaPanelModel.LayoutKey(QuotaPanelModel.Sections([codex, claude, gemini, xai], now));
-        nfloat height = panel.QuotaBoxHeight(QuotaProvider.Gemini);
-        int bars = panel.QuotaBarCount;
-        foreach (QuotaState state in new[] { off, off with { Mode = QuotaSourceMode.Unavailable } })
+        // Switched off, or waiting for the Gemini reader: one muted notice in its own box, no bar, no check times.
+        string[]? geminiLines = null;
+        nfloat geminiHeight = 0, offHeight = 0;
+        int offBars = 0;
+        foreach (var (state, text) in new[] { (Off(), AntigravityWebText.OffText),
+                     (Off() with { Mode = QuotaSourceMode.Unavailable }, AntigravityWebText.EnableGemini) })
         {
-            var single = Show(gemini, state);
-            Check(single.Section.Parts is null && QuotaPanelModel.LayoutKey(QuotaPanelModel.Sections([codex, claude, gemini, xai, state], now)) == key &&
-                  single.Lines.SequenceEqual(without.Lines) && panel.QuotaBoxHeight(QuotaProvider.Gemini) == height && panel.QuotaBarCount == bars,
-                  $"Antigravity {state.Mode} changed the Gemini box.");
+            var shown = Show(gemini, state);
+            Check(shown.Antigravity.Heading.Text == "Antigravity" &&
+                  shown.Antigravity.Rows is [{ Tone: PanelTone.Muted, UsedPercent: null } notice] && notice.Text == text &&
+                  panel.QuotaMetadataHidden(QuotaProvider.Antigravity) &&
+                  panel.QuotaBoxLines(QuotaProvider.Antigravity).SequenceEqual(["Antigravity", text]),
+                  $"Antigravity {state.Mode} is not one muted notice in its own box.");
+            geminiLines ??= panel.QuotaBoxLines(QuotaProvider.Gemini);
+            if (geminiHeight == 0) { geminiHeight = panel.QuotaBoxHeight(QuotaProvider.Gemini); offBars = panel.QuotaBarCount; }
+            offHeight = panel.QuotaBoxHeight(QuotaProvider.Antigravity);
         }
-        NSView oneBox = panel.QuotaBoxView(QuotaProvider.Gemini);
 
-        // Both parts with values: a new box, two titles, four rows and bars. Every web row says "약 ... 후 리셋"; only the
-        // Antigravity detail marks the reset time itself as an estimate ("약 yyyy-MM-dd HH:mm KST").
+        // Both with values: two more bars in the fifth box, the Gemini box exactly as before. Every web row says
+        // "약 ... 후 리셋"; only the Antigravity detail marks the reset time itself as an estimate ("약 yyyy-MM-dd HH:mm KST").
         var both = Show(gemini, antigravity);
-        Check(!ReferenceEquals(oneBox, panel.QuotaBoxView(QuotaProvider.Gemini)) && panel.QuotaBoxCount == 4 && panel.QuotaBarCount == bars + 2 &&
-              panel.QuotaBoxHeight(QuotaProvider.Gemini) > height, "switching Antigravity on did not rebuild the box with two more bars.");
-        var parts = both.Section.Parts!;
-        Check(both.Section.Heading.Text == "Gemini" && parts[0].Title.Text.StartsWith("Gemini 앱", StringComparison.Ordinal) &&
-              parts[1].Title.Text.StartsWith("Antigravity", StringComparison.Ordinal) &&
-              parts[1].Rows.All(row => row.Text.Contains("약 ", StringComparison.Ordinal) && row.Detail.Contains("약 20", StringComparison.Ordinal)) &&
-              parts[0].Rows.All(row => !row.Detail.Contains("약 20", StringComparison.Ordinal)) &&
-              panel.QuotaRowIds(QuotaProvider.Gemini).Length == 4, "the two parts, their rows or the estimate mark are wrong.");
-        Check(parts.All(part => part.Title.Detail.Contains(MacPollingDiagnosticSmoke.FixedCadenceLine, StringComparison.Ordinal)),
-              "a part's detail does not state the fixed cadence.");
-        NSView twoBox = panel.QuotaBoxView(QuotaProvider.Gemini);
+        Check(panel.QuotaBarCount == offBars + 2 && panel.QuotaBoxHeight(QuotaProvider.Antigravity) > offHeight &&
+              panel.QuotaBoxHeight(QuotaProvider.Gemini) == geminiHeight &&
+              panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines!),
+              "switching Antigravity on did not add two bars to its own box only.");
+        Check(both.Gemini.Heading.Text == ProviderNames.Quota(QuotaProvider.Gemini) && both.Antigravity.Heading.Text == "Antigravity" &&
+              panel.QuotaRowIds(QuotaProvider.Gemini).Length == 2 && panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2 &&
+              both.Antigravity.Rows.All(row => row.Text.Contains("약 ", StringComparison.Ordinal) && row.Detail.Contains("약 20", StringComparison.Ordinal)) &&
+              !both.Gemini.Detail.Contains("약 20", StringComparison.Ordinal) &&
+              !both.Gemini.Detail.Contains("Antigravity 설정", StringComparison.Ordinal),
+              "the two boxes, their rows or the estimate mark are wrong.");
+        Check(new[] { both.Gemini, both.Antigravity }.All(section =>
+                  section.Detail.Contains(MacPollingDiagnosticSmoke.FixedCadenceLine, StringComparison.Ordinal)),
+              "a box detail does not state the fixed cadence.");
+        NSView otherBox = panel.QuotaBoxView(QuotaProvider.Antigravity);
+        NSView geminiBox = panel.QuotaBoxView(QuotaProvider.Gemini);
         Show(gemini, antigravity with { LastSuccessfulCheckUtc = utc.AddMinutes(-1) });
-        Check(ReferenceEquals(twoBox, panel.QuotaBoxView(QuotaProvider.Gemini)), "a value-only update rebuilt the two-part box.");
+        Check(ReferenceEquals(otherBox, panel.QuotaBoxView(QuotaProvider.Antigravity)) &&
+              ReferenceEquals(geminiBox, panel.QuotaBoxView(QuotaProvider.Gemini)), "a value-only update rebuilt the boxes.");
         string? folder = Environment.GetEnvironmentVariable(MacQuotaRowImages.EnvironmentVariable);
         void Picture(string name)
         {
@@ -438,7 +465,6 @@ internal static class MacAntigravitySmoke
             foreach (bool dark in new[] { false, true })
             {
                 panel.SetSmokeAppearance(dark);
-                panel.QuotaBoxScrollsIntoView(QuotaProvider.Gemini);
                 foreach (bool bottom in new[] { false, true })
                 {
                     panel.ScrollQuotaArea(bottom);
@@ -452,39 +478,46 @@ internal static class MacAntigravitySmoke
         Show(gemini, antigravity);
         Picture("both");
 
-        // No result yet in either part: two placeholder rows with their own IDs, no bars.
+        // No result yet in either box: one placeholder row each, no bars.
         var waiting = Show(Waiting(QuotaProvider.Gemini), Waiting(QuotaProvider.Antigravity));
-        Check(panel.QuotaRowIds(QuotaProvider.Gemini).SequenceEqual([QuotaProvider.Antigravity + ":placeholder", QuotaProvider.Gemini + ":placeholder"]) &&
-              panel.QuotaBarCount == bars - 2, "the two placeholder rows share an ID or drew a bar.");
+        Check(waiting.Gemini.Rows is [{ UsedPercent: null }] && waiting.Antigravity.Rows is [{ UsedPercent: null }] &&
+              panel.QuotaBarCount == offBars - 2, "a waiting box drew a bar or more than one row.");
         Picture("waiting");
-        // Gemini needs a sign-in: the Antigravity part says so instead of showing its earlier values.
-        var geminiSignIn = Show(Web(QuotaProvider.Gemini, null, signIn), antigravity);
-        Check(geminiSignIn.Section.Parts![1].Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger }] &&
-              panel.QuotaBarCount == bars - 2, "the Gemini sign-in state did not replace the Antigravity values.");
+        // Gemini needs a sign-in: the Antigravity box says so instead of showing its earlier values.
+        var geminiSignIn = Show(Web(QuotaProvider.Gemini, utc, null, signIn), antigravity);
+        Check(geminiSignIn.Antigravity.Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger }] &&
+              panel.QuotaBarCount == offBars - 2, "the Gemini sign-in state did not replace the Antigravity values.");
         Picture("gemini-sign-in");
-        // Only Antigravity needs a sign-in: its part warns, the Gemini part keeps its values.
-        var ownSignIn = Show(gemini, Web(QuotaProvider.Antigravity, null, signIn));
-        Check(ownSignIn.Section.Parts![1].Rows is [{ Tone: PanelTone.Danger } warning] &&
+        // Only Antigravity needs a sign-in: its box warns, the Gemini box keeps its values.
+        var ownSignIn = Show(gemini, Web(QuotaProvider.Antigravity, utc, null, signIn));
+        Check(ownSignIn.Antigravity.Rows is [{ Tone: PanelTone.Danger } warning] &&
               warning.Text == QuotaPanelModel.FailureMessage(QuotaProvider.Antigravity, QuotaFailureKind.LoginRequired) &&
-              panel.QuotaBarCount == bars, "the Antigravity sign-in state is wrong.");
+              panel.QuotaBarCount == offBars && panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines!),
+              "the Antigravity sign-in state is wrong.");
+        // The longest one-line failure notices of both web sources are shown whole (Show checks every notice row).
+        foreach (QuotaFailureKind kind in Enum.GetValues<QuotaFailureKind>())
+            Show(Web(QuotaProvider.Gemini, utc, null, new(kind, "synthetic")),
+                Web(QuotaProvider.Antigravity, utc, null, new(kind, "synthetic")));
 
-        // The usual screens: popover not cut off, every control reachable, the other boxes still reachable.
-        Show(gemini, antigravity);
+        // The usual screens with the most rows: popover not cut off, every control reachable, and every line of all five
+        // boxes (the fifth at the bottom included) can be scrolled into view, even where a box is taller than the area.
+        var full = Show(gemini, antigravity);
         var sizes = new List<string>();
         foreach (int screen in new[] { 800, 640 })
         {
             double usable = screen - (25 + 24);
             CGSize size = panel.FitFor((nfloat)usable);
+            panel.Verify(schedule, providers, FiveBoxes(codex, claude, xai, now));
             var audit = panel.ScrollAudit();
-            nfloat area = panel.QuotaAreaHeight, box = panel.QuotaBoxHeight(QuotaProvider.Gemini);
-            Check(size.Height <= usable + 0.5 && audit.Unreachable is null && panel.QuotaBoxScrollsIntoView(QuotaProvider.Xai) &&
-                  (box > area || panel.QuotaBoxScrollsIntoView(QuotaProvider.Gemini)),
-                $"on a {screen}pt screen the popover is cut off or a control or box is out of reach.");
-            sizes.Add($"{screen}pt screen: popover {size.Height:0}pt, quota area {area:0}pt, Gemini box {box:0}pt");
+            string[] unreached = QuotaProviders.Boxes.Where(provider => !panel.QuotaBoxLinesReachable(provider))
+                .Select(provider => provider.ToString()).ToArray();
+            Check(size.Height <= usable + 0.5 && audit.Unreachable is null && unreached.Length == 0,
+                $"on a {screen}pt screen the popover is cut off ({size.Height:0}pt) or {audit.Unreachable ?? string.Join(", ", unreached)} is out of reach.");
+            sizes.Add($"{screen}pt screen: popover {size.Height:0}pt, quota area {panel.QuotaAreaHeight:0}pt of {panel.QuotaRowsHeight:0}pt boxes");
         }
-        panel.FitFor(without.Layout.UsableHeight);
-        Show(gemini, off);
-        return $"two-part Gemini box (off/unavailable identical to the one-part box; both values, Antigravity reset marked as an estimate; waiting placeholders; Gemini and own sign-in; " +
-               $"value-only update keeps the box; {string.Join("; ", sizes)})";
+        panel.FitFor(full.Layout.UsableHeight);
+        Show(gemini, Off());
+        return $"separate Antigravity box, fifth (off/unavailable one muted notice; Gemini box unchanged; both values, Antigravity reset marked as an estimate; " +
+               $"waiting; Gemini and own sign-in; every web notice whole; value-only update keeps the boxes; all lines of five boxes reachable: {string.Join("; ", sizes)})";
     }
 }

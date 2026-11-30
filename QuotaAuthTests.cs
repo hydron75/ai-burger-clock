@@ -126,7 +126,35 @@ internal static class QuotaAuthTests
         var xai = new QuotaState(QuotaProvider.Xai, Auth: new(QuotaAuthStatus.Unknown, now));
         Check(!QuotaPanelModel.Section(xai, now).Detail.Contains(QuotaPanelModel.AuthDetailTitle, StringComparison.Ordinal),
             "unknown Grok auth does not create a detail section");
+        var grokRead = new GrokRead();
+        using var grok = new AccountQuotaMonitor([(new CliQuotaSource(QuotaProvider.Xai, grokRead, null), QuotaSourceMode.Active)],
+            utcNow: () => now);
+        foreach (var (failure, status, detail) in new (QuotaFailureKind?, QuotaAuthStatus, string?)[]
+        {
+            (null, QuotaAuthStatus.SignedIn, "로그인 확인"),
+            (QuotaFailureKind.LoginRequired, QuotaAuthStatus.SignedOut, "로그인 필요"),
+            (QuotaFailureKind.Rejected, QuotaAuthStatus.Unknown, null),
+            (QuotaFailureKind.Timeout, QuotaAuthStatus.Unknown, null)
+        })
+        {
+            grokRead.Failure = failure;
+            await grok.RefreshSourceIfDueAsync(QuotaProvider.Xai);
+            var state = grok.Snapshot().Single();
+            Check(grok.LatestAuth(QuotaProvider.Xai) == new QuotaAuth(status, now), "Grok auth follows the quota read outcome");
+            string section = QuotaPanelModel.Section(state, now).Detail;
+            Check(detail is null ? !section.Contains("\n로그인 상태\n", StringComparison.Ordinal) :
+                section.Contains("\n로그인 상태\n" + detail + "\n", StringComparison.Ordinal),
+                "Grok displays the auth section only with known evidence from the read");
+        }
         return checks;
+    }
+
+    private sealed class GrokRead : IAccountQuotaClient
+    {
+        internal QuotaFailureKind? Failure;
+        public Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken) =>
+            Failure is { } kind ? Task.FromException<QuotaReading>(new QuotaReadException(kind, "grok.synthetic")) :
+                Task.FromResult(QuotaP0Harness.Reading(provider));
     }
 
     private sealed class DualClient : IAccountQuotaClient

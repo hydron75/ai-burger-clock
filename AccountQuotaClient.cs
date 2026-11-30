@@ -80,7 +80,8 @@ internal sealed partial class AccountQuotaClient(
         {
             throw new QuotaReadException(QuotaFailureKind.Timeout, "timeout");
         }
-        catch (QuotaReadException) when (started && process.HasExited && process.ExitCode != 0)
+        catch (QuotaReadException error) when (error.Failure.Kind != QuotaFailureKind.LoginRequired &&
+            started && process.HasExited && process.ExitCode != 0)
         {
             throw new QuotaReadException(QuotaFailureKind.Rejected, "cli.exit-nonzero");
         }

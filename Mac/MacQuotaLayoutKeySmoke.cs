@@ -84,10 +84,18 @@ internal static class MacQuotaLayoutKeySmoke
         Step("xAI waiting box", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Placeholder(QuotaProvider.Xai));
         Step("xAI box disappears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"));
 
-        QuotaState[] before = [Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week")];
+        // The fifth box (Antigravity): it appears as the off notice, turns into rows, and disappears.
+        Step("Antigravity off box appears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.Off());
+        Step("Antigravity on", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.On(Now));
+        Check(panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2, "the Antigravity box does not show its two rows.");
+        Step("Antigravity waiting box", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), Placeholder(QuotaProvider.Antigravity));
+        Step("Antigravity box disappears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"));
+
+        QuotaState[] before = [Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.On(Now)];
         Step("before value change", before);
         NSView[] boxes = QuotaProviders.Boxes.Select(panel.QuotaBoxView).ToArray();
-        Step("only values changed", Boxes(QuotaProvider.Codex, 55, "five", "week"), Claude("session") with { LastSuccessfulCheckUtc = Now.AddMinutes(1) }, Gemini("g5h"), Xai("week") with { LastSuccessfulCheckUtc = Now.AddMinutes(1) });
+        Step("only values changed", Boxes(QuotaProvider.Codex, 55, "five", "week"), Claude("session") with { LastSuccessfulCheckUtc = Now.AddMinutes(1) }, Gemini("g5h"),
+            Xai("week") with { LastSuccessfulCheckUtc = Now.AddMinutes(1) }, MacAntigravitySmoke.On(Now) with { LastSuccessfulCheckUtc = Now.AddMinutes(1) });
         Check(QuotaProviders.Boxes.Select(panel.QuotaBoxView).Zip(boxes).All(pair => ReferenceEquals(pair.First, pair.Second)),
             "a value-only update rebuilt the quota boxes.");
         steps++;

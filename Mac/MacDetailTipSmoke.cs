@@ -33,7 +33,7 @@ internal static class MacDetailTipSmoke
 
     // The standard quota boxes with one overlong error line each in the first and the last box.
     internal static QuotaState[] Quotas(QuotaState codex, QuotaState claude, QuotaState gemini, QuotaState xai) =>
-        [codex with { CacheError = "조회 실패 합성 예시 " + LongToken + new string('c', 200) }, claude, gemini, xai];
+        [codex with { CacheError = "조회 실패 합성 예시 " + LongToken + new string('c', 200) }, claude, gemini, xai, MacAntigravitySmoke.Off()];
 
     // A Claude box with the most windows the parser accepts (64, synthetic names) and an overlong error: a detail taller than
     // any screen. (It was a Gemini box until the Gemini query was stopped in #156; the Gemini detail is now a short fixed text.)
@@ -84,7 +84,7 @@ internal static class MacDetailTipSmoke
             quota++;
             longest = Math.Max(longest, (int)MacDetailTip.Measure(section.Detail).Size.Height);
         }
-        Check(status == 4 && quota == 4, $"expected four cards and four boxes, found {status} and {quota}.");
+        Check(status == 4 && quota == 5, $"expected four cards and five boxes, found {status} and {quota}.");
 
         // Stress: one word longer than the line, a Korean sentence, and emoji / combining marks must wrap whole.
         CheckText("long URL", LongToken + new string('z', 400));
@@ -97,14 +97,14 @@ internal static class MacDetailTipSmoke
         {
             var widths = new List<double>();
             foreach (ProviderKind provider in Enum.GetValues<ProviderKind>()) widths.Add(ShowAndHide(panel.ShowDetailTip(provider, null), $"{provider} card"));
-            foreach (QuotaProvider provider in new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai })
+            foreach (QuotaProvider provider in QuotaProviders.Boxes)
                 widths.Add(ShowAndHide(panel.ShowDetailTip(null, provider), $"{provider} quota box"));
             Check(widths.Distinct().Count() == 1 && widths[0] == MacDetailTip.Width, $"the shown tips have different widths: {string.Join(", ", widths)}.");
             shown = widths.Count;
         }
 
         // A detail taller than the screen: capped to the usable height and scrollable, nothing lost.
-        QuotaState[] tallQuotas = [codex, TallClaude(claude, now), gemini, xai];
+        QuotaState[] tallQuotas = [codex, TallClaude(claude, now), gemini, xai, MacAntigravitySmoke.Off()];
         string tall = QuotaPanelModel.Sections(tallQuotas, now).First(section => section.Provider == QuotaProvider.Claude).Detail;
         CheckText("tall Claude box", tall);
         // Gemini's tip is the four fixed lines even beside a tall one (shared QuotaPanelModel.GeminiUnavailableDetail): it never
@@ -141,8 +141,9 @@ internal static class MacDetailTipSmoke
             MacDetailTip.Hide();
             Check(!MacDetailTip.IsShown, "tall detail: the tip stayed after Hide.");
         }
-        panel.Update(schedule, healthy, [codex, claude, gemini, xai], false, now.AddMinutes(5), "");
-        panel.Verify(schedule, healthy, [codex, claude, gemini, xai]);
+        QuotaState[] standard = [codex, claude, gemini, xai, MacAntigravitySmoke.Off()];
+        panel.Update(schedule, healthy, standard, false, now.AddMinutes(5), "");
+        panel.Verify(schedule, healthy, standard);
         return tallResult + $"detail tip ({status} status cards + {quota} quota boxes at {MacDetailTip.Width}pt fixed width, tallest {longest}pt; long URL, " +
                $"Korean words and emoji wrap without cutting off; " +
                (shown > 0 ? $"{shown} tips shown on screen at one width and removed again)" : "popover not shown: on-screen tips not checked)");

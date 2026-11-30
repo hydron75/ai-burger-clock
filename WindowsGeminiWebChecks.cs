@@ -288,26 +288,37 @@ internal static class WindowsGeminiWebChecks
             catch (ArgumentOutOfRangeException) { excludedFromNotifications = true; }
             check(excludedFromNotifications, "Antigravity cannot enter the four-provider notification mapping");
             QuotaState State(QuotaProvider provider) => monitor.Snapshot().Single(state => state.Provider == provider);
-            byte[] Packet(bool includeWeb) => WindowsQuotaExportSnapshot.Serialize(
-                monitor.Snapshot().Where(state => includeWeb || state.Provider != web).ToArray(),
-                new(1, true, "https://quota.example.invalid", "00000000-0000-4000-8000-000000000001", 1), now, "2.10.0");
+            JsonElement Providers()
+            {
+                using var json = JsonDocument.Parse(WindowsQuotaExportSnapshot.Serialize(monitor.Snapshot(),
+                    new(1, true, "https://quota.example.invalid", "00000000-0000-4000-8000-000000000001", 1), now, "0.0.0-synthetic"));
+                return json.RootElement.GetProperty("providers").Clone();
+            }
+            static IEnumerable<string> OriginalProviders(JsonElement providers) =>
+                providers.EnumerateArray().Take(4).Select(provider => provider.GetRawText());
             int sends = 0;
             using var bridge = new WindowsQuotaExportBridge(monitor, _ => sends++);
             check(!access.CanToggleAntigravity && !access.AntigravityEnabled && State(web).Mode == QuotaSourceMode.Off,
                 "Antigravity is separately off and unavailable to toggle without Gemini enabled");
             await access.LoginAsync(default);
             check(access.CanToggleAntigravity && !settings.Load().AntigravityEnabled, "Gemini login doesn't opt in");
+            var original = OriginalProviders(Providers()).ToArray();
             access.ToggleAntigravity();
             await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 1 && State(web).Reading is not null && sends == 0 &&
-                Packet(true).SequenceEqual(Packet(false)), "Antigravity opt-in and success never affect existing v2 bytes or send");
+            var success = Providers();
+            check(session.AntigravityReads == 1 && State(web).Reading is not null && sends == 1 &&
+                OriginalProviders(success).SequenceEqual(original) && success[4].GetProperty("webState").GetString() == "ok",
+                "Antigravity success sends once without changing the other four providers");
             session.ReadAntigravity = () => default;
             now = now.AddHours(1);
             await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 2 && State(web).Failure?.Code == "antigravity.load" && sends == 0 &&
-                Packet(true).SequenceEqual(Packet(false)), "Antigravity failure never affects existing v2 bytes or sends");
+            var failed = Providers();
+            check(session.AntigravityReads == 2 && State(web).Failure?.Code == "antigravity.load" && sends == 2 &&
+                OriginalProviders(failed).SequenceEqual(original) && failed[4].GetProperty("reading").GetString() == "previous",
+                "Antigravity failure sends the previous reading without changing the other four providers");
             access.ToggleAntigravity();
-            check(sends == 0 && State(web).Mode == QuotaSourceMode.Off, "Antigravity toggle off never sends");
+            check(sends == 3 && State(web).Mode == QuotaSourceMode.Off && Providers()[4].GetProperty("webState").GetString() == "off",
+                "Antigravity toggle off sends once and clears the fifth provider");
             access.ToggleAntigravity();
             session.ReadAntigravity = () => AntigravityUsageTests.Valid();
             await monitor.RefreshSourceIfDueAsync(web);

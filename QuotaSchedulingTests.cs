@@ -152,7 +152,7 @@ internal static class QuotaSchedulingTests
         check(AccountQuotaPolicy.DefaultInterval == TimeSpan.FromHours(1)
             && AccountQuotaPolicy.LowRemainingInterval == AccountQuotaPolicy.DefaultInterval,
             "the shared hourly default deliberately equals the high-usage interval without sharing its reason");
-        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Xai))
+        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider is not (QuotaProvider.Xai or QuotaProvider.Antigravity)))
         {
             foreach ((double used, QuotaCheckReason reason) in new[]
             {

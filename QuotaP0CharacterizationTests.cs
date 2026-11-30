@@ -546,6 +546,7 @@ internal static class QuotaP0CharacterizationTests
             "3.3-3/5 logout leaves web cache deleted after the save race and preserves the old agy key byte-for-byte");
 
         check(QuotaProviders.Boxes.Select(p => ((int)p, p.ToString()))
-            .SequenceEqual([(0, "Codex"), (1, "Claude"), (2, "Gemini"), (3, "Xai")]), "3.3-8 Provider ordinal and wire names are fixed");
+            .SequenceEqual([(0, "Codex"), (1, "Claude"), (2, "Gemini"), (3, "Xai"), (4, "Antigravity")]),
+            "3.3-8 P4 appends the Antigravity box without changing the existing ordinals or wire names");
     }
 }

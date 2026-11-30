@@ -29,10 +29,12 @@ internal static class MacClaudeAuthSmoke
         QuotaState With(QuotaAuth auth, bool reading = true) => reading ? claude with { Auth = auth }
             : new QuotaState(QuotaProvider.Claude, CheckedAtUtc: utc, NextCheckUtc: utc.AddMinutes(83), Auth: auth);
 
+        QuotaState antigravity = MacAntigravitySmoke.Off();
         MacStatusPanel.Layout Show(QuotaState claudeState)
         {
-            panel.Update(schedule, providers, [codex, claudeState, gemini, xai], false, now.AddMinutes(5), "");
-            return panel.Verify(schedule, providers, [codex, claudeState, gemini, xai]);
+            QuotaState[] states = [codex, claudeState, gemini, xai, antigravity];
+            panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
+            return panel.Verify(schedule, providers, states);
         }
 
         MacStatusPanel.Layout baseline = Show(claude);
@@ -69,7 +71,7 @@ internal static class MacClaudeAuthSmoke
         {
             MacStatusPanel.Layout layout = Show(state);
             string where = name + ": ";
-            QuotaSectionText section = QuotaPanelModel.Sections([codex, state, gemini, xai], now).Single(item => item.Provider == QuotaProvider.Claude);
+            QuotaSectionText section = QuotaPanelModel.Sections([codex, state, gemini, xai, antigravity], now).Single(item => item.Provider == QuotaProvider.Claude);
             // Verify has already compared every line, the rows and the tip with the shared panel model; these are the shared words.
             if (name == "signed out, no reading")
             {
@@ -100,7 +102,7 @@ internal static class MacClaudeAuthSmoke
             names.Add(name);
         }
 
-        // The warning line adds one row to the Claude box: the whole popover still fits the two usual screens.
+        // The warning line adds one row to the Claude box: with all five boxes the popover still fits the two usual screens.
         Show(scenes[1].State);
         double[] screens = [800, 640];
         double[] fitted = new double[screens.Length];
@@ -109,7 +111,7 @@ internal static class MacClaudeAuthSmoke
             double usable = screens[index] - (25 + 24);
             CGSize size = panel.FitFor((nfloat)usable);
             fitted[index] = size.Height;
-            Check(size.Height <= usable + 0.5 && panel.QuotaBoxScrollsIntoView(QuotaProvider.Claude) && panel.QuotaBoxScrollsIntoView(QuotaProvider.Xai),
+            Check(size.Height <= usable + 0.5 && QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable),
                 $"popover {size.Height:0}pt is cut off or a box is out of reach on a {screens[index]}pt screen.");
         }
         panel.FitFor(baseline.UsableHeight);

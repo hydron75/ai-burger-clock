@@ -39,9 +39,9 @@ internal static class AntigravityUsageTests
         }
         const QuotaProvider provider = QuotaProvider.Antigravity;
         var reading = AntigravityUsagePage.Parse(Valid(), Epoch).Reading!;
-        Check(QuotaProviders.All.SequenceEqual(QuotaProviders.Boxes.Append(provider)) &&
+        Check(QuotaProviders.Boxes.SequenceEqual([QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai, provider]) &&
             (int)provider == 4 && QuotaNames.For(provider) == "Antigravity" && !QuotaNames.HasCliRoute(provider),
-            "trailing identity with no CLI route or fifth box");
+            "fifth box retains the trailing identity without a CLI route");
         Check(AntigravityUsagePage.IsWebReading(reading) && reading.Windows[0].UsedPercent == 39 &&
             reading.Windows[1].UsedPercent == 9, "two eligible windows convert remaining to used");
         DateTimeOffset floor = Epoch.AddSeconds(-50);
@@ -107,10 +107,14 @@ internal static class AntigravityUsageTests
         catch (InvalidDataException) { count++; }
         var invalid = reading with { Windows = [reading.Windows[0] with { ResetsAtUtc = null }, reading.Windows[1]] };
         Check(!AntigravityUsagePage.IsWebReading(invalid), "nonzero use requires a UTC reset");
+        Check(!AntigravityUsagePage.IsWebReading(reading with { Windows = reading.Windows.Reverse().ToArray() }) &&
+            !AntigravityUsagePage.IsWebReading(reading with { Windows = [reading.Windows[0] with { Label = "synthetic-other" }, reading.Windows[1]] }) &&
+            !AntigravityUsagePage.IsWebReading(reading with { Windows = [reading.Windows[0] with { UsedPercent = 1.5 }, reading.Windows[1]] }),
+            "web cache and export require the fixed row order, labels and integer usage");
 
         bool ready = false;
         var source = new AntigravityWebQuotaSource(reader, store, () => ready ? QuotaReadiness.Ready : QuotaReadiness.Deferred);
-        Check(source.Traits is { Export: QuotaExportMode.None, Timeout: null, EmitsObservations: false,
+        Check(source.Traits is { Export: QuotaExportMode.OnChange, Timeout: null, EmitsObservations: false,
             RefreshOnRecovery: false, StickyManualRefresh: true, DueCheckBeforeRead: true, DependsOn: QuotaProvider.Gemini,
             CancelLifetimeAsynchronously: true, CanSetMode: true }, "web source traits");
         using var monitor = new AccountQuotaMonitor([(source, QuotaSourceMode.Active)], store, () => now);
@@ -129,6 +133,8 @@ internal static class AntigravityUsageTests
         await monitor.RefreshSourceIfDueAsync(provider);
         Check(reader.Calls == 1 && monitor.Snapshot().Single().NextCheckUtc == now.AddMinutes(30) && observations == 0,
             "ready at deferred boundary uses thirty minutes with no notification observation");
+        Check((await cache.ReadAsync(default))?.Reading.Windows.Select(window => window.ResetPrecisionMinutes).SequenceEqual([1, 60]) == true,
+            "v1 Antigravity cache preserves observed positive reset precision");
         reader.Page = Valid(Text.Replace("61%", "0%").Replace("1 hour, 2 minutes", "3 minutes"));
         monitor.RequestSourceRefresh(provider);
         await monitor.RefreshSourceIfDueAsync(provider);
@@ -169,15 +175,20 @@ internal static class AntigravityUsageTests
         await monitor.ClearCacheAsync(provider);
         Check(await cache.ReadAsync(default) is null, "explicit off clears the dedicated cache");
 
-        QuotaState[] boxes = QuotaProviders.Boxes.Select(p => new QuotaState(p)).ToArray();
-        var before = QuotaPanelModel.Sections(boxes, Epoch);
+        QuotaState[] boxes = QuotaProviders.Boxes.Where(p => p != provider).Select(p => new QuotaState(p)).ToArray();
         var inactive = QuotaPanelModel.Sections([.. boxes, new(provider, Mode: QuotaSourceMode.Off)], Epoch);
-        Check(QuotaPanelModel.LayoutKey(before) == QuotaPanelModel.LayoutKey(inactive) &&
-            before.Select(x => x.Detail).SequenceEqual(inactive.Select(x => x.Detail)), "off keeps layout key and details unchanged");
         var both = QuotaPanelModel.Sections([.. boxes, new(provider)], Epoch);
-        var parts = both.Single(s => s.Provider == QuotaProvider.Gemini).Parts!;
-        Check(both.Count == 4 && parts.Count == 2 && parts.SelectMany(p => p.Rows).Select(r => r.WindowId).Distinct().Count() == 2 &&
-            QuotaPanelModel.LayoutKey(both) != QuotaPanelModel.LayoutKey(before), "two parts have distinct placeholders and layout identity");
+        Check(inactive.Select(s => s.Provider).SequenceEqual(QuotaProviders.Boxes) &&
+            inactive[^1].Rows.Single().Text == AntigravityWebText.OffText &&
+            QuotaPanelModel.LayoutKey(both) == QuotaPanelModel.LayoutKey(inactive), "a separate fifth box is visible even when off");
+        var gemini = both.Single(s => s.Provider == QuotaProvider.Gemini);
+        Check(both.Count == 5 && gemini == inactive[2] with { Rows = gemini.Rows } &&
+            gemini.Rows.Single().Text == inactive[2].Rows.Single().Text && both[^1].Provider == provider,
+            "Antigravity mode cannot change the independent Gemini panel");
+        var blocked = QuotaPanelModel.Sections([boxes.Single(s => s.Provider == QuotaProvider.Gemini) with
+            { Failure = new(QuotaFailureKind.LoginRequired, "synthetic") }, new(provider, reading)], Epoch);
+        Check(blocked[^1].Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger, UsedPercent: null }],
+            "a separate Antigravity box still defers to the shared Gemini login");
         var estimate = reading.Windows[0].ResetsAtUtc!.Value;
         var active = new QuotaState(provider, reading, LastSuccessfulCheckUtc: Epoch);
         Check(QuotaPanelModel.Section(active, Epoch).Detail.Contains("자동 30분 · 수동 Refresh · 실패 시 30분 뒤 다시 조회",

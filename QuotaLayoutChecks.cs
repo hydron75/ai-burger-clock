@@ -46,27 +46,34 @@ internal static class QuotaLayoutChecks
             notice.Text == QuotaNames.GeminiUnavailableText && Bars() == 0,
             "Gemini policy card and row stay stable across historical and empty snapshots");
         const QuotaProvider antigravity = QuotaProvider.Antigravity;
-        QuotaState[] providers = QuotaProviders.Boxes.Select(provider => new QuotaState(provider)).ToArray();
+        QuotaState[] providers = QuotaProviders.Boxes.Where(provider => provider != antigravity)
+            .Select(provider => new QuotaState(provider)).ToArray();
         view.UpdateQuotas([.. providers, new(antigravity)], now);
-        Panel Combined() => view.Controls.OfType<Panel>().Single(panel => panel.Name == "GeminiQuotaBox");
-        Check(view.Controls.OfType<Panel>().Count() == 4 && Combined().Controls.OfType<AccountQuotaView.RowLabel>().Count() == 2 &&
-            Combined().Controls.OfType<QuotaBalanceBar>().Count() == 0, "two source placeholders share one box with neither bar");
+        Panel Box(QuotaProvider provider) => view.Controls.OfType<Panel>().Single(panel => panel.Name == provider + "QuotaBox");
+        Check(view.Controls.OfType<Panel>().Select(panel => panel.Name).SequenceEqual(QuotaProviders.Boxes.Select(p => p + "QuotaBox")) &&
+            Box(QuotaProvider.Gemini).Controls.OfType<AccountQuotaView.RowLabel>().Count() == 1 &&
+            Box(antigravity).Controls.OfType<AccountQuotaView.RowLabel>().Count() == 1 && Bars() == 0,
+            "two source placeholders occupy separate boxes without bars");
         QuotaReading ag = AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), now).Reading!;
         var geminiWeb = GeminiUsagePage.Parse(new(GeminiUsagePage.Url, GeminiUsagePageTests.English),
             GeminiUsagePageTests.Now, TimeZoneInfo.Utc).Reading!;
         providers[(int)QuotaProvider.Gemini] = new(QuotaProvider.Gemini, geminiWeb, LastSuccessfulCheckUtc: now);
         view.UpdateQuotas([.. providers, new(antigravity, ag, LastSuccessfulCheckUtc: now)], now);
-        Check(Combined().Controls.OfType<QuotaBalanceBar>().Count() == 4 &&
-            Combined().Controls.OfType<Label>().Any(label => label.Text == "Gemini 앱") &&
-            Combined().Controls.OfType<Label>().Any(label => label.Text == "Antigravity"),
-            "four synthetic rows and their source headings render in the Gemini box");
-        Check(view.DetailFor(Combined()).Contains("약 ", StringComparison.Ordinal) &&
-            Combined().Controls.OfType<QuotaBalanceBar>().All(bar => bar.Bottom <= Combined().Height),
-            "the combined detail shows approximate estimates and bars fit the box");
+        var geminiBox = Box(QuotaProvider.Gemini);
+        var antigravityBox = Box(antigravity);
+        Check(geminiBox.Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+            antigravityBox.Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+            geminiBox.Controls.OfType<Label>().Any(label => label.Text == "Gemini") &&
+            antigravityBox.Controls.OfType<Label>().Any(label => label.Text == "Antigravity"),
+            "each web source gets its own heading and two bars");
+        Check(view.DetailFor(antigravityBox).Contains("약 ", StringComparison.Ordinal) &&
+            antigravityBox.Controls.OfType<QuotaBalanceBar>().All(bar => bar.Bottom <= antigravityBox.Height),
+            "Antigravity shows approximate resets and every bar fits its box");
         view.UpdateQuotas([.. providers, new(antigravity, Mode: QuotaSourceMode.Off)], now);
-        Check(Combined().Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
-            !Combined().Controls.OfType<Label>().Any(label => label.Text == "Antigravity"),
-            "turning off Antigravity restores the original native Gemini layout");
+        Check(Box(QuotaProvider.Gemini).Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+            Box(antigravity).Controls.OfType<QuotaBalanceBar>().Count() == 0 &&
+            Box(antigravity).Controls.OfType<Label>().Any(label => label.Text == AntigravityWebText.OffText),
+            "turning Antigravity off keeps both independent boxes");
         return count;
     }
 }

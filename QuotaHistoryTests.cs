@@ -80,6 +80,39 @@ internal static class QuotaHistoryTests
         check(ended is not null && idle is null, "rollover to an unused window closes without opening an idle cycle");
         check(QuotaHistory.Apply(ended, provider, Window, Epoch.AddMinutes(1), exact) == (null, null),
             "a stale reading cannot reopen a closed cycle");
+
+        var session = Window with { Id = "session", WindowMinutes = 300, ResetsAtUtc = Epoch.AddHours(1) };
+        var firstSession = QuotaHistory.Apply(null, QuotaProvider.Claude, session, Epoch, exact).Open!;
+        var missing = session with { ResetsAtUtc = null, UsedPercent = 0 };
+        var (_, beforeReset) = QuotaHistory.Apply(firstSession, QuotaProvider.Claude, missing, Epoch.AddMinutes(59), exact);
+        check(beforeReset is { Samples: 2, LastUsedPercent: 0, ClosedAtUtc: null },
+            "a missing reset before a Claude session ends is still counted");
+        var sessionCutoff = firstSession.CycleResetUtc.AddMinutes(2);
+        check(QuotaHistory.Apply(firstSession, QuotaProvider.Claude, missing, sessionCutoff, exact).Open is { Samples: 2 },
+            "exact tolerance includes its boundary");
+        var closeAt = sessionCutoff.AddTicks(1);
+        var (closedSession, noNewSession) = QuotaHistory.Apply(firstSession, QuotaProvider.Claude, missing, closeAt, exact);
+        check(closedSession == firstSession with { ClosedAtUtc = closeAt } && noNewSession is null,
+            "a null reset after a Claude session closes without replacing last usage, sample time or count");
+        check(QuotaHistory.Apply(firstSession, QuotaProvider.Claude, session, closeAt, exact) == (closedSession, null),
+            "repeating an elapsed reset does not reopen it");
+        var nextSession = session with { ResetsAtUtc = Epoch.AddHours(6), UsedPercent = 0 };
+        check(QuotaHistory.Apply(closedSession, QuotaProvider.Claude, nextSession, closeAt.AddMinutes(1), exact) == (null, null),
+            "an unused next window does not open a row");
+        var (_, nextUsed) = QuotaHistory.Apply(closedSession, QuotaProvider.Claude,
+            nextSession with { UsedPercent = 5 }, closeAt.AddMinutes(2), exact);
+        check(nextUsed is { Samples: 1, MaxUsedPercent: 5 } && nextUsed.CycleResetUtc == nextSession.ResetsAtUtc,
+            "a later positive reading opens a new session");
+
+        var firstEstimated = QuotaHistory.Apply(null, QuotaProvider.Antigravity, Window, Epoch, day).Open!;
+        var estimatedCutoff = firstEstimated.CycleResetUtc.AddDays(1);
+        var missingEstimate = Window with { ResetsAtUtc = null, UsedPercent = 0 };
+        check(QuotaHistory.Apply(firstEstimated, QuotaProvider.Antigravity, missingEstimate, estimatedCutoff, minimum)
+            .Open is { Samples: 2 }, "the original estimate precision still applies when the current reset is missing");
+        var estimatedCloseAt = estimatedCutoff.AddTicks(1);
+        check(QuotaHistory.Apply(firstEstimated, QuotaProvider.Antigravity, missingEstimate, estimatedCloseAt, minimum) ==
+            (firstEstimated with { ClosedAtUtc = estimatedCloseAt }, null),
+            "after the estimated reset plus tolerance a null response only closes the cycle");
     }
 
     private static async Task StorageTestsAsync(string directory, Action<bool, string> check)
@@ -119,11 +152,12 @@ internal static class QuotaHistoryTests
         check(rows.Count == 4 && rows.Single(row => row.ClosedAtUtc is not null) is { EndedEarly: true, Samples: 2 } closed &&
             closed.ClosedAtUtc == second.SeenAtUtc, "close and insert are committed in one snapshot");
         var edge = second.SeenAtUtc.AddDays(400);
-        await store.RecordQuotaHistoryAsync(second with { SeenAtUtc = edge });
+        var unused = second with { Reading = new(QuotaProvider.Codex, [new("unused", "미사용", 0, null)]) };
+        await store.RecordQuotaHistoryAsync(unused with { SeenAtUtc = edge });
         check((await store.ReadQuotaCyclesAsync(edge)).Count == 4, "the record remains at the exact retention boundary");
         var expired = edge.AddTicks(1);
         check((await store.ReadQuotaCyclesAsync(expired)).Count == 3, "export excludes expired rows before the next write");
-        await store.RecordQuotaHistoryAsync(second with { SeenAtUtc = expired });
+        await store.RecordQuotaHistoryAsync(unused with { SeenAtUtc = expired });
         check(Scalar(store, "SELECT COUNT(*) FROM QuotaCycles WHERE ClosedAtUtc IS NOT NULL;") == 0 &&
             (await store.ReadQuotaCyclesAsync(expired)).Count == 3, "write physically deletes only closed rows older than 400 days");
         check(Scalar(store, "SELECT Value FROM AppMetadata WHERE Key='SchemaVersion';") == UsageStore.SchemaVersion &&

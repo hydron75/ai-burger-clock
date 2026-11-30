@@ -58,7 +58,7 @@ internal static class QuotaEarlyResetNotificationTests
         {
             string name = provider + "/" + id;
             QuotaEarlyResetAlert? alert = Transition(provider, minutes, id);
-            if (provider == QuotaProvider.Gemini)
+            if (!QuotaNames.HasCliRoute(provider))
             {
                 Check(alert is null, name + " disabled Provider cannot emit early-reset alerts");
                 Check(Transition(provider, minutes, id, oldUsed: 100, used: 0) is null,
@@ -150,7 +150,7 @@ internal static class QuotaEarlyResetNotificationTests
         {
             QuotaEarlyResetAlert? alert = independent.Observe(For(provider, 2, now.AddHours(1), Changed()), true,
                 QuotaNames.HasCliRoute(provider));
-            Check(provider == QuotaProvider.Gemini
+            Check(!QuotaNames.HasCliRoute(provider)
                 ? alert is null && independent.Recent(provider) is null
                 : alert?.Provider == provider && independent.Recent(provider) == alert, "separate latest history or disabled Provider " + provider);
         }
@@ -357,7 +357,7 @@ internal static class QuotaEarlyResetNotificationTests
             var startup = new QuotaEarlyResetNotifications();
             bool eligible = QuotaNames.HasCliRoute(provider);
             QuotaEarlyResetEvaluation detected = startup.Evaluate(cached, true, eligible);
-            if (provider == QuotaProvider.Gemini)
+            if (!QuotaNames.HasCliRoute(provider))
             {
                 Check(detected.Alert is null && startup.Recent(provider) is null,
                     "Disabled Gemini cache cannot seed an alert or session history");

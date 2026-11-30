@@ -51,6 +51,14 @@ internal static class QuotaFailureTests
         await FailureAsync(() => CodexRpc("""{"id":1,"result":null}"""), FormatChanged, "parser.codex.result");
         await FailureAsync(() => CodexRpc("""{"id":1,"result":{}}""" + "\n" + """{"id":2,"result":{}}"""), FormatChanged, "parser.codex");
         await FailureAsync(() => Grok("""{"jsonrpc":"2.0","id":1,"error":{"message":"SYNTHETIC-PRIVATE"}}"""), Rejected, "grok.rpc-error");
+        const string grokInit = """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""" + "\n";
+        const string grokAuthed = """{"jsonrpc":"2.0","id":2,"result":{}}""" + "\n";
+        await FailureAsync(() => Grok(grokInit +
+            """{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"SYNTHETIC-PRIVATE"}}"""), LoginRequired, "grok.auth-required");
+        await FailureAsync(() => Grok(grokInit + grokAuthed +
+            """{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"SYNTHETIC-PRIVATE"}}"""), LoginRequired, "grok.auth-required");
+        await FailureAsync(() => Grok(grokInit +
+            """{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"SYNTHETIC-PRIVATE"}}"""), Rejected, "grok.rpc-error");
         await FailureAsync(() => Grok("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""" + "\n" +
             """{"jsonrpc":"2.0","id":2,"result":{}}""" + "\n" + """{"jsonrpc":"2.0","id":3,"result":{}}"""), FormatChanged, "parser.grok");
 
