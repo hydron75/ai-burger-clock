@@ -870,9 +870,11 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 [new("gemini-5h", "5시간", 0, now.AddHours(5), 300),
                  new("gemini-weekly", "주간", 0.4, now.AddDays(6), 10080)]),
                 LastSuccessfulCheckUtc: now, NextCheckUtc: now.AddHours(6), Mode: QuotaSourceMode.Unavailable);
-            // xAI weekly credits (Grok CLI) is the fourth standard box: one synthetic row.
+            // xAI weekly credits (Grok CLI) is the fourth standard box: one synthetic row. The fifth is Antigravity,
+            // switched off by default: one notice.
             QuotaState xaiQuota = MacXaiQuotaSmoke.Reading(now, 37);
-            QuotaState[] quotas = [quota, claudeQuota, geminiQuota, xaiQuota];
+            QuotaState antigravityQuota = MacAntigravitySmoke.Off();
+            QuotaState[] quotas = [quota, claudeQuota, geminiQuota, xaiQuota, antigravityQuota];
             ProviderStatus[] healthy = Enum.GetValues<ProviderKind>().Select(provider =>
                 new ProviderStatus(provider, OfficialStatus.Operational, now, now, "관련 서비스 정상")).ToArray();
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
@@ -882,6 +884,10 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 throw new InvalidOperationException("The Gemini quota box must show only its fixed notice, not the old values.");
             if (!panel.QuotaRowText(QuotaProvider.Xai, AccountQuotaParsers.GrokWeeklyWindowId).StartsWith("주간 크레딧  37% 사용 · 약 ", StringComparison.Ordinal))
                 throw new InvalidOperationException("The xAI quota box did not show its weekly credit row.");
+            if (panel.QuotaBoxCount != 5 || !panel.QuotaRowIds(QuotaProvider.Antigravity).SequenceEqual([""]) ||
+                panel.QuotaRowText(QuotaProvider.Antigravity, "") != AntigravityWebText.OffText ||
+                !panel.QuotaRowTextFits(QuotaProvider.Antigravity, ""))
+                throw new InvalidOperationException("The fifth box (Antigravity, off) must show only its whole off notice.");
             // The whole card opens the official page (VoiceOver press and click share the action).
             int requests = statusPageRequests;
             if (!panel.PressCard(ProviderKind.Claude) || statusPageRequests != requests + 1)
@@ -913,26 +919,28 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 !xaiDetail.Contains("과거 사건 해제: " + ExpiryNote, StringComparison.Ordinal))
                 throw new InvalidOperationException("The xAI card detail misses the shared product line or expiry note, or still has the usage link or the old no-quota line.");
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
-            // Screen fit: with four provider cards and four quota boxes (the quota area is capped, so the last box scrolls) a
+            // Screen fit: with four provider cards and five quota boxes (the quota area is capped, so the last boxes scroll) a
             // 1280x800 screen is too short for the whole panel at full quota height, so the quota area scrolls there. A 1024x640 screen (13-inch "larger text") cannot hold
             // the four cards plus even one box at the minimum quota height, so the whole panel scrolls. Either way the
-            // popover stays inside the screen and every card, the quota area and the controls can be scrolled into view.
+            // popover stays inside the screen and every card, the quota area, every line of the five boxes (down to the fifth)
+            // and the controls can be scrolled into view. The most rows (both Google web sources on) are checked in MacAntigravitySmoke.
             const int MenuBarAndMargin = 25 + 24;
             CGSize standard = panel.FitFor(800 - MenuBarAndMargin);
             nfloat standardQuota = panel.QuotaAreaHeight;
             var standardScroll = panel.ScrollAudit();
             if (standard.Height > 800 - MenuBarAndMargin)
                 throw new InvalidOperationException($"Popover {standard.Height}pt is cut off on a 1280x800 screen.");
-            if (standardScroll.Unreachable is not null || standardQuota <= 0 || standardQuota > panel.QuotaRowsHeight + 0.5)
-                throw new InvalidOperationException($"On a 1280x800 screen {standardScroll.Unreachable ?? "the quota area"} cannot be scrolled into view.");
+            if (standardScroll.Unreachable is not null || standardQuota <= 0 || standardQuota > panel.QuotaRowsHeight + 0.5 ||
+                !QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable))
+                throw new InvalidOperationException($"On a 1280x800 screen {standardScroll.Unreachable ?? "the quota area or a quota box line"} cannot be scrolled into view.");
             CGSize small = panel.FitFor(640 - MenuBarAndMargin);
             nfloat smallQuota = panel.QuotaAreaHeight;
             var smallScroll = panel.ScrollAudit();
             if (small.Height > 640 - MenuBarAndMargin)
                 throw new InvalidOperationException($"Popover {small.Height}pt is cut off on a 1024x640 screen.");
             if (smallScroll.Unreachable is not null || !smallScroll.Scrolls || smallScroll.Visible > small.Height + 0.5 ||
-                smallScroll.Document <= smallScroll.Visible)
-                throw new InvalidOperationException($"On a 1024x640 screen {smallScroll.Unreachable ?? "the panel"} cannot be scrolled into view.");
+                smallScroll.Document <= smallScroll.Visible || !QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable))
+                throw new InvalidOperationException($"On a 1024x640 screen {smallScroll.Unreachable ?? "the panel or a quota box line"} cannot be scrolled into view.");
             panel.FitFor(layout.UsableHeight);
             if (panel.ScrollAudit().Unreachable is { } unreachable)
                 throw new InvalidOperationException($"On this screen {unreachable} cannot be brought into view.");
@@ -958,6 +966,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                     LastSuccessfulCheckUtc: now, NextCheckUtc: now.AddMinutes(5)),
                 new(QuotaProvider.Gemini, null, Failure: new(QuotaFailureKind.Unreachable, "synthetic"), Mode: QuotaSourceMode.Unavailable),
                 xaiQuota with { IsPrevious = true, Failure = new(QuotaFailureKind.Unreachable, "synthetic") },
+                antigravityQuota,
             ];
             panel.Update(Schedule(now), healthy, edgeStates, false, now.AddMinutes(5), "");
             panel.Verify(Schedule(now), healthy, edgeStates);
@@ -998,6 +1007,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 new(QuotaProvider.Xai, new(QuotaProvider.Xai,
                     [new(AccountQuotaParsers.GrokWeeklyWindowId, "주간 크레딧", 63, now.AddDays(2), AccountQuotaParsers.GrokWeeklyWindowMinutes)]),
                     LastSuccessfulCheckUtc: now, NextCheckUtc: now.AddMinutes(5)),   // current: time layer in the xAI colors
+                antigravityQuota,
             ];
             panel.Update(Schedule(now), healthy, timeStates, false, now.AddMinutes(5), "");
             panel.Verify(Schedule(now), healthy, timeStates);
@@ -1021,8 +1031,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             string geminiWebMenuResult = await MacGeminiWebSmoke.VerifyControllerAsync(contextMenu!, geminiWeb!);
             string geminiWebBackendResult = await MacGeminiWebSmoke.VerifyBackendAsync(lifetime.Token);
             string geminiWebPanelResult = MacGeminiWebSmoke.VerifyPanel(panel, Schedule(now), healthy, quota, claudeQuota, xaiQuota, now);
-            // Antigravity usage reader (P2.5): reading loop, screen decision, menu, backend and the two-part box, all synthetic
-            // and without a web view or a visible read window.
+            // Antigravity usage reader (P2.5): reading loop, screen decision, menu, backend and its own box (the fifth), all
+            // synthetic and without a web view or a visible read window.
             string antigravityReadingResult = await MacAntigravitySmoke.VerifyReadingAsync();
             string antigravityScreenResult = MacAntigravitySmoke.VerifyScreen();
             string antigravityMenuResult = await MacAntigravitySmoke.VerifyMenuAsync(geminiWeb!);
@@ -1030,11 +1040,11 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             string antigravityPanelResult = MacAntigravitySmoke.VerifyPanel(panel, Schedule(now), healthy, quota, claudeQuota, xaiQuota, now);
             // Claude CLI login state (#171): the Claude box note line, tip and popover in the shared wording, synthetic dates only.
             string claudeAuthPanelResult = MacClaudeAuthSmoke.VerifyPanel(panel, Schedule(now), healthy, quota, claudeQuota, geminiQuota, xaiQuota, now);
-            // Login state section (P3): the other boxes show the shared section, xAI hides it while unknown.
-            string loginSectionResult = MacQuotaAuthSmoke.VerifyPanel(panel, Schedule(now), healthy, quota, claudeQuota, xaiQuota, now);
+            // Login state section (P3, P4): the other boxes show the shared section; xAI shows it after a read tells the state.
+            string loginSectionResult = await MacQuotaAuthSmoke.VerifyPanelAsync(panel, Schedule(now), healthy, quota, claudeQuota, xaiQuota, now);
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
             panel.Verify(Schedule(now), healthy, quotas);
-            // xAI weekly credit box: four boxes, +1 bar, colors, previous/none states, VoiceOver, capped height.
+            // xAI weekly credit box: five boxes, +1 bar, colors, previous/none states, VoiceOver, capped height.
             string xaiQuotaResult = MacXaiQuotaSmoke.Verify(panel, Schedule(now), healthy, quota, claudeQuota, geminiQuota, xaiQuota, now);
             MacQuotaRowImages.RenderXaiQuota(panel, Schedule(now), healthy, quota, claudeQuota, geminiQuota, now, layout.UsableHeight);
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
@@ -1091,7 +1101,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 Console.WriteLine($"SKIP: {skippedScreenChecks.Count} screen checks not run because a window of {covering.Value.Owner} covers display {covering.Value.ScreenNumber}, " +
                     $"the display of the status item where ours would open (it would show the menu bar over it): {string.Join("; ", skippedScreenChecks)}. Run again with no full-screen app to check them.");
             string verdict = skippedScreenChecks.Count == 0 ? "PASS" : $"PASS with {skippedScreenChecks.Count} screen checks SKIPPED (not verified)";
-            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), four quota boxes (Gemini fixed notice only while no reader is registered, xAI weekly credits), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityReadingResult}, {antigravityScreenResult}, {antigravityMenuResult}, {antigravityBackendResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
+            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, xAI weekly credits, Antigravity off notice; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityReadingResult}, {antigravityScreenResult}, {antigravityMenuResult}, {antigravityBackendResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
             smokeAnchorWindow?.Close();
             ExitCode = 0;
         }
