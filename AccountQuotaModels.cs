@@ -7,9 +7,11 @@ internal enum QuotaProvider { Codex, Claude, Gemini, Xai, Antigravity }
 
 internal static class QuotaProviders
 {
-    internal static IReadOnlyList<QuotaProvider> Boxes { get; } =
+    internal static IReadOnlyList<QuotaProvider> All { get; } =
         Array.AsReadOnly(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai, QuotaProvider.Antigravity });
-    internal static IReadOnlyList<QuotaProvider> All => Boxes;
+
+    internal static IReadOnlyList<QuotaProvider> Boxes { get; } =
+        Array.AsReadOnly(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Antigravity, QuotaProvider.Xai });
 }
 
 internal static class QuotaNames

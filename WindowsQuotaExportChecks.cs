@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -144,6 +145,18 @@ internal static class WindowsQuotaExportChecks
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             while (!condition()) await Task.Delay(1, deadline.Token);
         }
+
+        var wireTime = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        var wireSettings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
+            "00000000-0000-0000-0000-000000000001", 1);
+        var displayOrdered = Readings(wireTime);
+        byte[] serialized = WindowsQuotaExportSnapshot.Serialize(displayOrdered, wireSettings, wireTime, "0.0.0-synthetic");
+        // SHA-256 of the same synthetic snapshot serialized by Windows 2.14.0 before the display reorder.
+        Check(Convert.ToHexString(SHA256.HashData(serialized)) == "DD8B3EC0CE2040B6519B7622BFB214F4E137BECBBA45CB9F894CC50648633120",
+            "v3 bytes match the baseline with display-ordered input");
+        Check(serialized.AsSpan().SequenceEqual(WindowsQuotaExportSnapshot.Serialize(
+            displayOrdered.Reverse().ToArray(), wireSettings, wireTime, "0.0.0-synthetic")),
+            "v3 bytes are independent of the input Provider order");
 
         using (var f = new Fixture(false))
         {

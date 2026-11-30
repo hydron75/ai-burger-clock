@@ -96,16 +96,20 @@ internal static class QuotaViewportUiChecks
                 Check(view.Top == originalBounds[view].Top, prefix + ": quota viewport preserves its header baseline");
                 Check(view.Visible && boxes.Length == 5 && boxes.Sum(box => box.Controls.OfType<QuotaBalanceBar>().Count()) == 8 &&
                     boxes.Single(box => box.Name == "GeminiQuotaBox").Controls.OfType<QuotaBalanceBar>().Count() == 0 &&
-                    boxes[^1].Name == "AntigravityQuotaBox" && boxes[^1].Controls.OfType<QuotaBalanceBar>().Count() == 2,
-                    prefix + ": independent fifth box shows both Antigravity rows");
+                    boxes[3].Name == "AntigravityQuotaBox" && boxes[3].Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
+                    boxes[4].Name == "XaiQuotaBox",
+                    prefix + ": fourth box shows both Antigravity rows and fifth box is xAI");
                 Check(gap >= 0 && gap <= Scale(6), prefix + ": quota bottom/caption gap is at most 6 DIP (actual=" + gap + "px)");
                 Check(window.Size == originalSize, prefix + ": quota toggle preserves window dimensions");
                 Check(view.VerticalScroll.Visible && !view.HorizontalScroll.Visible, prefix + ": quota contents retain vertical-only scrolling");
                 Capture("quota");
-                var last = boxes.Last().Controls.Cast<Control>().OrderBy(control => control.Bottom).Last();
-                view.ScrollControlIntoView(last);
-                Check(view.RectangleToScreen(view.ClientRectangle).Contains(last.RectangleToScreen(last.ClientRectangle)),
-                    prefix + ": final Provider metadata is reachable by quota scrolling");
+                foreach (var box in boxes.Skip(3))
+                {
+                    var metadata = box.Controls.Cast<Control>().OrderBy(control => control.Bottom).Last();
+                    view.ScrollControlIntoView(metadata);
+                    Check(view.RectangleToScreen(view.ClientRectangle).Contains(metadata.RectangleToScreen(metadata.ClientRectangle)),
+                        prefix + $": {box.Name} metadata is reachable by quota scrolling");
+                }
                 Check(boxes.Select(box => box.Size).SequenceEqual(cardSizes), prefix + ": scrolling preserves card dimensions");
                 Capture("quota-bottom");
                 var footer = window.Controls.Cast<Control>().Where(control => control is Button || control is CheckBox || control == caption || control == window.FeedbackLabel).ToArray();
@@ -324,8 +328,8 @@ internal static class AccountQuotaUiChecks
         context.RefreshStatus(false);
         boxes = context.StatusWindow.QuotaView.Controls.OfType<Panel>().ToArray();
         labels = QuotaLabels();
-        Check(boxes.Select(box => box.Name).SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "XaiQuotaBox", "AntigravityQuotaBox" }),
-            "Antigravity follows xAI as the fifth quota box");
+        Check(boxes.Select(box => box.Name).SequenceEqual(new[] { "CodexQuotaBox", "ClaudeQuotaBox", "GeminiQuotaBox", "AntigravityQuotaBox", "XaiQuotaBox" }),
+            "Antigravity follows Gemini and xAI is the fifth quota box");
         var xaiBox = Box(QuotaProvider.Xai);
         Check(xaiBox.Controls.OfType<QuotaBalanceBar>() is var xaiBars && xaiBars.Count() == 1 &&
             xaiBars.Single().ElapsedPercent is > 42 and < 43 &&

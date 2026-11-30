@@ -39,9 +39,9 @@ internal static class AntigravityUsageTests
         }
         const QuotaProvider provider = QuotaProvider.Antigravity;
         var reading = AntigravityUsagePage.Parse(Valid(), Epoch).Reading!;
-        Check(QuotaProviders.Boxes.SequenceEqual([QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Xai, provider]) &&
+        Check(QuotaProviders.Boxes.SequenceEqual([QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, provider, QuotaProvider.Xai]) &&
             (int)provider == 4 && QuotaNames.For(provider) == "Antigravity" && !QuotaNames.HasCliRoute(provider),
-            "fifth box retains the trailing identity without a CLI route");
+            "Antigravity is displayed before xAI and retains its cached identity without a CLI route");
         Check(AntigravityUsagePage.IsWebReading(reading) && reading.Windows[0].UsedPercent == 39 &&
             reading.Windows[1].UsedPercent == 9, "two eligible windows convert remaining to used");
         DateTimeOffset floor = Epoch.AddSeconds(-50);
@@ -179,15 +179,15 @@ internal static class AntigravityUsageTests
         var inactive = QuotaPanelModel.Sections([.. boxes, new(provider, Mode: QuotaSourceMode.Off)], Epoch);
         var both = QuotaPanelModel.Sections([.. boxes, new(provider)], Epoch);
         Check(inactive.Select(s => s.Provider).SequenceEqual(QuotaProviders.Boxes) &&
-            inactive[^1].Rows.Single().Text == AntigravityWebText.OffText &&
-            QuotaPanelModel.LayoutKey(both) == QuotaPanelModel.LayoutKey(inactive), "a separate fifth box is visible even when off");
+            inactive.Single(s => s.Provider == provider).Rows.Single().Text == AntigravityWebText.OffText &&
+            QuotaPanelModel.LayoutKey(both) == QuotaPanelModel.LayoutKey(inactive), "a separate Antigravity box is visible even when off");
         var gemini = both.Single(s => s.Provider == QuotaProvider.Gemini);
         Check(both.Count == 5 && gemini == inactive[2] with { Rows = gemini.Rows } &&
-            gemini.Rows.Single().Text == inactive[2].Rows.Single().Text && both[^1].Provider == provider,
+            gemini.Rows.Single().Text == inactive[2].Rows.Single().Text && both[3].Provider == provider,
             "Antigravity mode cannot change the independent Gemini panel");
         var blocked = QuotaPanelModel.Sections([boxes.Single(s => s.Provider == QuotaProvider.Gemini) with
             { Failure = new(QuotaFailureKind.LoginRequired, "synthetic") }, new(provider, reading)], Epoch);
-        Check(blocked[^1].Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger, UsedPercent: null }],
+        Check(blocked.Single(s => s.Provider == provider).Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger, UsedPercent: null }],
             "a separate Antigravity box still defers to the shared Gemini login");
         var estimate = reading.Windows[0].ResetsAtUtc!.Value;
         var active = new QuotaState(provider, reading, LastSuccessfulCheckUtc: Epoch);
