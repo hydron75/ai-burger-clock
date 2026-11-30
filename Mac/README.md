@@ -1,6 +1,6 @@
-# AI Burger Clock · macOS preview 0.9.6
+# AI Burger Clock · macOS preview 0.13.0
 
-Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 2.8.6 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
+Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../MACOS_PORT.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../MACOS_PORT.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../MACOS_PORT.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../MACOS_PORT.md#21-012-실제-mac-release-빌드-성공), [native 검사](../MACOS_PORT.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../MACOS_PORT.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
 
@@ -22,7 +22,7 @@ Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰�
 
 - **켜기:** `Gemini 사용량` → `Antigravity 사용량 조회`(기본 꺼짐). Gemini 앱 조회가 켜져 있어야 하며 같은 Google 로그인을 씁니다. `끄기`는 둘 다 멈추고 선택은 남깁니다. `로그아웃`은 선택과 저장 값까지 지웁니다.
 - **읽기:** 1시간마다, 그리고 Refresh를 직접 눌렀을 때(최소 10분 간격) `antigravity.google.com`의 사용량 화면을 읽습니다. 읽는 몇 초 동안만 완전히 투명한 창을 전체 화면 앱이 없는 디스플레이에 만들고 바로 해제합니다. 화면이 잠겼거나 모든 디스플레이가 잠들었거나 전체 화면 앱에 덮여 있으면 읽지 않고 5분 뒤 다시 봅니다.
-- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../MACOS_PORT.md#99-한도-박스-분리p4-pr-211의-mac-호스트)).
+- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../MACOS_PORT.md#99-한도-박스-분리p4-pr-211의-mac-호스트)). 다음 Mac 버전부터는 Antigravity가 네 번째, xAI가 다섯 번째입니다([MACOS_PORT 102절](../MACOS_PORT.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트)).
 
 ## 0.10.0: 한도 조회 구조 정리
 
