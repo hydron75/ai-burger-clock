@@ -2,6 +2,7 @@
 
 - **상태:** 설계 확정(2026-11-25, 메인). 독립 검토(opus) 지적 2건 차단·11건 중요·6건 경미를 반영했다. 단계별 PR은 6절 순서로 진행한다.
 - **진행:** P0 특성 검사 #177. P0에서 확인한 실제 동작에 맞춰 3.3-4의 송신 항목 2개를 정정했다.
+- **P4 완료(2026-11-30):** #211·#212를 병합하고 사이트 v20을 먼저 배포했다. Windows 2.14.0·Mac 0.13.0에 독립 Antigravity 박스를 반영했고 Windows v3 수신을 사용자 확인했다. [Windows 배포 기록](MAINTENANCE_2_14_0.md) · [Mac 배포 기록](MACOS_PORT.md#101-0130-배포-main-1e9f97c)
 - **추가(2026-11-26):** Antigravity 웹 조회원(4.7, 단계 P2.5)과 결정 기록. 페이지 probe 결과를 근거로 적었다.
 - **범위:** 계정 한도 조회(`AccountQuota*`, Gemini 웹, Antigravity 웹, Claude 로그인 확인)와 그 표시·알림·송신 연결.
 - **범위 밖:** 공식 서비스 상태(`StatusMonitor`, xAI 피드)와 사이트 파서 통합(9절).
@@ -530,7 +531,7 @@ You have used some of your #-hour limit, it will fully refresh in # hours, ## mi
 | P2 | **조회원 인터페이스와 공통 루프.** `IQuotaSource`, 어댑터, 주기 정책, `SetMode`, `RequestSourceRefresh`, `ClearCacheAsync`, 호환 팩토리, `IsQueryEnabled` 대체, Gemini 전용 루프·상태 필드 제거, 호스트의 Gemini 메뉴 연결 변경, 기존 검사·smoke의 호출부 이전(건수 증감 기록). **Claude 로그인 확인 루프와 `LatestClaudeAuth`, `QuotaState.ClaudeAuth`는 그대로 둔다** | 없음(P0 검사 그대로 통과) | Windows·Mac(회귀만 관찰) |
 | P2.5 | **Antigravity 웹 조회원(4.7).** P2가 운영에서 3일 이상 회귀 없이 돈 뒤 시작한다. 공통 파서·조회원·표시, 두 호스트의 리더·메뉴·로그아웃 연동. 송신 제외. P3와 순서는 준비된 쪽이 먼저지만, 같은 배포에 묶지 않는다 | 켜면 Gemini 박스가 네 줄 | Windows·Mac |
 | P3 | **로그인 상태 일반화.** Claude·Codex에 공통 경량 확인 루프를 적용한다. Gemini 앱·Antigravity는 마지막 실시간 조회에서 판정한다. `LatestAuth`와 공통 상세 표시를 적용하고, Claude 알림 방식과 모바일 송신 계약을 유지한다. | Codex·Gemini 앱·Antigravity 상세에 로그인 상태 표시 | Windows·Mac |
-| P4 | **송신 일반화.** `Traits.Export` 기반 v3 송신, v2·v3 수신, 추정 리셋 정밀도. Antigravity 다섯 번째 박스 분리, xAI 한도 조회 기반 로그인 상세, 기록 주기 경계 수정 | 독립 Antigravity 박스와 두 웹 조회원의 송신 상태 표시 | 사이트 → Windows·Mac |
+| P4 | **송신 일반화 완료(#211·#212).** `Traits.Export` 기반 v3 송신, v2·v3 수신, 추정 리셋 정밀도. Antigravity 다섯 번째 박스 분리, xAI 한도 조회 기반 로그인 상세, 기록 주기 경계 수정 | 독립 Antigravity 박스와 두 웹 조회원의 송신 상태 표시 | 사이트 v20 선배포, Windows 2.14.0·Mac 0.13.0 배포 완료 |
 
 - **통과 기준:**
   - P0 검사가 통과 기준이다.

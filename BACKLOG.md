@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.14.0에 반영 · P4 송신 일반화와 Antigravity 분리
+
+- #211/#212의 독립 Antigravity 박스, Gemini 앱 단일 박스, xAI 로그인 상태 표시, 한도 기록 주기 경계 보정을 배포했습니다. 사이트 v20에서 v2·v3를 함께 받도록 먼저 배포했고, Windows 배포 뒤 Antigravity 표시로 v3 수신을 사용자가 확인했습니다. [Windows 2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
+
 ## Windows 2.13.0에 반영 · 로그인 상태 일반화 P3
 
 - #205/#206의 공통 로그인 상태, Codex 공식 `codex login status` 확인 및 Gemini 앱·Antigravity의 첫 조회 뒤 상태 표시를 배포했습니다. 2026-11-29 외부 배포, 트레이 상주·프로세스 1개, 네 조회원의 로그인 상태 표시와 xAI 상세 절 숨김은 사용자 확인입니다. [Windows 2.13.0 배포 기록](MAINTENANCE_2_13_0.md)

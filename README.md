@@ -1,6 +1,8 @@
-# AI Burger Clock 2.13.0
+# AI Burger Clock 2.14.0
 
-**Windows 2.13.0(2026-11-29 KST)**은 한도 상세의 로그인 상태 표시를 공통화했습니다. Claude와 Codex는 공식 CLI의 상태 명령을 사용하고, Gemini 앱·Antigravity는 첫 조회 뒤 상태를 표시합니다. xAI의 미확인 상태는 숨깁니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_13_0.md)
+**Windows 2.14.0(2026-11-30 KST)**은 Antigravity를 다섯 번째 한도 박스로 분리하고, xAI의 한도 상세에 로그인 상태를 표시합니다. 사이트 v20을 먼저 배포해 v2와 v3를 함께 받고 Antigravity의 추정 리셋을 표시합니다. Windows 한도 기록은 종료된 주기에 새 표본을 계속 붙이지 않도록 보정했습니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_14_0.md)
+
+**Windows 2.13.0(2026-11-29 KST)**은 한도 상세의 로그인 상태 표시를 공통화했습니다. Claude와 Codex는 공식 CLI의 상태 명령을 사용하고, Gemini 앱·Antigravity는 첫 조회 뒤 상태를 표시합니다. xAI의 미확인 상태는 숨깁니다. [2.13.0 변경·검사·외부 배포](MAINTENANCE_2_13_0.md)
 
 **Windows 2.12.0(2026-11-29 KST)**은 xAI·Gemini 앱·Antigravity의 자동 한도 조회를 30분으로 고정하고, Windows에서 한도 주기를 로컬에 기록해 CSV로 내보냅니다. Codex·Claude는 기존 사용량 기준을 유지합니다. Windows 2.11.1의 조회 간격 변경을 함께 배포했습니다. [2.12.0 변경·검사·외부 배포](MAINTENANCE_2_12_0.md)
 
@@ -148,7 +150,7 @@ dist\win-x64\AI Burger Clock.exe
 | 현재 상태 보기 | 트레이 아이콘 왼쪽 클릭 |
 | 공식 공지 직접 보기 | 앱 안의 ChatGPT·Claude·Gemini 상태 영역 왼쪽 클릭 |
 | 지금 다시 조회하기 | Refresh |
-| ChatGPT (Work/Codex)·Claude·Gemini (Antigravity) 잔여 한도 보기 | 한도 보기 → 상태 보기로 복귀 |
+| Work/Codex·Claude·Gemini 앱·xAI·Antigravity 사용량 보기 | 한도 보기 → 한도 영역 안에서 세로로 스크롤 → 상태 보기로 복귀 |
 | 내 사용 경험 남기기 | Provider 행 우클릭 → 결과 선택 |
 | 메모도 남기기 | 같은 메뉴의 ‘메모와 함께 기록…’ |
 | 모아 둔 기록 보기 | Statistics |
@@ -176,6 +178,8 @@ Provider는 여기서 **ChatGPT·Claude·Gemini 같은 서비스 구분**을 뜻
 **2.8.1의 현재 규칙(#82 병합 완료):** 주간 조기 초기화를 직전 성공 대비 원본 사용률 감소 + 이전 예정까지 5분 초과로 단순화합니다. 20%p·새 10%·90분 상한·리셋 변경 조건은 제거하고, 캐시의 마지막 성공으로 재시작 뒤 첫 새 응답도 비교합니다. Provider별 한 계정 전제와 기존 연속성/창 식별 검사는 유지합니다. 회복·배너·기본 꺼짐·조회 주기는 바꾸지 않으며 5시간은 조기 초기화 대상에서 제외합니다. 판정 진단은 별도 파일에 256건/128KiB 제한으로 기록합니다. [새 계약·오인 가능성·Mac 확인](QUOTA_EARLY_RESET_NOTIFICATIONS.md#82-병합-완료-주간-조기-초기화-조건-단순화-2026-10-20). 위 2.8.0 설명은 당시 기준입니다.
 
 ### 계정 한도는 어떻게 보나요?
+
+**Windows 2.14.0**의 Gemini 박스는 Gemini 앱 한도만 표시합니다. 기존 Google 세션으로 Antigravity 한도를 보려면 트레이의 **Gemini 사용량 → Antigravity 사용량 조회**를 켭니다. 별도 Antigravity 박스에 5시간·주간 한도와 ‘약’이 붙은 추정 리셋이 표시됩니다. [2.14.0 변경 범위](MAINTENANCE_2_14_0.md#변경-범위)
 
 **2.4.0**에서는 ‘한도 보기’를 누르면 같은 작은 창 안에서 **ChatGPT·Claude·Gemini**의 사용률·막대, 간략 리셋 시간, 마지막 성공·다음 조회 시각을 보여줍니다. 이전 2.3.0은 잔여율과 기존 카운트다운 표시였습니다. ChatGPT 제목 아래의 **Work/Codex**와 Gemini 아래의 **Antigravity · Gemini 모델**은 실제 조회 범위이며, 일반 ChatGPT나 Gemini Apps의 모든 한도를 뜻하지 않습니다. 이전 **2.2.4에는 ChatGPT와 Claude 한도만** 있었으며 Gemini 서비스 상태·기록·통계는 기존에도 있었습니다.
 
@@ -388,6 +392,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_14_0.md](MAINTENANCE_2_14_0.md)에는 P4 한도 박스 분리, 사이트 v20과 송신 v3, 실행별 smoke 결과와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_13_0.md](MAINTENANCE_2_13_0.md)에는 P3 로그인 상태 표시와 Codex 확인 경로, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_12_0.md](MAINTENANCE_2_12_0.md)에는 30분 고정 조회, 한도 주기 기록·CSV, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_11_0.md](MAINTENANCE_2_11_0.md)에서 Antigravity 첫 켜기 확인, P2 관찰 결정, 후보 검사와 외부 배포 기록을 확인할 수 있습니다.

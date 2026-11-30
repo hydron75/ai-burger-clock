@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.14.0 기준**으로 `QuotaPanelModel.cs`가 Antigravity를 별도 한도 박스로 만들고, xAI 로그인 상세에 조회 결과를 사용합니다. `WindowsQuotaExportSnapshot.cs`는 `Traits.Export`에 따라 전송을 요청하고 다섯 Provider와 선택 필드 `resetPrecisionMinutes`를 스키마 v3로 직렬화합니다. `QuotaHistory.cs`는 리셋과 허용 오차가 지난 주기를 닫습니다. [2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
+
 **Windows 2.13.0 기준**으로 `AccountQuotaMonitor.Auth.cs`는 Claude·Codex의 로그인 확인을 한도 조회와 별도 루프에서 실행합니다. Gemini 앱·Antigravity는 마지막 실시간 조회를 근거로 상태를 정하고, `QuotaPanelModel.cs`가 상세 표시를 공통으로 만듭니다. [2.13.0 배포 기록](MAINTENANCE_2_13_0.md)
 
 **Windows 2.12.0 기준**으로 `QuotaSources.cs`는 xAI·Gemini 앱·Antigravity에 30분 고정 주기를, Codex·Claude에 사용량 기반 주기를 적용합니다. Windows 트레이 호스트만 한도 주기 기록기를 주입합니다. `QuotaHistory.cs`는 주기 판정과 CSV 형식을, `UsageStore.QuotaHistory.cs`는 SQLite 저장·조회·보관을 담당합니다. [2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
@@ -394,7 +396,14 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.13.0의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.14.0의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| P4에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [QuotaPanelModel.cs](QuotaPanelModel.cs), [AccountQuotaView.cs](AccountQuotaView.cs), [Mac/MacStatusPanel.cs](Mac/MacStatusPanel.cs) | 독립 Antigravity 박스, Gemini 앱 단일 박스와 세로 스크롤 |
+| [QuotaSources.cs](QuotaSources.cs), [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs) | 조회원별 송신 특성 및 xAI의 조회 결과 기반 로그인 상태 |
+| [WindowsQuotaExportSnapshot.cs](WindowsQuotaExportSnapshot.cs), [WindowsQuotaP0Checks.cs](WindowsQuotaP0Checks.cs) | 다섯 Provider의 v3 송신, 추정 리셋 정밀도, 웹 상태 변경 합성 검사 |
+| [QuotaHistory.cs](QuotaHistory.cs), [QuotaHistoryTests.cs](QuotaHistoryTests.cs) | 리셋 시각과 허용 오차에 따른 주기 마감 및 합성 검사 |
 
 | P3 로그인 상태에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -431,7 +440,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 |---|---|
 | [Program.cs](Program.cs) | 실행 입구, 검사 모드 분기, 중복 실행 방지 |
 | [TrayApplicationContext.cs](TrayApplicationContext.cs) | 트레이·타이머·조회·저장·알림·절전 복귀·종료 연결 |
-| [WindowsQuotaExportSnapshot.cs](WindowsQuotaExportSnapshot.cs) | Windows 한도 완료 전이 관찰, 허용 필드 DTO와 소스 생성 JSON. 시작/캐시 제외, 원본 모니터는 변경하지 않음 |
+| [WindowsQuotaExportSnapshot.cs](WindowsQuotaExportSnapshot.cs) | CLI 완료·웹 상태 변경을 보고 v3 송신 요청, 허용 필드 DTO와 소스 생성 JSON |
 | [WindowsQuotaExportSettings.cs](WindowsQuotaExportSettings.cs) | DB와 별도인 Windows 설정, 원자적 sourceId/seq 저장과 HTTPS origin 검증 |
 | [WindowsQuotaExportCredentials.cs](WindowsQuotaExportCredentials.cs) | 고정 Windows 자격 증명 저장소의 UTF-8 토큰 존재 확인·읽기·교체. 파일/DB/로그에 값 없음 |
 | [WindowsQuotaExportTransport.cs](WindowsQuotaExportTransport.cs) | HTTPS PUT·15초·1MiB·리다이렉트 금지·기본 인증서 검증, 응답 본문을 읽지 않는 결과 분류 |
