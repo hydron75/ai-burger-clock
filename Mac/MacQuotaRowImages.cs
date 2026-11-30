@@ -51,7 +51,7 @@ internal static class MacQuotaRowImages
     }
 
     // Synthetic review pictures of the xAI weekly credit box in light and dark: a current value (also with the quota area at
-    // its top, where the fourth box is below the fold), a previous value and no value. The ratio and the times are made up.
+    // its top, where the xAI box, the last one, is below the fold), a previous value and no value. The ratio and the times are made up.
     internal static void RenderXaiQuota(MacStatusPanel panel, ScheduleSnapshot schedule, IReadOnlyList<ProviderStatus> providers,
         QuotaState codex, QuotaState claude, QuotaState gemini, DateTimeOffset now, nfloat restoreUsableHeight)
     {

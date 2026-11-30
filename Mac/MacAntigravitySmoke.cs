@@ -11,7 +11,7 @@ namespace AiBurgerClock;
 //   2. the screen decision (locked / asleep / covered / unknown), the display functions and the read window's settings,
 //   3. the Antigravity menu item, its setting and the logout order (recording fake backend),
 //   4. the real backend with a monitor that is never started and a temporary database: source modes and both caches,
-//   5. the separate Antigravity box (fifth) in its states, with the Gemini app box unchanged by it.
+//   5. the separate Antigravity box (fourth, above xAI) in its states, with the Gemini app box unchanged by it.
 internal static class MacAntigravitySmoke
 {
     private static void Check(bool condition, string message)
@@ -275,8 +275,8 @@ internal static class MacAntigravitySmoke
                 (false, true, QuotaSourceMode.Off), (false, false, QuotaSourceMode.Off) })
             {
                 using var started = Create(geminiOn, antigravityOn);
-                Check(started.Snapshot().Select(state => state.Provider).SequenceEqual(QuotaProviders.Boxes),
-                    "the real monitor does not report the five quota sources in the box order.");
+                Check(started.Snapshot().Select(state => state.Provider).SequenceEqual(QuotaProviders.All),
+                    "the real monitor does not report the five quota sources in the snapshot order.");
                 Check(Mode(started) == expected, $"start-up with Gemini {geminiOn} / Antigravity {antigravityOn} was not {expected}.");
             }
 
@@ -371,7 +371,8 @@ internal static class MacAntigravitySmoke
     internal static QuotaState On(DateTimeOffset now) =>
         Web(QuotaProvider.Antigravity, now.ToUniversalTime(), Reading(now.ToUniversalTime()));
 
-    // The five boxes in the shared order with both Google web sources holding a synthetic reading: the most rows and bars.
+    // The five states in the monitor's snapshot order (the panel arranges them in the shared box order), with both Google
+    // web sources holding a synthetic reading: the most rows and bars.
     internal static QuotaState[] FiveBoxes(QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now) =>
         [codex, claude, Web(QuotaProvider.Gemini, now.ToUniversalTime(), GeminiReading(now.ToUniversalTime())), xai, On(now)];
 
@@ -385,16 +386,21 @@ internal static class MacAntigravitySmoke
         QuotaState Waiting(QuotaProvider provider) => new(provider, ContinuityId: 1,
             Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
 
+        // The box order on screen, top to bottom, written out: the states are passed in another order (xAI before Antigravity).
+        QuotaProvider[] onScreen = [QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Antigravity, QuotaProvider.Xai];
+
         // Draws the five boxes and compares both Google boxes' painted lines with the shared sections, top to bottom.
         (MacStatusPanel.Layout Layout, QuotaSectionText Gemini, QuotaSectionText Antigravity) Show(QuotaState app, QuotaState other)
         {
             QuotaState[] states = [codex, claude, app, xai, other];
             panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
-            // Verify also checks the box order (the shared order of the states), each box's rows, bars and single detail.
+            // Verify also checks the stacked boxes against the shared sections, each box's rows, bars and single detail.
             var layout = panel.Verify(schedule, providers, states);
             IReadOnlyList<QuotaSectionText> sections = QuotaPanelModel.Sections(states, now);
-            Check(panel.QuotaBoxCount == 5 && sections.Select(item => item.Provider).SequenceEqual(QuotaProviders.Boxes),
-                $"expected the five boxes in the shared order, found {panel.QuotaBoxCount}.");
+            var stack = (NSStackView)panel.QuotaBoxView(QuotaProvider.Codex).Superview!;
+            Check(panel.QuotaBoxCount == 5 && sections.Select(item => item.Provider).SequenceEqual(onScreen) &&
+                  stack.ArrangedSubviews.SequenceEqual(onScreen.Select(panel.QuotaBoxView)),
+                $"expected the five boxes in the order {string.Join(", ", onScreen)}, found {panel.QuotaBoxCount}.");
             foreach (QuotaSectionText section in sections.Where(item => item.Provider is QuotaProvider.Gemini or QuotaProvider.Antigravity))
             {
                 var expected = new List<string> { section.Heading.Text };
@@ -415,7 +421,8 @@ internal static class MacAntigravitySmoke
                 Check(Math.Abs((double)tip.Size.Width - MacDetailTip.Width) < 0.5 && tip.PlacedCharacters == tip.Characters,
                     $"the {section.Provider} tip does not lay out whole at {MacDetailTip.Width}pt.");
             }
-            return (layout, sections[2], sections[4]);
+            return (layout, sections.Single(item => item.Provider == QuotaProvider.Gemini),
+                sections.Single(item => item.Provider == QuotaProvider.Antigravity));
         }
 
         // Switched off, or waiting for the Gemini reader: one muted notice in its own box, no bar, no check times.
@@ -436,7 +443,7 @@ internal static class MacAntigravitySmoke
             offHeight = panel.QuotaBoxHeight(QuotaProvider.Antigravity);
         }
 
-        // Both with values: two more bars in the fifth box, the Gemini box exactly as before. Every web row says
+        // Both with values: two more bars in the Antigravity box, the Gemini box exactly as before. Every web row says
         // "약 ... 후 리셋"; only the Antigravity detail marks the reset time itself as an estimate ("약 yyyy-MM-dd HH:mm KST").
         var both = Show(gemini, antigravity);
         Check(panel.QuotaBarCount == offBars + 2 && panel.QuotaBoxHeight(QuotaProvider.Antigravity) > offHeight &&
@@ -500,7 +507,7 @@ internal static class MacAntigravitySmoke
                 Web(QuotaProvider.Antigravity, utc, null, new(kind, "synthetic")));
 
         // The usual screens with the most rows: popover not cut off, every control reachable, and every line of all five
-        // boxes (the fifth at the bottom included) can be scrolled into view, even where a box is taller than the area.
+        // boxes (down to xAI at the bottom) can be scrolled into view, even where a box is taller than the area.
         var full = Show(gemini, antigravity);
         var sizes = new List<string>();
         foreach (int screen in new[] { 800, 640 })
@@ -517,7 +524,7 @@ internal static class MacAntigravitySmoke
         }
         panel.FitFor(full.Layout.UsableHeight);
         Show(gemini, Off());
-        return $"separate Antigravity box, fifth (off/unavailable one muted notice; Gemini box unchanged; both values, Antigravity reset marked as an estimate; " +
-               $"waiting; Gemini and own sign-in; every web notice whole; value-only update keeps the boxes; all lines of five boxes reachable: {string.Join("; ", sizes)})";
+        return $"separate Antigravity box, fourth above xAI (off/unavailable one muted notice; Gemini box unchanged; both values, Antigravity reset marked as an estimate; " +
+               $"waiting; Gemini and own sign-in; every web notice whole; value-only update keeps the boxes; all lines of five boxes down to xAI reachable: {string.Join("; ", sizes)})";
     }
 }

@@ -14,7 +14,7 @@ internal sealed class MacStatusPanel : IDisposable
     private const int ContentWidth = PanelWidth - Inset * 2;
     private const int CardPadding = 8;
     // Quota area grows with its boxes up to this height. 340pt was sized for three boxes with usage bars (ChatGPT, Claude,
-    // Gemini: about 326pt). There are five boxes now (ChatGPT, Claude, Gemini, xAI, Antigravity); the limit stays and the
+    // Gemini: about 326pt). There are five boxes now (ChatGPT, Claude, Gemini, Antigravity, xAI); the limit stays and the
     // quota area scrolls instead of growing the popover whenever the boxes exceed it.
     private const int MaximumQuotaHeight = 340;
     // On a short screen the quota area gives up height first, down to about one box. Below that the whole panel
