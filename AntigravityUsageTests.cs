@@ -87,6 +87,8 @@ internal static class AntigravityUsageTests
         Check(start.FileName == executable && !start.UseShellExecute && start.RedirectStandardInput &&
             start.ArgumentList.SequenceEqual(["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"]),
             "no shell and only fixed local usage arguments");
+        Check(start.Environment.TryGetValue("AGY_CLI_DISABLE_AUTO_UPDATE", out var disableAutoUpdate) && disableAutoUpdate == "true",
+            "Antigravity quota reads disable CLI auto-updates in the child environment");
         string[] macCandidates = MacCliPaths.Candidates(QuotaProvider.Antigravity, ["", ".", "/tmp/no-agy"], "/Users/synthetic", "/tmp/no-agy").ToArray();
         Check(macCandidates.Contains("/Users/synthetic/.local/bin/agy") && macCandidates.All(path => !path.StartsWith("/tmp/no-agy/")),
             "Mac candidate paths omit the current directory");
