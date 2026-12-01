@@ -10,7 +10,7 @@
 
 **Windows 2.12.0 기준**으로 `QuotaSources.cs`는 xAI·Gemini 앱·Antigravity에 30분 고정 주기를, Codex·Claude에 사용량 기반 주기를 적용합니다. Windows 트레이 호스트만 한도 주기 기록기를 주입합니다. `QuotaHistory.cs`는 주기 판정과 CSV 형식을, `UsageStore.QuotaHistory.cs`는 SQLite 저장·조회·보관을 담당합니다. [2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
 
-**Windows 2.11.0 기준**으로 `AntigravityUsagePage.cs`가 Antigravity의 두 한도와 추정 리셋을 파싱합니다. `WindowsAntigravitySession.cs`는 Gemini 웹 세션을 공유하며, `QuotaPanelModel.cs`와 `AccountQuotaView.cs`가 Gemini 박스 안의 두 부분을 표시합니다. [2.11.0 배포 기록](MAINTENANCE_2_11_0.md)
+**P5 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 CLI의 headless `agy /usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고, [QuotaPanelModel.cs](QuotaPanelModel.cs)는 독립된 Antigravity 박스를 구성합니다. 이전 웹 조회 방식은 [2.11.0 배포 기록](MAINTENANCE_2_11_0.md)에 남아 있습니다.
 
 **Windows 2.10.0 기준**으로 `QuotaSources.cs`가 조회원별 주기·특성·표시 정책을 묶고, `AccountQuotaMonitor.cs`가 공통 실행 루프를 담당합니다. `QuotaCacheAdapter.cs`가 조회원별 캐시를 다룹니다. P0 검사에서 기존 조회·표시·송신 동작을 확인합니다. [2.10.0 배포 기록](MAINTENANCE_2_10_0.md)
 
@@ -423,11 +423,11 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [UsageStore.QuotaHistory.cs](UsageStore.QuotaHistory.cs) | 한도 주기 표 생성·저장·조회 및 지난 기록 정리 |
 | [QuotaHistoryTests.cs](QuotaHistoryTests.cs) | 주기 판정·SQLite 보관·CSV 합성 검사 |
 
-| P2.5에서 찾을 파일 | 맡은 일 |
+| P5 Antigravity CLI에서 찾을 파일 | 맡은 일 |
 |---|---|
-| [AntigravityUsagePage.cs](AntigravityUsagePage.cs) | 공통 읽기 스크립트, 5시간·주간 한도 파싱, 추정 리셋과 진단 코드 |
-| [WindowsAntigravitySession.cs](WindowsAntigravitySession.cs) | 기존 Gemini 프로필로 숨김 조회, Windows 세션 잠금 상태 확인 |
-| [AntigravityUsageTests.cs](AntigravityUsageTests.cs) | 합성 파서·예약·캐시·표시 회귀 검사 |
+| [AntigravityUsageCli.cs](AntigravityUsageCli.cs) | headless `agy /usage` 응답 검증, Gemini Models의 5시간·주간 한도와 정확한 리셋 시각 파싱 |
+| [AccountQuotaClient.cs](AccountQuotaClient.cs) | 절대 경로로 공식 CLI 실행, 시간 제한과 로그인 필요 분류 |
+| [AntigravityUsageTests.cs](AntigravityUsageTests.cs) | 합성 파서·예약·별도 캐시 회귀 검사 |
 
 | P2에서 찾을 파일 | 맡은 일 |
 |---|---|
