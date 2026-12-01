@@ -6,7 +6,7 @@ internal sealed class StatusMonitor : IDisposable
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan AiStudioPollInterval = TimeSpan.FromMinutes(15);
-    internal static readonly TimeSpan AiStudioRequestTimeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan AiStudioRequestTimeout = TimeSpan.FromSeconds(60);
     private readonly ProviderStatusClient client;
     private readonly UsageStore? store;
     private readonly Func<DateTimeOffset> utcNow;
@@ -119,7 +119,7 @@ internal sealed class StatusMonitor : IDisposable
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(AiStudioRequestTimeout);
         AiStudioAssessment result;
-        try { result = AiStudioStatusPage.Parse(await reader.ReadAsync(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false)); }
+        try { result = AiStudioStatusPage.Parse(await reader.ReadAsync(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false), utcNow()); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { result = AiStudioStatusPage.Unavailable("조회 시간 초과"); }
         catch (Exception) { result = AiStudioStatusPage.Unavailable(); }

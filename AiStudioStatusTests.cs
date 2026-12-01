@@ -5,20 +5,22 @@ namespace AiBurgerClock;
 
 internal static class AiStudioStatusTests
 {
+    private static readonly DateTimeOffset Now = new(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
     private static readonly AiStudioPageText Healthy = new("en-US", "All Tiers", AiStudioStatusPage.OperationalBanner,
         [new("API", ""), new("Multimodal Live API", ""), new("Google AI Studio", "")], []);
 
     internal static async Task<int> RunAsync()
     {
+        AiStudioAssessment Parse(AiStudioPageText? page) => AiStudioStatusPage.Parse(page, Now);
         int count = 0;
         void Check(bool ok, string name)
         {
             if (!ok) throw new InvalidOperationException("Synthetic AI Studio status: " + name);
             count++;
         }
-        Check(AiStudioStatusPage.Parse(Healthy).Status == OfficialStatus.Operational, "green banner and all three unmarked Today cells");
+        Check(Parse(Healthy).Status == OfficialStatus.Operational, "green banner and all three unmarked Today cells");
         var json = JsonSerializer.Serialize(Healthy, AiStudioStatusJson.Default.AiStudioPageText);
-        Check(AiStudioStatusPage.Parse(AiStudioStatusPage.Decode(json)).Status == OfficialStatus.Operational,
+        Check(Parse(AiStudioStatusPage.Decode(json)).Status == OfficialStatus.Operational,
             "rendered text contract decodes");
         Check(AiStudioStatusPage.Decode("{") is null &&
             AiStudioStatusPage.Decode(new string(' ', AiStudioStatusPage.MaximumCharacters + 1)) is null, "invalid or oversized DOM result rejected");
@@ -36,19 +38,19 @@ internal static class AiStudioStatusTests
         })
         {
             var page = Healthy with { Components = Healthy.Components.Select(row => row == component ? row with { Today = text } : row).ToArray() };
-            var assessment = AiStudioStatusPage.Parse(page);
+            var assessment = Parse(page);
             Check(assessment.Status == severity && assessment.Reason == component.Name, component.Name + " explicit Today status " + text);
         }
 
         foreach (string state in new[] { "Resolved", "Mitigated" })
-            Check(AiStudioStatusPage.Parse(Healthy with { Incidents = [new("Synthetic historic case", state)] }).Status == OfficialStatus.Operational,
+            Check(Parse(Healthy with { Incidents = [new("Synthetic closed case", state, "Mar 3, 2032")] }).Status == OfficialStatus.Operational,
                 "only closed history is operational: " + state);
-        var active = Healthy with { Incidents = [new("Synthetic live case", "Detected"), new("Synthetic historic case", "Resolved")] };
-        Check(AiStudioStatusPage.Parse(active) is { Status: OfficialStatus.Degraded, IncidentTitle: "Synthetic live case" },
+        var active = Healthy with { Incidents = [new("Synthetic live case", "Detected", "Mar 2, 2032"), new("Synthetic historic case", "Resolved", "Feb 3, 2032")] };
+        Check(Parse(active) is { Status: OfficialStatus.Degraded, IncidentTitle: "Synthetic live case" },
             "latest nonterminal update is an advisory incident");
-        Check(AiStudioStatusPage.Parse(active with { Banner = "Major Outage" }).Status == OfficialStatus.MajorOutage,
+        Check(Parse(active with { Banner = "Major Outage" }).Status == OfficialStatus.MajorOutage,
             "an explicit outage is not downgraded by an active incident with no severity wording");
-        Check(AiStudioStatusPage.Parse(active with { Banner = "We are working to resolve the issues as quickly as possible." }).Status == OfficialStatus.Degraded,
+        Check(Parse(active with { Banner = "We are working to resolve the issues as quickly as possible." }).Status == OfficialStatus.Degraded,
             "known incident banner");
         foreach (var malformed in new[]
         {
@@ -59,14 +61,45 @@ internal static class AiStudioStatusTests
             Healthy with { Components = [Healthy.Components[0], Healthy.Components[0], Healthy.Components[2]] },
             Healthy with { Components = [Healthy.Components[0] with { Today = null! }, Healthy.Components[1], Healthy.Components[2]] },
             Healthy with { Components = [Healthy.Components[0] with { Today = "Unrecognized" }, Healthy.Components[1], Healthy.Components[2]] },
-            Healthy with { Incidents = [new("Synthetic case", "")] },
-            Healthy with { Incidents = [new("Synthetic case", "Unrecognized")] },
             Healthy with { Incidents = null! },
             null
         })
-            Check(AiStudioStatusPage.Parse(malformed).Status == OfficialStatus.Unknown, "missing, non-English or unknown fields remain unknown");
+            Check(Parse(malformed).Status == OfficialStatus.Unknown, "missing, non-English or unknown fields remain unknown");
 
-        var now = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        var historicalJson = """
+            {
+              "language":"en-US","tier":"All Tiers","banner":"All Systems Operational",
+              "components":[{"name":"API","today":""},{"name":"Multimodal Live API","today":""},{"name":"Google AI Studio","today":""}],
+              "incidents":[
+                {"title":"  Synthetic  service case.  ","latestUpdate":"Resolved","date":"February 3, 2032"},
+                {"title":"synthetic service case","latestUpdate":"Detected","date":"Feb 2, 2032"},
+                {"title":"Synthetic unmatched history","latestUpdate":"Identified","date":"Feb 1, 2032"}
+              ]
+            }
+            """;
+        Check(Parse(AiStudioStatusPage.Decode(historicalJson)).Status == OfficialStatus.Operational,
+            "archived resolved and detected entries and unmatched history do not become active incidents");
+        Check(Parse(Healthy with { Incidents =
+            [new(" Synthetic  service case. ", "Detected", "Mar 2, 2032"), new("synthetic service case", "Resolved", "Mar 3, 2032")] })
+            is { Status: OfficialStatus.Operational, IncidentTitle: "" },
+            "latest resolved update wins across dates despite title spacing, punctuation and case");
+        Check(Parse(Healthy with { Incidents = [new("Synthetic case", "Detected", "Invalid date")] })
+            is { Status: OfficialStatus.Operational, IncidentTitle: "" }, "unreadable date is ignored");
+        Check(Parse(Healthy with { Incidents =
+            [new("Missing title", "", "Mar 4, 2032"), new("Unexpected stage", "Unrecognized", "Mar 4, 2032")] })
+            .Status == OfficialStatus.Operational, "unusable entries do not invalidate a readable history container");
+        Check(Parse(Healthy with { Incidents =
+            [new("Future event", "Detected", "Mar 5, 2032"), new("Old event", "Detected", "Feb 25, 2032")] })
+            .Status == OfficialStatus.Operational, "both future and more than seven days old are out of scope");
+        Check(Parse(Healthy with { Incidents = [new("Boundary event", "Detected", "Feb 26, 2032")] })
+            .Status == OfficialStatus.Degraded, "seven-day boundary is in scope");
+        Check(AiStudioStatusPage.Parse(Healthy with { Incidents = [new("Year rollover", "Detected", "Dec 30")] },
+            new DateTimeOffset(2032, 1, 2, 0, 0, 0, TimeSpan.Zero)).Status == OfficialStatus.Degraded,
+            "display dates without a year can refer to the previous year");
+        Check(StatusMonitor.AiStudioPollInterval == TimeSpan.FromMinutes(15) &&
+            StatusMonitor.AiStudioRequestTimeout == TimeSpan.FromSeconds(60), "independent polling cadence and timeout");
+
+        var now = Now;
         var workspace = new ProviderStatus(ProviderKind.Gemini, OfficialStatus.Operational, now, now, "합성 Workspace 정상");
         var failed = AiStudioStatusPage.Combine(workspace, AiStudioStatusPage.Unavailable(), now);
         Check(failed.Status == workspace.Status && failed.Reason == workspace.Reason,
@@ -77,7 +110,7 @@ internal static class AiStudioStatusTests
             detail.EndsWith(ProviderStatusPages.AiStudio.AbsoluteUri, StringComparison.Ordinal),
             "Workspace, failed AI Studio and fixed source appear separately");
         Check(ProviderStatusPages.For(ProviderKind.Gemini).Host == "www.google.com", "primary card still opens Workspace");
-        var warning = AiStudioStatusPage.Parse(active);
+        var warning = Parse(active);
         var combined = AiStudioStatusPage.Combine(workspace, warning, now);
         Check(combined is { Status: OfficialStatus.Degraded, IncidentTitle: "Synthetic live case", GoogleSources.WorkspaceStatus: OfficialStatus.Operational },
             "an assessed higher AI Studio severity wins");
@@ -88,7 +121,7 @@ internal static class AiStudioStatusTests
         Check(AiStudioStatusPage.Combine(major, warning, now).IncidentId == major.IncidentId &&
             AiStudioStatusPage.Combine(major, AiStudioStatusPage.Unavailable(), now).Status == major.Status,
             "worse Workspace outage and metadata survive");
-        Check(AiStudioStatusPage.Combine(workspace with { Status = OfficialStatus.Unknown }, AiStudioStatusPage.Parse(Healthy), now)
+        Check(AiStudioStatusPage.Combine(workspace with { Status = OfficialStatus.Unknown }, Parse(Healthy), now)
             .Status == OfficialStatus.Unknown, "healthy Studio does not claim Workspace has recovered");
         Check(AiStudioStatusPage.Combine(workspace with { Status = OfficialStatus.Stale }, warning, now).Status == OfficialStatus.Degraded,
             "confirmed Studio incident survives independent Workspace staleness");

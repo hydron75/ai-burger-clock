@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace AiBurgerClock;
 
@@ -9,7 +11,7 @@ internal interface IAiStudioStatusReader
 }
 
 internal sealed record AiStudioComponentText(string Name, string Today);
-internal sealed record AiStudioIncidentText(string Title, string LatestUpdate);
+internal sealed record AiStudioIncidentText(string Title, string LatestUpdate, string Date);
 internal sealed record AiStudioPageText(string Language, string Tier, string Banner,
     AiStudioComponentText[] Components, AiStudioIncidentText[] Incidents);
 
@@ -25,6 +27,8 @@ internal static class AiStudioStatusPage
 {
     internal const int MaximumCharacters = 64 * 1024;
     internal const string OperationalBanner = "All Systems Operational";
+    private static readonly string[] DatedLabels = ["MMM d, yyyy", "MMMM d, yyyy", "ddd, MMM d, yyyy", "dddd, MMMM d, yyyy"];
+    private static readonly string[] LabelsWithoutYear = ["yyyy MMM d", "yyyy MMMM d", "yyyy ddd, MMM d", "yyyy dddd, MMMM d"];
     private static readonly string[] ComponentNames = ["API", "Multimodal Live API", "Google AI Studio"];
 
     // Read the rendered dashboard only. Never change the tier, open a dialog, or fetch network resources here.
@@ -57,20 +61,23 @@ internal static class AiStudioStatusPage
             });
             if (components.length !== 3 || components.some(component => !component || component.today === null)) return null;
             const logs = [...history.querySelectorAll('ms-status-daily-log .daily-log')];
-            const historyText = text(history);
-            if (logs.length > 180 || (logs.length === 0 &&
-                !['Past Incidents', 'Past Incidents\nNo incidents reported.'].includes(historyText))) return null;
-            const latestByTitle = new Map();
-            for (const log of logs) {
-                const title = text(by(log, '.incident-title'));
-                const updates = log.querySelectorAll('.incident-event .incident-update-status');
-                const latestUpdate = text(updates[0]);
-                if (!title || title.length > 240 || !latestUpdate) return null;
-                // Days and their updates are newest first. An incident can be repeated under older days.
-                if (!latestByTitle.has(title)) latestByTitle.set(title, { title, latestUpdate });
-            }
-            return { language: document.documentElement.lang, tier: text(tier), banner: text(banner), components,
-                incidents: [...latestByTitle.values()] };
+            const dateFor = log => {
+                for (let group = log; group && group !== history; group = group.parentElement) {
+                    const date = by(group, '.daily-log-date');
+                    if (date) return text(date);
+                }
+                return '';
+            };
+            const incidents = logs.map(log => {
+                const titles = [...log.querySelectorAll('.incident-title')]
+                    .filter(title => !title.querySelector('.incident-title'));
+                return {
+                    title: titles.length === 1 ? (titles[0].textContent ?? '').trim() : '',
+                    latestUpdate: text(log.querySelector('.incident-event .incident-update-status')),
+                    date: dateFor(log)
+                };
+            });
+            return { language: document.documentElement.lang, tier: text(tier), banner: text(banner), components, incidents };
         })()
         """;
 
@@ -88,7 +95,7 @@ internal static class AiStudioStatusPage
     internal static AiStudioAssessment Unavailable(string reason = "응답 수신 실패") =>
         new(OfficialStatus.Unknown, reason);
 
-    internal static AiStudioAssessment Parse(AiStudioPageText? page)
+    internal static AiStudioAssessment Parse(AiStudioPageText? page, DateTimeOffset now)
     {
         if (page is null) return Unavailable();
         var unknown = Unavailable("페이지 문구 또는 구조 미확인");
@@ -126,19 +133,41 @@ internal static class AiStudioStatusPage
             if (Severity(status) > Severity(worst)) worst = status;
         }
 
-        string incidentTitle = "";
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var start = today.AddDays(-7);
+        var recent = new List<(DateOnly Date, AiStudioIncidentText Incident)>();
         foreach (var incident in page.Incidents)
+            if (incident is not null && ParseDate(incident.Date, today) is { } date && date >= start && date <= today)
+                recent.Add((date, incident));
+
+        string incidentTitle = "";
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // OrderByDescending is stable; the dashboard puts newer updates first within a day.
+        foreach (var (_, incident) in recent.OrderByDescending(item => item.Date))
         {
-            if (incident is not { Title.Length: > 0 and <= 240 } || string.IsNullOrWhiteSpace(incident.Title) ||
-                incident.Title.Any(char.IsControl)) return unknown;
-            if (incident.LatestUpdate is "Resolved" or "Mitigated") continue;
-            if (incident.LatestUpdate is not ("Detected" or "Identified" or "Investigating" or "Monitoring" or "Update")) return unknown;
-            if (incidentTitle.Length == 0) incidentTitle = incident.Title;
+            string title = Regex.Replace(incident.Title?.Trim() ?? "", @"\s+", " ").TrimEnd('.').TrimEnd();
+            if (title.Length is 0 or > 240 || title.Any(char.IsControl) || !seen.Add(title)) continue;
+            if (incident.LatestUpdate is not ("Detected" or "Identified" or "Investigating" or "Monitoring" or "Update")) continue;
+            incidentTitle = title;
             if (worst == OfficialStatus.Operational) worst = OfficialStatus.Degraded;
+            break;
         }
 
         return new(worst, affected.Count > 0 ? string.Join(" · ", affected) : incidentTitle.Length > 0 ?
             "진행 중 사건 있음" : RecommendationPolicy.OfficialLabel(worst), incidentTitle);
+    }
+
+    private static DateOnly? ParseDate(string? label, DateOnly today)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        label = label.Trim();
+        if (DateOnly.TryParseExact(label, DatedLabels, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            return date;
+        if (DateOnly.TryParseExact(FormattableString.Invariant($"{today.Year:D4} {label}"), LabelsWithoutYear,
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out date) && date <= today)
+            return date;
+        return DateOnly.TryParseExact(FormattableString.Invariant($"{today.Year - 1:D4} {label}"), LabelsWithoutYear,
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ? date : null;
     }
 
     internal static ProviderStatus Combine(ProviderStatus workspace, AiStudioAssessment studio, DateTimeOffset? studioCheckedAtUtc)
