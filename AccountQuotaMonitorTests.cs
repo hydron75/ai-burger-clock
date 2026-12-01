@@ -542,8 +542,8 @@ internal static class AccountQuotaMonitorTests
             var observations = new System.Collections.Concurrent.ConcurrentQueue<QuotaObservation>();
             monitor.Succeeded += observations.Enqueue;
             monitor.Start();
-            await WaitAsync(() => monitor.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.IsRefreshing && state.Reading is not null));
-            check(monitor.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state is { ContinuityId: 1, IsPrevious: true }
+            await WaitAsync(() => monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state => state.IsRefreshing && state.Reading is not null));
+            check(monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state => state is { ContinuityId: 1, IsPrevious: true }
                 && state.LastSuccessfulCheckUtc == Now.AddMinutes(-10)) && observations.IsEmpty,
                 "Loading a cache preserves the new monitor's positive generation but never establishes live continuity");
             release.TrySetResult();
@@ -720,7 +720,7 @@ internal static class AccountQuotaMonitorTests
             for (int index = 0; index < 10; index++) monitor.RequestRefresh(queueWhileRefreshing: true);
             release.TrySetResult();
             await WaitAsync(() => new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Xai }.All(provider => client.Calls(provider) >= 2)
-                && monitor.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => !state.IsRefreshing && state.CheckedAtUtc.HasValue));
+                && monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state => !state.IsRefreshing && state.CheckedAtUtc.HasValue));
             await Task.Delay(40);
             check(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Xai }.All(provider => client.Calls(provider) == 2),
                 "Resume/reconnect requests during refresh coalesce into one follow-up");
@@ -728,8 +728,8 @@ internal static class AccountQuotaMonitorTests
                 "Background polling never overlaps a provider process");
             monitor.RequestRefresh();
             await WaitAsync(() => new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Xai }.All(provider => client.Calls(provider) == 3)
-                && monitor.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => !state.IsRefreshing));
-            check(monitor.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state =>
+                && monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state => !state.IsRefreshing));
+            check(monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state =>
                 state.NextCheckUtc == Now.AddMinutes(state.Provider == QuotaProvider.Xai ? 30 : 60)),
                 "Manual refresh re-arms the next scheduled check");
             await monitor.StopAsync();
@@ -823,10 +823,10 @@ internal static class AccountQuotaMonitorTests
             int liveSuccesses = 0;
             restarted.Succeeded += _ => Interlocked.Increment(ref liveSuccesses);
             restarted.Start();
-            await WaitAsync(() => restarted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
-            check(restarted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.IsPrevious && state.Reading is not null && state.LastSuccessfulCheckUtc == Now),
+            await WaitAsync(() => restarted.Snapshot().Where(state => restarted.EmitsObservations(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
+            check(restarted.Snapshot().Where(state => restarted.EmitsObservations(state.Provider)).All(state => state.IsPrevious && state.Reading is not null && state.LastSuccessfulCheckUtc == Now),
                 "Offline restart shows persisted values as previous, with original successful time");
-            check(restarted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.CheckedAtUtc == Now.AddHours(1) && state.Failure is not null),
+            check(restarted.Snapshot().Where(state => restarted.EmitsObservations(state.Provider)).All(state => state.CheckedAtUtc == Now.AddHours(1) && state.Failure is not null),
                 "Offline restart distinguishes current attempt from cached observation");
             await restarted.StopAsync();
             check(liveSuccesses == 0, "Cache loading, refresh starts and failed offline reads emit no live successful observations");
@@ -837,7 +837,7 @@ internal static class AccountQuotaMonitorTests
         using (var corrupted = new AccountQuotaMonitor(corruptClient, new UsageStore(path), () => Now.AddHours(2)))
         {
             corrupted.Start();
-            await WaitAsync(() => corrupted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
+            await WaitAsync(() => corrupted.Snapshot().Where(state => corrupted.EmitsObservations(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
             check(State(corrupted, QuotaProvider.Codex).Reading is null && State(corrupted, QuotaProvider.Codex).CacheError.Length > 0,
                 "Malformed persisted cache becomes unknown with a cache warning");
             check(State(corrupted, QuotaProvider.Claude).Reading?.Windows[0].UsedPercent == 75,
@@ -902,7 +902,7 @@ internal static class AccountQuotaMonitorTests
         using (var restarted = new AccountQuotaMonitor(client, new UsageStore(store.DatabasePath), () => reset.AddMinutes(6)))
         {
             restarted.Start();
-            await WaitAsync(() => restarted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
+            await WaitAsync(() => restarted.Snapshot().Where(state => restarted.EmitsObservations(state.Provider)).All(state => state.CheckedAtUtc.HasValue && !state.IsRefreshing));
             check(State(restarted, QuotaProvider.Codex).NextCheckUtc == reset.AddMinutes(11),
                 "Restart during old reset band restores 5m polling from persisted anchor");
             await restarted.StopAsync();

@@ -185,7 +185,7 @@ internal static class QuotaEarlyResetUiChecks
                 "Early reset tray preference starts available and OFF with shared wording");
             Check(context.QuotaEarlyResetMenuItem.ToolTipText == QuotaEarlyResetText.MenuDetail && nativeAlerts.Count == 0,
                 "Initial private live successes remain silent and the early reset menu explains opt-in scope");
-            Check(QuotaProviders.Boxes.Where(QuotaNames.HasCliRoute).All(provider => HasDecision(provider, "Excluded", "Disabled")) &&
+            Check(QuotaProviders.Boxes.Where(QuotaEarlyResetNotificationTests.IsEligible).All(provider => HasDecision(provider, "Excluded", "Disabled")) &&
                 Decisions().All(entry => entry.GetProperty("Provider").GetString() != "Gemini"),
                 "Windows records the OFF early reset decision for each private successful Provider query");
             var menu = context.TrayIcon.ContextMenuStrip!;
@@ -725,6 +725,8 @@ internal static class QuotaEarlyResetUiChecks
             cancellationToken.ThrowIfCancellationRequested();
             if (response.Block) await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
             if (response.Fail) throw new IOException("Synthetic early reset smoke query failure");
+            if (provider == QuotaProvider.Antigravity)
+                return AntigravityUsageTests.Reading(DateTimeOffset.UtcNow);
             return new(provider, response.Windows);
         }
     }

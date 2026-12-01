@@ -168,28 +168,33 @@ internal static class QuotaHistoryTests
     private static async Task ApproximateCycleTestsAsync(string directory, Action<bool, string> check)
     {
         string path = Path.Combine(directory, "history-approximate.db");
-        QuotaHistorySample Read(string duration, DateTimeOffset seen)
+        QuotaHistorySample Read(DateTimeOffset seen, TimeSpan duration, int precision)
         {
-            var parsed = AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(
-                AntigravityUsageTests.Text.Replace("2 days, 3 hours", duration, StringComparison.Ordinal)), seen);
-            var weekly = parsed.Reading!.Windows.Single(window => window.Id == AntigravityUsagePage.WeeklyId);
-            return new(parsed.Reading with { Windows = [weekly] }, seen, true, parsed.ResetPrecisionMinutes);
+            var weekly = AntigravityUsageTests.Reading(seen).Windows[1] with { ResetsAtUtc = seen + duration };
+            return new(new(QuotaProvider.Antigravity, [weekly]), seen, true, new Dictionary<string, int> { [weekly.Id] = precision });
         }
-        var coarse = Read("2 days", Epoch);
+        var coarse = Read(Epoch, TimeSpan.FromDays(2.5), 1440);
         await new UsageStore(path).RecordQuotaHistoryAsync(coarse);
         var restarted = new UsageStore(path);
-        var earlier = Read("2 days, 3 hours", Epoch.AddMinutes(30));
-        var later = Read("2 days, 20 hours", Epoch.AddHours(1));
+        var earlier = Read(Epoch.AddMinutes(30), TimeSpan.FromHours(51.5), 60);
+        var later = Read(Epoch.AddHours(1), TimeSpan.FromHours(68.5), 60);
         await restarted.RecordQuotaHistoryAsync(earlier);
         await restarted.RecordQuotaHistoryAsync(later);
         var same = (await restarted.ReadQuotaCyclesAsync(later.SeenAtUtc)).Single();
         check(same is { Samples: 3, FirstResetPrecisionMinutes: 1440, EndedEarly: false, ClosedAtUtc: null } &&
             same.CycleResetUtc == coarse.Reading.Windows[0].ResetsAtUtc &&
             same.LastSeenUtc == later.SeenAtUtc, "after reopening, finer estimates on either side keep the original daily-precision cycle");
-        var next = Read("4 days, 3 hours", Epoch.AddMinutes(90));
+        var next = Read(Epoch.AddMinutes(90), TimeSpan.FromHours(99.5), 60);
+        var exact = AntigravityUsageTests.Reading(Epoch).Windows[1] with
+        {
+            ResetsAtUtc = coarse.Reading.Windows[0].ResetsAtUtc!.Value.AddHours(3)
+        };
+        await restarted.RecordQuotaHistoryAsync(new(new(QuotaProvider.Antigravity, [exact]), Epoch.AddMinutes(85), false));
+        check((await restarted.ReadQuotaCyclesAsync(Epoch.AddMinutes(85))).Single() is { Samples: 4, ClosedAtUtc: null },
+            "the CLI weekly bucket continues the same stored cycle by row ID and the old estimate tolerance");
         await restarted.RecordQuotaHistoryAsync(next);
         var rows = await restarted.ReadQuotaCyclesAsync(next.SeenAtUtc);
-        check(rows.Count == 2 && rows[0] is { EndedEarly: true, Samples: 3 } &&
+        check(rows.Count == 2 && rows[0] is { EndedEarly: true, Samples: 4 } &&
             rows[1] is { FirstResetPrecisionMinutes: 60, Samples: 1, ClosedAtUtc: null },
             "an advance beyond both precision margins still closes the earlier cycle");
     }
@@ -203,24 +208,21 @@ internal static class QuotaHistoryTests
 
         var client = new Client();
         var gemini = new GeminiReader();
-        var antigravity = new AntigravityUsageTests.Reader
-        {
-            Page = AntigravityUsageTests.Valid(AntigravityUsageTests.Text.Replace("2 days, 3 hours", "2 days", StringComparison.Ordinal))
-        };
         var sink = new Sink();
         DateTimeOffset now = GeminiUsagePageTests.Now;
-        using var monitor = new AccountQuotaMonitor(AccountQuotaMonitor.CreateSources(client, store, gemini, true, antigravity, true),
+        using var monitor = new AccountQuotaMonitor(AccountQuotaMonitor.CreateSources(client, store, gemini, true),
             store, () => now, zone: TimeZoneInfo.Utc, historyRecorder: sink);
         sink.OnRecord = sample => check(monitor.Snapshot().Single(s => s.Provider == sample.Reading.Provider).CheckedAtUtc == sample.SeenAtUtc,
             "recording sees the committed live state");
         foreach (var provider in QuotaProviders.All)
             await monitor.RefreshSourceIfDueAsync(provider);
         check(sink.Samples.Select(sample => sample.Reading.Provider).SequenceEqual(QuotaHistory.Providers),
-            "one live success per target, including both non-observational web sources");
+            "one live success per target, including both non-observational sources");
         var ag = sink.Samples.Single(sample => sample.Reading.Provider == QuotaProvider.Antigravity);
-        check(ag.ResetPrecisionFor(AntigravityUsagePage.WeeklyId) == 1440 &&
-            ag.ResetPrecisionFor(AntigravityUsagePage.FiveHourId) == 1,
-            "parser precision survives the monitor independently for both windows");
+        check(ag.Reading.Windows.Select(window => window.Id).SequenceEqual(
+                [AntigravityUsageCli.FiveHourId, AntigravityUsageCli.WeeklyId]) && !ag.ApproximateReset &&
+            ag.Reading.Windows.All(window => ag.ResetPrecisionFor(window.Id) is null),
+            "the recorder keeps both stable Antigravity row IDs without approximate metadata");
 
         client.Fail = true;
         await monitor.RefreshSourceIfDueAsync(QuotaProvider.Codex);
@@ -326,7 +328,7 @@ internal static class QuotaHistoryTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }
             if (Fail) throw new IOException("synthetic query failure");
-            return new(provider, [Window]);
+            return provider == QuotaProvider.Antigravity ? AntigravityUsageTests.Reading(Epoch) : new(provider, [Window]);
         }
     }
 

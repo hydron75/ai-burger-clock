@@ -19,7 +19,7 @@ internal static class QuotaNames
     // Default CLI route. Gemini web activation
     // is separate and deliberately does not change the enum or wire identity.
     public static bool HasCliRoute(QuotaProvider provider) =>
-        provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai;
+        provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai or QuotaProvider.Antigravity;
     public const string GeminiUnavailableText = "조회 안 함 · Antigravity 정책에 따라 자동 조회하지 않음";
 
     public static string For(QuotaProvider provider) => provider switch

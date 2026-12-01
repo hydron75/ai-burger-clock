@@ -14,6 +14,7 @@ internal static class MacCliPaths
             QuotaProvider.Codex => "codex",
             QuotaProvider.Claude => "claude",
             QuotaProvider.Xai => "grok",
+            QuotaProvider.Antigravity => "agy",
             _ => throw new ArgumentOutOfRangeException(nameof(provider))
         };
         var directories = pathEntries.Concat(provider == QuotaProvider.Xai

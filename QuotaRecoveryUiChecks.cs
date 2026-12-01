@@ -393,6 +393,7 @@ internal static class QuotaRecoveryUiChecks
             cancellationToken.ThrowIfCancellationRequested();
             if (response.Block) await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
             if (response.Fail) throw new IOException("Synthetic quota recovery smoke failure");
+            if (provider == QuotaProvider.Antigravity) return AntigravityUsageTests.Reading(clock());
             return new(provider,
             [
                 new("session", "5시간", response.Used, clock().AddHours(2), response.SessionMinutes),

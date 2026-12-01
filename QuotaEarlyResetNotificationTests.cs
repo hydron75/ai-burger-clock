@@ -3,6 +3,10 @@ namespace AiBurgerClock;
 // Every identity, label, percentage and timestamp here is synthetic, never account output.
 internal static class QuotaEarlyResetNotificationTests
 {
+    // Eligibility is deliberately independent of whether a source uses a CLI.
+    internal static bool IsEligible(QuotaProvider provider) =>
+        provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai;
+
     internal static int Run()
     {
         int count = 0;
@@ -32,7 +36,7 @@ internal static class QuotaEarlyResetNotificationTests
             var engine = new QuotaEarlyResetNotifications();
             QuotaWindow before = Row(oldUsed, minutes, id) with { ResetsAtUtc = oldReset ?? now.AddHours(2) };
             QuotaWindow after = Changed(used, minutes, id) with { ResetsAtUtc = reset ?? now.AddHours(4) };
-            bool eligible = QuotaNames.HasCliRoute(provider);
+            bool eligible = IsEligible(provider);
             Check(engine.Observe(For(provider, 1, now, before), true, eligible) is null, "threshold seed " + provider + "/" + id);
             return engine.Observe(For(provider, 2, now + (gap ?? TimeSpan.FromHours(1)), after), true, eligible);
         }
@@ -58,7 +62,7 @@ internal static class QuotaEarlyResetNotificationTests
         {
             string name = provider + "/" + id;
             QuotaEarlyResetAlert? alert = Transition(provider, minutes, id);
-            if (!QuotaNames.HasCliRoute(provider))
+            if (!IsEligible(provider))
             {
                 Check(alert is null, name + " disabled Provider cannot emit early-reset alerts");
                 Check(Transition(provider, minutes, id, oldUsed: 100, used: 0) is null,
@@ -142,15 +146,15 @@ internal static class QuotaEarlyResetNotificationTests
         var independent = new QuotaEarlyResetNotifications();
         foreach (QuotaProvider provider in QuotaProviders.Boxes)
         {
-            Check(independent.Observe(For(provider, 1, now, Row()), true, QuotaNames.HasCliRoute(provider)) is null,
+            Check(independent.Observe(For(provider, 1, now, Row()), true, IsEligible(provider)) is null,
                 "independent Provider baseline " + provider);
             Check(independent.Recent(provider) is null, "no history before confirmed comparison " + provider);
         }
         foreach (QuotaProvider provider in QuotaProviders.Boxes)
         {
             QuotaEarlyResetAlert? alert = independent.Observe(For(provider, 2, now.AddHours(1), Changed()), true,
-                QuotaNames.HasCliRoute(provider));
-            Check(!QuotaNames.HasCliRoute(provider)
+                IsEligible(provider));
+            Check(!IsEligible(provider)
                 ? alert is null && independent.Recent(provider) is null
                 : alert?.Provider == provider && independent.Recent(provider) == alert, "separate latest history or disabled Provider " + provider);
         }
@@ -355,9 +359,9 @@ internal static class QuotaEarlyResetNotificationTests
         {
             QuotaObservation cached = Cached(provider);
             var startup = new QuotaEarlyResetNotifications();
-            bool eligible = QuotaNames.HasCliRoute(provider);
+            bool eligible = IsEligible(provider);
             QuotaEarlyResetEvaluation detected = startup.Evaluate(cached, true, eligible);
-            if (!QuotaNames.HasCliRoute(provider))
+            if (!IsEligible(provider))
             {
                 Check(detected.Alert is null && startup.Recent(provider) is null,
                     "Disabled Gemini cache cannot seed an alert or session history");

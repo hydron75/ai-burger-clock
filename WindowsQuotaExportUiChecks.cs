@@ -9,7 +9,8 @@ internal static class WindowsQuotaExportUiChecks
     private sealed class Client(WindowsQuotaExportChecks.Clock time) : IAccountQuotaClient
     {
         public Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken) =>
-            Task.FromResult(WindowsQuotaExportChecks.Readings(time.GetUtcNow()).Single(s => s.Provider == provider).Reading!);
+            Task.FromResult(provider == QuotaProvider.Antigravity ? AntigravityUsageTests.Reading(time.GetUtcNow()) :
+                WindowsQuotaExportChecks.Readings(time.GetUtcNow()).Single(s => s.Provider == provider).Reading!);
     }
 
     internal static async Task RunAsync(string? reportDirectory)

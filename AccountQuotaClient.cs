@@ -12,7 +12,8 @@ internal sealed partial class AccountQuotaClient(
     string? claudeExecutable = null,
     string? workingDirectory = null,
     TimeSpan? timeout = null,
-    string? grokExecutable = null) : IAccountQuotaClient
+    string? grokExecutable = null,
+    string? agyExecutable = null) : IAccountQuotaClient
 {
     internal const int MaximumOutputCharacters = 2 * 1024 * 1024;
     internal const int MaximumLineCharacters = 512 * 1024;
@@ -45,7 +46,7 @@ internal sealed partial class AccountQuotaClient(
         {
             if (!process.Start()) throw new QuotaReadException(QuotaFailureKind.Unreachable, "cli.start-failed");
             started = true;
-            stderr = DrainErrorAsync(process.StandardError, deadline.Token);
+            stderr = DrainErrorAsync(process.StandardError, deadline.Token, provider == QuotaProvider.Antigravity);
             if (provider == QuotaProvider.Claude)
             {
                 process.StandardInput.Close();
@@ -56,6 +57,11 @@ internal sealed partial class AccountQuotaClient(
             {
                 stdout = ReadGrokProtocolAsync(process.StandardOutput, process.StandardInput, deadline.Token);
             }
+            else if (provider == QuotaProvider.Antigravity)
+            {
+                process.StandardInput.Close();
+                stdout = ReadAntigravityProtocolAsync(process.StandardOutput, deadline.Token);
+            }
             else
             {
                 stdout = ReadCodexProtocolAsync(process.StandardOutput, process.StandardInput, deadline.Token);
@@ -64,6 +70,10 @@ internal sealed partial class AccountQuotaClient(
             // Drain both pipes at once; a stderr limit/failure must not leave stdout waiting forever.
             Task first = await Task.WhenAny(stdout, stderr).ConfigureAwait(false);
             if (first == stderr) await stderr.ConfigureAwait(false);
+            // /usage parses only after stdout closes. If it produced no usable JSON,
+            // resolve the concurrently drained authentication diagnostic first.
+            if (provider == QuotaProvider.Antigravity && stdout.IsFaulted)
+                await stderr.ConfigureAwait(false);
             QuotaReading reading = await stdout.ConfigureAwait(false);
             if (stderr.IsFaulted) await stderr.ConfigureAwait(false);
             if (provider == QuotaProvider.Xai) process.StandardInput.Close();
@@ -81,7 +91,7 @@ internal sealed partial class AccountQuotaClient(
             throw new QuotaReadException(QuotaFailureKind.Timeout, "timeout");
         }
         catch (QuotaReadException error) when (error.Failure.Kind != QuotaFailureKind.LoginRequired &&
-            started && process.HasExited && process.ExitCode != 0)
+            provider != QuotaProvider.Antigravity && started && process.HasExited && process.ExitCode != 0)
         {
             throw new QuotaReadException(QuotaFailureKind.Rejected, "cli.exit-nonzero");
         }
@@ -120,6 +130,7 @@ internal sealed partial class AccountQuotaClient(
         QuotaProvider.Codex => codexExecutable ?? FindExecutable(provider),
         QuotaProvider.Claude => claudeExecutable ?? FindExecutable(provider),
         QuotaProvider.Xai => grokExecutable ?? FindExecutable(provider),
+        QuotaProvider.Antigravity => agyExecutable ?? FindExecutable(provider),
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 
@@ -187,6 +198,11 @@ internal sealed partial class AccountQuotaClient(
             start.Environment.Remove("GROK_LOG_FILE");
             start.Environment.Remove("GROK_DEBUG_LOG");
             start.Environment["RUST_LOG"] = "off";
+        }
+        else if (provider == QuotaProvider.Antigravity)
+        {
+            foreach (string argument in new[] { "-p", "/usage", "--output-format", "json", "--print-timeout", "20s" })
+                start.ArgumentList.Add(argument);
         }
         else throw new ArgumentOutOfRangeException(nameof(provider));
         PrepareMacPath(start, provider);
@@ -353,15 +369,17 @@ internal sealed partial class AccountQuotaClient(
         if (remaining.Length > 0) yield return remaining;
     }
 
-    internal static async Task DrainErrorAsync(TextReader reader, CancellationToken token)
+    internal static async Task DrainErrorAsync(TextReader reader, CancellationToken token, bool checkAntigravityAuth = false)
     {
         var buffer = new char[4096];
         int total = 0;
+        string authTail = "";
         int read;
         while ((read = await reader.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
         {
             total += read;
             if (total > MaximumOutputCharacters) throw new QuotaReadException(QuotaFailureKind.FormatChanged, "cli.too-large");
+            if (checkAntigravityAuth) authTail = CheckAntigravityAuthentication(authTail, buffer, read);
         }
         // Intentionally do not retain or log stderr: it can contain private paths or account details.
     }
@@ -426,8 +444,15 @@ internal sealed partial class AccountQuotaClient(
         }
         if (provider == QuotaProvider.Xai)
             candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".grok", "bin", name));
+        if (provider == QuotaProvider.Antigravity)
+            candidates.Add(Path.Combine(local, "agy", "bin", name));
         foreach (string candidate in candidates)
-            if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+        {
+            if (Path.IsPathFullyQualified(candidate) &&
+                !string.Equals(Path.GetDirectoryName(Path.GetFullPath(candidate))?.TrimEnd(Path.DirectorySeparatorChar),
+                    current, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                return Path.GetFullPath(candidate);
+        }
         throw new FileNotFoundException(CliName(provider) +
             " 공식 CLI가 필요합니다. 설치 및 본인 계정 로그인을 먼저 완료하세요.");
     }
@@ -437,6 +462,7 @@ internal sealed partial class AccountQuotaClient(
         QuotaProvider.Codex => "Codex",
         QuotaProvider.Claude => "Claude",
         QuotaProvider.Xai => "grok",
+        QuotaProvider.Antigravity => "agy",
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 }

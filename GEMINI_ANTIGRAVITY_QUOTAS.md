@@ -1,6 +1,13 @@
 # Gemini / Antigravity 한도 — #30 구현·2.3.0 배포 기록
 
-**현재 반영 상태(2026-11-21)** — Windows 2.9.6과 Mac 0.9.6에 사용자 로그인으로 Gemini 앱 웹 사용량을 읽는 기능을 배포했습니다. Antigravity `agy` 자동 조회 중단은 유지합니다.
+## 2026-12-01 결정 — Antigravity CLI 조회 재개
+
+- 2026-12-01 확인한 추가 약관 §6은 수정하지 않은 공식 도구의 지원 인터페이스에 CLI headless 모드를 포함한다. §6 위반에 따른 정지는 Antigravity 이용에 한정되며 이의 제기 경로가 있다. 같은 날 FAQ에는 소비자 요금제의 제3자 앱 래핑 제한 문구가 남아 있었다. [추가 약관 §6](https://antigravity.google/terms) · [FAQ](https://antigravity.google/docs/faq.md)
+- P5는 수정하지 않은 `agy -p /usage --output-format json --print-timeout 20s`로 Antigravity의 Gemini Models 5시간·주간 한도를 조회한다. Mac의 agy 1.5.20에서 성공, 턴 0, 토큰 계수 0을 사용자 확인했다. 앱은 이 조건을 검증하고 CLI가 준 정확한 초기화 시각을 사용한다. Gemini 앱의 웹 조회는 독립된 경로다. [공식 headless 안내](https://antigravity.google/docs/cli/headless.md) · [공식 /usage 명령](https://antigravity.google/docs/cli/commands/usage.md)
+- 로그인 필요 판정은 headless 문서의 stderr `authentication required`와 이전 구현(`8a6eba2^`)의 명시적 인증 문구를 사용한다. 실제 로그아웃은 실행하지 않았으며 Windows의 Codex 안 1회 확인은 시간 제한으로 응답 구조가 미확인이다. [Headless 인증 안내](https://antigravity.google/docs/cli/headless.md)
+- 아래에 있는 자동 조회 중단과 주간 감시 기록은 각 확인 날짜의 결정이다. P5는 웹 경로를 교체하며 기존 Antigravity 행 ID와 모바일 송신 v3을 유지한다.
+
+**반영 기록(2026-11-21)** — Windows 2.9.6과 Mac 0.9.6에 사용자 로그인으로 Gemini 앱 웹 사용량을 읽는 기능을 배포했습니다. Antigravity `agy` 자동 조회 중단은 유지합니다.
 
 - **Windows 사용자 확인** — 숨김 실행 뒤 로그인 창 표시, 로그인 후 자동 닫힘과 조회 활성화, 브라우저와 표시값 일치, 끄기·다시 켜기, 재시작 후 조회 유지, 로그아웃 후 재로그인 요구가 정상입니다. 조회 중 포커스 유지와 작업표시줄·Alt+Tab 비노출, 예약 자동 갱신은 Windows 2.9.5에서 확인했습니다. [Windows 배포·확인 기록](MAINTENANCE_2_9_6.md)
 - **Mac 사용자 확인** — 배포된 0.9.6에서 Gemini 앱 로그인과 사용량 조회가 정상입니다. [Mac 배포 기록](MACOS_PORT.md#83-096-gemini-앱-사용량웹-페이지-읽기)
