@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
+
 **Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](MAINTENANCE_2_14_2.md)
 
 **Windows 2.14.1 기준**으로 `AccountQuotaModels.cs`와 `QuotaPanelModel.cs`가 Windows·Mac 한도 화면에 Antigravity를 xAI보다 먼저 표시합니다. `WindowsQuotaExportSnapshot.cs`는 별도 v3 송신 순서를 사용합니다. `QuotaToolTipUiChecks.cs`는 유휴 Esc 판정에서 해당 한도 팝업의 필터를 직접 확인합니다. [2.14.1 배포 기록](MAINTENANCE_2_14_1.md)
@@ -9,8 +11,6 @@
 **Windows 2.13.0 기준**으로 `AccountQuotaMonitor.Auth.cs`는 Claude·Codex의 로그인 확인을 한도 조회와 별도 루프에서 실행합니다. Gemini 앱·Antigravity는 마지막 실시간 조회를 근거로 상태를 정하고, `QuotaPanelModel.cs`가 상세 표시를 공통으로 만듭니다. [2.13.0 배포 기록](MAINTENANCE_2_13_0.md)
 
 **Windows 2.12.0 기준**으로 `QuotaSources.cs`는 xAI·Gemini 앱·Antigravity에 30분 고정 주기를, Codex·Claude에 사용량 기반 주기를 적용합니다. Windows 트레이 호스트만 한도 주기 기록기를 주입합니다. `QuotaHistory.cs`는 주기 판정과 CSV 형식을, `UsageStore.QuotaHistory.cs`는 SQLite 저장·조회·보관을 담당합니다. [2.12.0 배포 기록](MAINTENANCE_2_12_0.md)
-
-**P5 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 CLI의 headless `agy /usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고, [QuotaPanelModel.cs](QuotaPanelModel.cs)는 독립된 Antigravity 박스를 구성합니다. 이전 웹 조회 방식은 [2.11.0 배포 기록](MAINTENANCE_2_11_0.md)에 남아 있습니다.
 
 **Windows 2.10.0 기준**으로 `QuotaSources.cs`가 조회원별 주기·특성·표시 정책을 묶고, `AccountQuotaMonitor.cs`가 공통 실행 루프를 담당합니다. `QuotaCacheAdapter.cs`가 조회원별 캐시를 다룹니다. P0 검사에서 기존 조회·표시·송신 동작을 확인합니다. [2.10.0 배포 기록](MAINTENANCE_2_10_0.md)
 

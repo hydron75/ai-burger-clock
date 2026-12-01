@@ -1,5 +1,10 @@
 # 다음 개선 항목
 
+## Windows 2.15.0에 반영 · P5 Antigravity 공식 CLI
+
+- #229·#230의 공식 `agy` headless `/usage` 조회를 배포했습니다. 이전 웹 캐시는 보존하고 CLI 전용 캐시는 별도로 저장합니다. Gemini 웹과 분리했고 한도 기록 행 ID와 송신 v3는 유지합니다.
+- #231·#232 병합 뒤 main에서 게시한 단일 EXE 자체 검사 293,110건과 고정 after smoke 1,233건이 통과했습니다. 외부 배포와 운영 확인은 배포 기록을 참고합니다. [Windows 2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
+
 ## Windows 2.14.2에 반영 · Google AI 상태 표시와 내장 PDB
 
 - #223·#224의 Google AI 공식 상태 표시와 상세 범위를 배포하고 사이트 v22에 반영했습니다. 상태 사유의 Gemini와 한도 박스 이름은 유지했습니다.
@@ -39,10 +44,11 @@
 
 - `SW_HIDE`로 시작한 뒤 상태 창·통계 창·모바일 송신 창 중 하나가 처음 표시되는 경우를 재현한다. 각 창의 네이티브 표시 여부를 확인하고 필요한 경우 다시 표시하는 방안을 검토한다. Gemini 로그인 창에서 확인한 재현 조건과 보정은 [Windows 2.9.6 기록](MAINTENANCE_2_9_6.md)을 참고한다.
 
-## 보류: Antigravity 구독 한도 재개 · 주간 공개 조사
+## Antigravity·Gemini 앱 한도 주간 공개 조사
 
-- 조사 기준 **2026-11-16 KST** · 기록 **2026-11-17 KST**. **Gemini(Antigravity) 구독 한도 자동 조회 중단을 유지한다.** [FAQ](https://antigravity.google/docs/faq.md)·[약관 §6](https://antigravity.google/terms)의 제3자 앱 agy 래핑 제한에 읽기 전용 예외는 확인되지 않았다. 공식 독립 구독 quota API도 찾지 못했으며 Gemini API·AI Studio 프로젝트 한도나 AI credits로 대체하지 않는다.
-- 공식 **ACP 사용자 정의 클라이언트**와 **statusLine quota 출력**은 존재하지만, 한도 전용 정기 조회 클라이언트·외부 앱 전달의 **허용 범위는 미확인**이다. 필요한 전체 모델 그룹·5시간/주간 창·리셋·신선도 계약과 사용 허용을 함께 확인한 뒤, 구현·조회 재개는 메인에서 별도 결정한다.
+- 조사 기준 **2026-11-16 KST** · 기록 **2026-11-17 KST**. **당시 Gemini(Antigravity) 구독 한도 자동 조회를 중단했다.** [FAQ](https://antigravity.google/docs/faq.md)·[약관 §6](https://antigravity.google/terms)의 제3자 앱 agy 래핑 제한에 읽기 전용 예외는 확인되지 않았다. 공식 독립 구독 quota API도 찾지 못했으며 Gemini API·AI Studio 프로젝트 한도나 AI credits로 대체하지 않는다.
+- 2026-12-01 P5에서 공식 headless `agy /usage` 조회를 재개했습니다. FAQ와 추가 약관의 문구 차이, ACP·statusLine 경로의 허용 범위와 Gemini 앱 사용량 변화는 계속 공개 자료로 확인합니다. [P5 결정 기록](GEMINI_ANTIGRAVITY_QUOTAS.md#2026-12-01-결정--antigravity-cli-조회-재개)
+- 공식 **ACP 사용자 정의 클라이언트**와 **statusLine quota 출력**은 존재하지만, 한도 전용 정기 조회 클라이언트·외부 앱 전달의 **허용 범위는 미확인**이다. 필요한 전체 모델 그룹·5시간/주간 창·리셋·신선도 계약과 사용 허용을 함께 확인한 뒤, 해당 경로의 변경은 메인에서 별도 결정한다.
 - 주간 모니터링 `Antigravity·Gemini 앱 사용량 경로 주간 확인`(ID `antigravity`)은 **매주 월요일 10:00 KST**, 첫 예정 **2026-11-23**이다. **2026-11-21**에 기존 예약의 이름과 범위를 확장하고 **ACTIVE**를 확인했다. 이 로컬 예약을 실행하려면 PC와 Codex 앱이 실행 중이어야 한다.
 - FAQ·약관·ACP·statusLine·`/usage`·headless·Changelog·Releases·Plans와 최근 7일 공식 포럼을 읽는다. 상세 보고 조건은 **① 제3자·읽기 전용 예외 ② 공식 구독 한도 계약·내보내기·외부 전달 허용 ③ 직원 신분 확인 답변의 명확한 허용/금지 ④ quota 제거·지원 제한 강화**다. 일반 오류/UI·context/세션 토큰·단순 버전·커뮤니티 의견만으로는 해당 변화로 보지 않는다.
 - Gemini 앱의 상세 보고 조건으로 **⑤ 공식 API·내보내기·위젯 등 독립 조회 경로 ⑥ 공식 도움말의 5시간·주간 창과 요금제별 구성 변경 ⑦ 약관·robots.txt·Gemini 앱 전용 고지의 자동 접근 관련 변경 ⑧ 사용량 페이지 주소·구성 공식 공지**를 추가했다. 공개 자료만 읽으며 실제 사용량 페이지의 구조 변화는 앱의 `형식 변경` 표시로 감지한다.
