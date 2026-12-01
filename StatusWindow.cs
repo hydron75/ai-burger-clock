@@ -221,6 +221,7 @@ internal sealed class StatusWindow : Form
     public void UpdateProviders(IReadOnlyList<ProviderStatus> states, ScheduleSnapshot schedule, bool refreshing,
         DateTimeOffset? nextRefreshUtc, string storageError = "")
     {
+        bool hasAiStudio = states.Any(state => state.Provider == ProviderKind.Gemini && state.GoogleSources is not null);
         foreach (var card in StatusPanelModel.Cards(states, schedule.State))
         {
             var row = rows[card.Provider];
@@ -235,7 +236,7 @@ internal sealed class StatusWindow : Form
             // Only layout differs: put the shared check caption on its own visible line.
             row.Official.Text = card.Official.Replace(" · 마지막 확인 ", "\n마지막 확인 ", StringComparison.Ordinal);
             row.Reason.Text = card.Reason;
-            statusDetails.Update(card.Provider, card.Detail);
+            statusDetails.Update(card.Provider, card.Detail, hasAiStudio && card.Provider == ProviderKind.Gemini);
         }
         statusCaption = StatusPanelModel.CheckedCaption(states, refreshing, nextRefreshUtc);
         refreshButton.Enabled = !refreshing;

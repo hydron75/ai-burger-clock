@@ -8,6 +8,9 @@ internal sealed class QuotaDetailPopup : Form
     private int measuredAreaWidth;
     private int measuredAreaHeight;
     private Size measuredSize;
+    private LinkLabel? aiStudioLink;
+    private Action? openAiStudioLink;
+    private int footerHeight;
     internal Point AnchorPoint { get; private set; }
     internal Size ContentSize { get; private set; }
     protected override bool ShowWithoutActivation => true;
@@ -32,7 +35,8 @@ internal sealed class QuotaDetailPopup : Form
         Scroll += (_, _) => Invalidate();
     }
 
-    internal bool CanInteractAt(Point point) => Visible && VerticalScroll.Visible && Bounds.Contains(point);
+    internal bool HasInteractiveArea => VerticalScroll.Visible || openAiStudioLink is not null;
+    internal bool CanInteractAt(Point point) => Visible && HasInteractiveArea && Bounds.Contains(point);
 
     internal static Rectangle Place(Point pointer, Size size, Rectangle area, int dpi)
     {
@@ -48,15 +52,30 @@ internal sealed class QuotaDetailPopup : Form
         return new Rectangle(new Point(x, y), size);
     }
 
-    internal void Display(Form owner, string text, Point pointer, int dpi)
+    internal void Display(Form owner, string text, Point pointer, int dpi, Action? openAiStudio = null)
     {
         var area = Screen.FromPoint(pointer).WorkingArea;
-        bool changed = DetailText != text || detailDpi != dpi;
+        bool changed = DetailText != text || detailDpi != dpi || (openAiStudioLink is null) != (openAiStudio is null);
+        openAiStudioLink = openAiStudio;
+        if (openAiStudio is not null && aiStudioLink is null)
+        {
+            aiStudioLink = new LinkLabel
+            {
+                Text = "AI Studio 공식 상태 페이지 열기",
+                AccessibleDescription = ProviderStatusPages.AiStudio.AbsoluteUri,
+                AutoSize = true,
+                BackColor = Color.White
+            };
+            aiStudioLink.LinkClicked += (_, _) => openAiStudioLink?.Invoke();
+            Controls.Add(aiStudioLink);
+        }
+        if (aiStudioLink is not null) aiStudioLink.Visible = openAiStudio is not null;
+        footerHeight = openAiStudio is null ? 0 : Math.Max(aiStudioLink!.PreferredHeight + 6, (int)Math.Round(26 * dpi / 96.0));
         bool layoutChanged = changed || measuredAreaWidth != area.Width || measuredAreaHeight != area.Height || measuredSize.IsEmpty;
         if (layoutChanged)
         {
             using var graphics = owner.CreateGraphics();
-            measuredSize = AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width);
+            measuredSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width));
             measuredAreaWidth = area.Width;
             measuredAreaHeight = area.Height;
             // A first long detail needs native scrollbar metrics before remeasuring its client width.
@@ -71,24 +90,29 @@ internal sealed class QuotaDetailPopup : Form
                 AutoScrollMinSize = new Size(0, measuredSize.Height);
                 PerformLayout();
                 // The native vertical scrollbar reduces the text area but not the popup's fixed outer width.
-                ContentSize = AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width, ClientSize.Width);
+                ContentSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width, ClientSize.Width));
                 measuredSize = new Size(measuredSize.Width, ContentSize.Height);
                 AutoScrollMinSize = new Size(0, ContentSize.Height);
             }
         }
         DetailText = text;
         detailDpi = dpi;
-        AccessibleDescription = text;
+        AccessibleDescription = openAiStudio is null ? text : text + "\n" + ProviderStatusPages.AiStudio.AbsoluteUri;
         AnchorPoint = pointer;
         Bounds = Place(pointer, measuredSize, area, dpi);
+        if (aiStudioLink is not null && openAiStudio is not null)
+            aiStudioLink.Location = new Point((int)Math.Round(8 * dpi / 96.0),
+                AutoScrollPosition.Y + ContentSize.Height - footerHeight);
         if (layoutChanged) Invalidate();
         if (!Visible) Show(owner);
     }
 
+    private Size WithFooter(Size textSize) => new(textSize.Width, textSize.Height + footerHeight);
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        var content = new Rectangle(0, AutoScrollPosition.Y, ClientSize.Width, ContentSize.Height);
+        var content = new Rectangle(0, AutoScrollPosition.Y, ClientSize.Width, Math.Max(0, ContentSize.Height - footerHeight));
         AccountQuotaView.DrawDetail(e.Graphics, content, DetailText, detailDpi);
         using var border = new Pen(Color.FromArgb(200, 200, 200));
         e.Graphics.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
@@ -97,8 +121,17 @@ internal sealed class QuotaDetailPopup : Form
     protected override void WndProc(ref Message message)
     {
         // Like a native tooltip, the popup must not intercept hover/clicks on the quota card below it.
-        // Only a very long popup accepts pointer input, to make its scrollbar/wheel usable without activation.
-        if (message.Msg == 0x0084 && !VerticalScroll.Visible) { message.Result = new IntPtr(-1); return; } // WM_NCHITTEST / HTTRANSPARENT
+        // Scrollbars and the status link accept input without activating the popup.
+        if (message.Msg == 0x0084 && !VerticalScroll.Visible)
+        {
+            long packed = message.LParam.ToInt64();
+            var point = PointToClient(new Point(unchecked((short)packed), unchecked((short)(packed >> 16))));
+            if (openAiStudioLink is null || aiStudioLink is null || !aiStudioLink.Bounds.Contains(point))
+            {
+                message.Result = new IntPtr(-1); // HTTRANSPARENT
+                return;
+            }
+        }
         base.WndProc(ref message);
     }
 }

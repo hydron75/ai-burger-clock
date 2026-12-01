@@ -30,6 +30,7 @@ internal sealed record ProviderStatus(
     public string UncertainIncidentTitle { get; init; } = "";
     public DateTimeOffset? LastKnownStatusUtc { get; init; }
     public XaiStatusNotice? XaiNotice { get; init; }
+    public GoogleStatusSources? GoogleSources { get; init; }
     // Historical tracking only, separate from the current visible incident and its failures.
     public string PendingXaiIncidentIds { get; init; } = "";
     public IReadOnlyList<XaiMissingIncident> XaiMissingIncidents { get; init; } = Array.Empty<XaiMissingIncident>();

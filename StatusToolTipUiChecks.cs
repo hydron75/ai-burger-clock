@@ -108,6 +108,30 @@ internal static class StatusToolTipUiChecks
                 pointer = new Point(host.Left - 100, host.Top - 100);
                 controller.CheckPointer(pointer);
             }
+            const ProviderKind google = ProviderKind.Gemini;
+            var googleCard = panels[(int)google];
+            host.ScrollControlIntoView(googleCard);
+            states[(int)google] = AiStudioStatusPage.Combine(states[(int)google],
+                new(OfficialStatus.Degraded, "합성 API 성능 저하"), now);
+            host.UpdateProviders(states, AgentSchedule.GetSnapshot(now), false, now.AddMinutes(5));
+            pointer = googleCard.PointToScreen(new Point(4, 4));
+            int studioOpened = 0;
+            controller.AiStudioLinkRequested += () => studioOpened++;
+            controller.Show(google, pointer);
+            var studioLink = controller.Popup.Controls.OfType<LinkLabel>().Single();
+            controller.Popup.ScrollControlIntoView(studioLink);
+            var studioPoint = studioLink.PointToScreen(new Point(2, 2));
+            controller.CheckPointer(studioPoint);
+            check(studioLink.Visible && controller.Popup.Visible && host.Visible &&
+                controller.Popup.CanInteractAt(studioPoint) &&
+                studioLink.AccessibleDescription == ProviderStatusPages.AiStudio.AbsoluteUri,
+                "The AI Studio detail offers a reachable non-activating fixed link");
+            typeof(LinkLabel).GetMethod("OnLinkClicked", flags)!.Invoke(studioLink,
+                [new LinkLabelLinkClickedEventArgs(studioLink.Links[0])]);
+            check(studioOpened == 1 && opened.Count == 4,
+                "The detail link does not use the Workspace card click route");
+            controller.Hide();
+
             var target = panels[0];
             host.ScrollControlIntoView(target);
             pointer = target.PointToScreen(new Point(4, 4));

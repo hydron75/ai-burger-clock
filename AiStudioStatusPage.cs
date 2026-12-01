@@ -1,0 +1,169 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AiBurgerClock;
+
+internal interface IAiStudioStatusReader
+{
+    Task<AiStudioPageText?> ReadAsync(CancellationToken cancellationToken);
+}
+
+internal sealed record AiStudioComponentText(string Name, string Today);
+internal sealed record AiStudioIncidentText(string Title, string LatestUpdate);
+internal sealed record AiStudioPageText(string Language, string Tier, string Banner,
+    AiStudioComponentText[] Components, AiStudioIncidentText[] Incidents);
+
+internal sealed record AiStudioAssessment(OfficialStatus Status, string Reason, string IncidentTitle = "");
+internal sealed record GoogleStatusSources(OfficialStatus WorkspaceStatus, string WorkspaceReason,
+    OfficialStatus StudioStatus, string StudioReason, DateTimeOffset? StudioCheckedAtUtc);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(AiStudioPageText))]
+internal sealed partial class AiStudioStatusJson : JsonSerializerContext;
+
+internal static class AiStudioStatusPage
+{
+    internal const int MaximumCharacters = 64 * 1024;
+    internal const string OperationalBanner = "All Systems Operational";
+    private static readonly string[] ComponentNames = ["API", "Multimodal Live API", "Google AI Studio"];
+
+    // Read the rendered dashboard only. Never change the tier, open a dialog, or fetch network resources here.
+    internal const string ReadScript = """
+        (() => {
+            const by = (root, query) => {
+                const nodes = root.querySelectorAll(query);
+                return nodes.length === 1 ? nodes[0] : null;
+            };
+            const text = node => (node?.innerText ?? '').trim();
+            const panel = by(document, '.status-page-container');
+            if (!panel || !document.body.innerText.includes('Google AI Studio and the Gemini API Status')) return null;
+            const tier = by(panel, '[data-testid=tier-filter-all][aria-selected=true]');
+            const banner = by(panel, '.status-content');
+            const history = by(panel, '.daily-log-container');
+            if (!tier || !banner || !history || text(by(history, 'h3')) !== 'Past Incidents') return null;
+            const components = [...panel.querySelectorAll('[data-testid=service-name]')].map(label => {
+                const board = by(label.parentElement, 'ms-status-dashboard');
+                if (!board || !text(board).split(/\r?\n/).includes('Today')) return null;
+                const days = board.querySelectorAll('.timeline-grid > ms-status-dashboard-day');
+                const today = days.length ? by(days[days.length - 1], '.timeline-day') : null;
+                if (!today || today.getClientRects().length === 0) return null;
+                const explicit = [text(today), today.getAttribute('aria-label'), today.getAttribute('title')]
+                    .find(wording => wording?.trim());
+                // The observed healthy cell has no wording and no marker, only these two layout classes.
+                const unmarked = today.classList.length === 2 && today.classList.contains('xap-inline-dialog') &&
+                    today.classList.contains('timeline-day') && today.childElementCount === 0 &&
+                    today.getAttribute('data-disabled') === 'false';
+                return { name: text(label), today: explicit?.trim() ?? (unmarked ? '' : null) };
+            });
+            if (components.length !== 3 || components.some(component => !component || component.today === null)) return null;
+            const logs = [...history.querySelectorAll('ms-status-daily-log .daily-log')];
+            const historyText = text(history);
+            if (logs.length > 180 || (logs.length === 0 &&
+                !['Past Incidents', 'Past Incidents\nNo incidents reported.'].includes(historyText))) return null;
+            const latestByTitle = new Map();
+            for (const log of logs) {
+                const title = text(by(log, '.incident-title'));
+                const updates = log.querySelectorAll('.incident-event .incident-update-status');
+                const latestUpdate = text(updates[0]);
+                if (!title || title.length > 240 || !latestUpdate) return null;
+                // Days and their updates are newest first. An incident can be repeated under older days.
+                if (!latestByTitle.has(title)) latestByTitle.set(title, { title, latestUpdate });
+            }
+            return { language: document.documentElement.lang, tier: text(tier), banner: text(banner), components,
+                incidents: [...latestByTitle.values()] };
+        })()
+        """;
+
+    internal static bool IsSource(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && ProviderStatusPages.AiStudio.Equals(uri) &&
+        uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
+
+    internal static AiStudioPageText? Decode(string json)
+    {
+        if (json.Length > MaximumCharacters) return null;
+        try { return JsonSerializer.Deserialize(json, AiStudioStatusJson.Default.AiStudioPageText); }
+        catch (JsonException) { return null; }
+    }
+
+    internal static AiStudioAssessment Unavailable(string reason = "응답 수신 실패") =>
+        new(OfficialStatus.Unknown, reason);
+
+    internal static AiStudioAssessment Parse(AiStudioPageText? page)
+    {
+        if (page is null) return Unavailable();
+        var unknown = Unavailable("페이지 문구 또는 구조 미확인");
+        if (page.Language is not { } language ||
+            !(language.Equals("en", StringComparison.OrdinalIgnoreCase) || language.StartsWith("en-", StringComparison.OrdinalIgnoreCase)) ||
+            page.Tier != "All Tiers" || page.Components is not { Length: 3 } || page.Incidents is null ||
+            page.Components.Any(component => component is null) ||
+            !page.Components.Select(component => component.Name).Order(StringComparer.Ordinal)
+                .SequenceEqual(ComponentNames.Order(StringComparer.Ordinal))) return unknown;
+
+        var banner = page.Banner switch
+        {
+            OperationalBanner => OfficialStatus.Operational,
+            "We are working to resolve the issues as quickly as possible." => OfficialStatus.Degraded,
+            "Degraded Performance" => OfficialStatus.Degraded,
+            "Partial Outage" => OfficialStatus.PartialOutage,
+            "Major Outage" => OfficialStatus.MajorOutage,
+            _ => OfficialStatus.Unknown
+        };
+        if (banner == OfficialStatus.Unknown) return unknown;
+        var affected = new List<string>();
+        OfficialStatus worst = banner;
+        foreach (var component in page.Components)
+        {
+            var status = component.Today switch
+            {
+                "" or "Operational" => OfficialStatus.Operational,
+                "Degraded Performance" => OfficialStatus.Degraded,
+                "Partial Outage" => OfficialStatus.PartialOutage,
+                "Major Outage" => OfficialStatus.MajorOutage,
+                _ => OfficialStatus.Unknown
+            };
+            if (status == OfficialStatus.Unknown) return unknown;
+            if (IsIssue(status)) affected.Add(component.Name);
+            if (Severity(status) > Severity(worst)) worst = status;
+        }
+
+        string incidentTitle = "";
+        foreach (var incident in page.Incidents)
+        {
+            if (incident is not { Title.Length: > 0 and <= 240 } || string.IsNullOrWhiteSpace(incident.Title) ||
+                incident.Title.Any(char.IsControl)) return unknown;
+            if (incident.LatestUpdate is "Resolved" or "Mitigated") continue;
+            if (incident.LatestUpdate is not ("Detected" or "Identified" or "Investigating" or "Monitoring" or "Update")) return unknown;
+            if (incidentTitle.Length == 0) incidentTitle = incident.Title;
+            if (worst == OfficialStatus.Operational) worst = OfficialStatus.Degraded;
+        }
+
+        return new(worst, affected.Count > 0 ? string.Join(" · ", affected) : incidentTitle.Length > 0 ?
+            "진행 중 사건 있음" : RecommendationPolicy.OfficialLabel(worst), incidentTitle);
+    }
+
+    internal static ProviderStatus Combine(ProviderStatus workspace, AiStudioAssessment studio, DateTimeOffset? studioCheckedAtUtc)
+    {
+        bool studioWins = IsIssue(studio.Status) && Severity(studio.Status) > Severity(workspace.Status);
+        var result = studioWins ? workspace with
+        {
+            Status = studio.Status,
+            Reason = "Gemini API·AI Studio · " + RecommendationPolicy.OfficialLabel(studio.Status),
+            RelevantComponent = "Gemini API·AI Studio",
+            IncidentId = "",
+            IncidentTitle = studio.IncidentTitle,
+            UncertainIncidentId = "",
+            UncertainIncidentTitle = ""
+        } : workspace;
+        return result with { GoogleSources = new(workspace.Status, workspace.Reason, studio.Status, studio.Reason, studioCheckedAtUtc) };
+    }
+
+    private static bool IsIssue(OfficialStatus status) => Severity(status) > 0;
+
+    private static int Severity(OfficialStatus status) => status switch
+    {
+        OfficialStatus.MajorOutage => 3,
+        OfficialStatus.PartialOutage => 2,
+        OfficialStatus.Degraded => 1,
+        _ => 0
+    };
+}
