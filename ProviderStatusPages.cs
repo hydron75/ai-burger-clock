@@ -14,6 +14,8 @@ internal static class ProviderStatusPages
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     });
 
+    internal static Uri AiStudio { get; } = new("https://aistudio.google.com/status");
+
     internal static void Open(Uri uri)
     {
         using var browser = Process.Start(StartInfo(uri));

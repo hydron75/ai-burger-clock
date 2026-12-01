@@ -97,6 +97,16 @@ internal static class StatusPanelModel
             "최근 조회 시도: " + attempted,
             "마지막 확인(응답 수신): " + success
         };
+        if (status.GoogleSources is { } google)
+        {
+            string studio = google.StudioStatus == OfficialStatus.Unknown ? "확인 불가" : RecommendationPolicy.OfficialLabel(google.StudioStatus);
+            lines.Insert(3, "Gemini 앱: " + RecommendationPolicy.OfficialLabel(google.WorkspaceStatus) + " · " + google.WorkspaceReason);
+            string studioLine = "Gemini API·AI Studio: " + studio;
+            if (google.StudioReason != studio) studioLine += " · " + google.StudioReason;
+            if (google.StudioCheckedAtUtc is { } studioAt)
+                studioLine += " · 확인 " + AgentSchedule.ToKst(studioAt).ToString("MM-dd HH:mm:ss") + " KST";
+            lines.Insert(4, studioLine);
+        }
         void Optional(string label, string? value)
         {
             if (!string.IsNullOrWhiteSpace(value)) lines.Add(label + value);
@@ -139,6 +149,7 @@ internal static class StatusPanelModel
         else
             foreach (string source in status.Source.Split(" + ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 lines.Add(source.Replace(" [응답 수신]", "", StringComparison.Ordinal));
+        if (status.GoogleSources is not null) lines.Add(ProviderStatusPages.AiStudio.AbsoluteUri);
         return string.Join("\n", lines);
     }
 

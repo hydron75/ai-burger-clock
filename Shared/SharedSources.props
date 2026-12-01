@@ -8,6 +8,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../ProviderStatusClient.cs" Link="Shared/ProviderStatusClient.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../XaiStatusFeed.cs" Link="Shared/XaiStatusFeed.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../ProviderStatusPages.cs" Link="Shared/ProviderStatusPages.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../AiStudioStatusPage.cs" Link="Shared/AiStudioStatusPage.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../StatusMonitor.cs" Link="Shared/StatusMonitor.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../UsageStore.cs" Link="Shared/UsageStore.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../UsageStore.QuotaHistory.cs" Link="Shared/UsageStore.QuotaHistory.cs" />

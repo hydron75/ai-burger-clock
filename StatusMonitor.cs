@@ -5,6 +5,8 @@ internal sealed class StatusMonitor : IDisposable
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan AiStudioPollInterval = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan AiStudioRequestTimeout = TimeSpan.FromSeconds(60);
     private readonly ProviderStatusClient client;
     private readonly UsageStore? store;
     private readonly Func<DateTimeOffset> utcNow;
@@ -16,7 +18,10 @@ internal sealed class StatusMonitor : IDisposable
     private readonly object sync = new();
     private readonly Dictionary<ProviderKind, ProviderStatus> states =
         Enum.GetValues<ProviderKind>().ToDictionary(p => p, p => ProviderStatus.Unknown(p));
-    private Task? runner;
+    private Task? runner, aiStudioRunner;
+    private readonly IAiStudioStatusReader? aiStudioReader;
+    private AiStudioAssessment aiStudio = AiStudioStatusPage.Unavailable("아직 확인하지 않음");
+    private DateTimeOffset? aiStudioCheckedAt;
     private bool disposed;
     private bool refreshing;
     private DateTimeOffset? nextRefresh;
@@ -39,19 +44,30 @@ internal sealed class StatusMonitor : IDisposable
 
     public StatusMonitor(ProviderStatusClient client, UsageStore? store = null,
         Func<DateTimeOffset>? utcNow = null, TimeSpan? pollInterval = null,
-        Func<DateTimeOffset, ScheduleSnapshot>? scheduleAt = null)
+        Func<DateTimeOffset, ScheduleSnapshot>? scheduleAt = null, IAiStudioStatusReader? aiStudioReader = null)
     {
         this.client = client;
         this.store = store;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.scheduleAt = scheduleAt ?? (instant => AgentSchedule.GetSnapshot(instant));
         interval = pollInterval ?? PollInterval;
+        this.aiStudioReader = aiStudioReader;
     }
 
     public IReadOnlyList<ProviderStatus> Snapshot()
     {
         lock (sync)
-            return states.Values.OrderBy(s => s.Provider).Select(s => WithFreshness(s, utcNow())).ToArray();
+        {
+            var now = utcNow();
+            var studio = aiStudioCheckedAt is { } checkedAt && now - checkedAt >= AiStudioPollInterval + AiStudioRequestTimeout
+                ? AiStudioStatusPage.Unavailable("응답 확인 시각 경과") : aiStudio;
+            return states.Values.OrderBy(state => state.Provider).Select(state =>
+            {
+                var fresh = WithFreshness(state, now);
+                return state.Provider == ProviderKind.Gemini && aiStudioReader is not null
+                    ? AiStudioStatusPage.Combine(fresh, studio, aiStudioCheckedAt) : fresh;
+            }).ToArray();
+        }
     }
 
     internal static ProviderStatus WithFreshness(ProviderStatus state, DateTimeOffset now)
@@ -81,7 +97,40 @@ internal sealed class StatusMonitor : IDisposable
         return state;
     }
 
-    public void Start() => runner ??= RunAsync();
+    public void Start()
+    {
+        runner ??= RunAsync();
+        if (aiStudioReader is { } reader) aiStudioRunner ??= RunAiStudioAsync(reader);
+    }
+
+    private async Task RunAiStudioAsync(IAiStudioStatusReader reader)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(AiStudioPollInterval);
+            do { await RefreshAiStudioAsync(reader, lifetime.Token).ConfigureAwait(false); }
+            while (await timer.WaitForNextTickAsync(lifetime.Token).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    internal async Task RefreshAiStudioAsync(IAiStudioStatusReader reader, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(AiStudioRequestTimeout);
+        AiStudioAssessment result;
+        try { result = AiStudioStatusPage.Parse(await reader.ReadAsync(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false), utcNow()); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { result = AiStudioStatusPage.Unavailable("조회 시간 초과"); }
+        catch (Exception) { result = AiStudioStatusPage.Unavailable(); }
+        token.ThrowIfCancellationRequested();
+        lock (sync)
+        {
+            aiStudio = result;
+            aiStudioCheckedAt = utcNow();
+        }
+        RaiseChanged();
+    }
 
     // Clicks during a refresh are ignored. A request that must not be lost (resume from
     // sleep while a pre-suspend pass is still in flight) stays pending and runs one
@@ -226,8 +275,8 @@ internal sealed class StatusMonitor : IDisposable
     public async Task StopAsync()
     {
         lifetime.Cancel();
-        if (runner is not null)
-            await runner.ConfigureAwait(false);
+        if (runner is not null) await runner.ConfigureAwait(false);
+        if (aiStudioRunner is not null) await aiStudioRunner.ConfigureAwait(false);
         await refreshGate.WaitAsync().ConfigureAwait(false);
         refreshGate.Release();
     }
@@ -240,7 +289,7 @@ internal sealed class StatusMonitor : IDisposable
         // Normal shutdown has awaited StopAsync before disposing owned HTTP resources.
         // A still-running runner keeps using these; they hold no OS handles here (no
         // CancelAfter, no AvailableWaitHandle), so leaving them to the GC is safe.
-        if (runner is null || runner.IsCompleted)
+        if ((runner is null || runner.IsCompleted) && (aiStudioRunner is null || aiStudioRunner.IsCompleted))
         {
             lifetime.Dispose();
             refreshGate.Dispose();

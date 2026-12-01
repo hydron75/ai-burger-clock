@@ -109,6 +109,7 @@ namespace AiBurgerClock
             statusWindow.StatisticsRequested += (_, _) => ShowStatistics();
             statusWindow.RecordRequested += RecordMeasurement;
             statusWindow.StatusPageRequested += OpenStatusPage;
+            statusWindow.StatusDetails.AiStudioLinkRequested += () => OpenOfficialPage(ProviderStatusPages.AiStudio);
             statusWindow.HolidayAdjustmentChanged += async (_, _) => await SetHolidayAdjustmentAsync(statusWindow.HolidayAdjustmentChecked);
 
             menu = new ContextMenuStrip();
@@ -196,8 +197,12 @@ namespace AiBurgerClock
                     ownedHttpClient = ProviderStatusClient.CreateHttpClient();
                 }
                 HttpClient httpClient = statusHttpClient ?? ownedHttpClient!;
-                monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, warningLog.Write), store, this.utcNow, scheduleAt: GetSchedule);
                 _ = statusWindow.Handle; // Hidden marshal target; polling never touches WinForms from worker threads.
+                var aiStudio = statusHttpClient is null
+                    ? new WindowsAiStudioStatusReader(statusWindow, Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!)
+                    : null; // Synthetic HTTP fixtures do not create a browser.
+                monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, warningLog.Write), store, this.utcNow,
+                    scheduleAt: GetSchedule, aiStudioReader: aiStudio);
                 quotaMonitor = CreateWindowsQuotaMonitor(accountQuotaClient ?? new AccountQuotaClient(), geminiSession);
                 monitor.Changed += OnProviderChanged;
                 quotaMonitor.Changed += OnProviderChanged;

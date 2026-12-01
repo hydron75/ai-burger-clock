@@ -6,7 +6,8 @@ internal sealed class StatusDetailController : IMessageFilter, IDisposable
     private readonly Form owner;
     private readonly Func<Point> pointer;
     private readonly Dictionary<Control, ProviderKind> targets = new();
-    private readonly Dictionary<ProviderKind, string> texts = new();
+    private readonly Dictionary<ProviderKind, (string Text, bool AiStudioLink)> texts = new();
+    internal event Action? AiStudioLinkRequested;
     private readonly System.Windows.Forms.Timer hover = new() { Interval = SystemInformation.MouseHoverTime };
     private readonly System.Windows.Forms.Timer leave = new() { Interval = SystemInformation.MouseHoverTime };
     private readonly System.Windows.Forms.Timer lifetime = new() { Interval = 25000 };
@@ -41,7 +42,7 @@ internal sealed class StatusDetailController : IMessageFilter, IDisposable
             leave.Stop();
             if (pending == provider)
             {
-                if (Popup.Visible && !Popup.VerticalScroll.Visible) Show(provider, pointer());
+                if (Popup.Visible && !Popup.HasInteractiveArea) Show(provider, pointer());
                 return;
             }
             Hide(); pending = provider; hover.Start(); Track();
@@ -53,24 +54,31 @@ internal sealed class StatusDetailController : IMessageFilter, IDisposable
     }
 
     internal bool IsBound(Control control) => targets.ContainsKey(control);
-    internal string DetailFor(Control control) => targets.TryGetValue(control, out var provider) ? texts.GetValueOrDefault(provider, "") : "";
+    internal string DetailFor(Control control) => targets.TryGetValue(control, out var provider) ? texts.GetValueOrDefault(provider).Text ?? "" : "";
 
-    internal void Update(ProviderKind provider, string text)
+    internal void Update(ProviderKind provider, string text, bool aiStudioLink = false)
     {
-        if (texts.GetValueOrDefault(provider) == text) return;
-        texts[provider] = text;
+        if (texts.GetValueOrDefault(provider) == (text, aiStudioLink)) return;
+        texts[provider] = (text, aiStudioLink);
         if (Popup.Visible && pending == provider)
-            Popup.Display(owner, text, Popup.AnchorPoint, owner.DeviceDpi);
+            Display(text, aiStudioLink, Popup.AnchorPoint);
     }
 
     internal void Show(ProviderKind provider, Point point)
     {
-        if (dismissed == provider || !owner.Visible || !texts.TryGetValue(provider, out var text) || text.Length == 0) return;
+        if (dismissed == provider || !owner.Visible || !texts.TryGetValue(provider, out var detail) || detail.Text.Length == 0) return;
         if (pending != provider) lifetime.Stop();
         pending = provider; hover.Stop();
-        Popup.Display(owner, text, point, owner.DeviceDpi);
+        Display(detail.Text, detail.AiStudioLink, point);
         if (!lifetime.Enabled) lifetime.Start();
         Track();
+    }
+
+    private void Display(string text, bool aiStudioLink, Point point)
+    {
+        string suffix = "\n" + ProviderStatusPages.AiStudio.AbsoluteUri;
+        if (aiStudioLink && text.EndsWith(suffix, StringComparison.Ordinal)) text = text[..^suffix.Length];
+        Popup.Display(owner, text, point, owner.DeviceDpi, aiStudioLink ? () => AiStudioLinkRequested?.Invoke() : null);
     }
 
     private ProviderKind? ProviderAt(Point point)
@@ -91,7 +99,7 @@ internal sealed class StatusDetailController : IMessageFilter, IDisposable
         }
         if (pending is null) return;
         if (provider == pending || Popup.CanInteractAt(point)) { leave.Stop(); return; }
-        if (Popup.Visible && Popup.VerticalScroll.Visible)
+        if (Popup.Visible && Popup.HasInteractiveArea)
         {
             if (!leave.Enabled) leave.Start();
         }
