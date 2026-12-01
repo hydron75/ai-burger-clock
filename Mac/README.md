@@ -4,6 +4,18 @@ Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰�
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../MACOS_PORT.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../MACOS_PORT.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../MACOS_PORT.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../MACOS_PORT.md#21-012-실제-mac-release-빌드-성공), [native 검사](../MACOS_PORT.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../MACOS_PORT.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
 
+## 다음 버전(예정): Google AI 카드에 AI Studio 공식 상태
+
+공통 원본의 AI Studio 상태 판정(PR #236)을 Mac 호스트에 연결합니다. 아직 버전을 올리거나 배포하지 않았습니다. 기록: [MACOS_PORT 111절](../MACOS_PORT.md#111-google-ai-카드의-ai-studio-공식-상태pr-236의-mac-호스트), 계약: [STATUS_PROVIDER_DETAILS](../STATUS_PROVIDER_DETAILS.md#p6-google-ai-상태-카드의-공식-출처)
+
+- **조회:** 앱이 시작할 때와 이후 15분마다 공개 상태 페이지(`https://aistudio.google.com/status`)를 보이지 않는 `WKWebView`로 읽고 바로 해제합니다. 한 번의 조회는 최대 60초입니다. 로그인하지 않고, Gemini 앱 조회와 데이터 저장소·쿠키를 공유하지 않으며, 영어 화면을 받도록 `Accept-Language: en-US`를 지정합니다. Refresh는 이 조회를 앞당기지 않습니다(공통 동작).
+- **표시:** Google AI 카드의 상세에 `Gemini 앱`·`Gemini API·AI Studio` 두 줄이 생기고, 상세 팁 아래의 `AI Studio 공식 상태 페이지 열기`가 기본 브라우저를 엽니다. 이 팁은 카드 가장자리에 붙어 열리며, 커서를 팁으로 옮겨 링크를 누릅니다. 카드 클릭은 그대로 Workspace 상태 페이지를 엽니다.
+- **실제 페이지 1회 확인:** 앱을 띄우지 않고 읽기·판정만 확인합니다. 읽은 값과 판정을 출력하고 20초 뒤 끝납니다(실제 인터넷 사용, DB·계정 사용 없음). 확인 불가면 종료 코드 1입니다.
+
+```sh
+"Mac/bin/Release/net10.0-macos27.2/osx-arm64/AI Burger Clock.app/Contents/MacOS/AI Burger Clock" --check-ai-studio
+```
+
 ## 0.14.0: Antigravity 한도를 공식 `agy` CLI로 조회
 
 공통 원본의 조회 방식 변경(PR #229)과 Mac 호스트(PR #230)를 싣는 버전입니다. Antigravity 사용량을 웹 화면 대신 공식 CLI로 읽습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../MACOS_PORT.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트), [109절](../MACOS_PORT.md#109-0140-정리-antigravity-공식-cli-조회)

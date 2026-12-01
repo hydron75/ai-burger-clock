@@ -21,6 +21,10 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
     // Gemini app usage (0.9.6): hidden WKWebView reader, sign-in window and the menu-bar submenu.
     private MacGeminiUsageReader? geminiReader;
     private MacGeminiWebController? geminiWeb;
+    // AI Studio status page of the Google AI card (#236): its hidden reader.
+    private MacAiStudioStatusReader? aiStudioReader;
+    // Smoke: AI Studio link requests that reached the host (the browser is not opened in a smoke run).
+    private int aiStudioPageRequests;
     private MacStatusPanel? panel;
     private MacStatisticsWindow? statisticsWindow;
     private MacNotifications? notifications;
@@ -64,7 +68,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
     {
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Accessory;
         panel = new(RefreshAll, ShowStatistics, enabled => _ = ChangeHolidayAsync(enabled), ChangeAutoStart,
-            OpenStatusPage, (provider, type, note) => _ = RecordAsync(provider, type, note), smoke);
+            OpenStatusPage, OpenAiStudioPage, (provider, type, note) => _ = RecordAsync(provider, type, note), smoke);
         quotaNotifications = new(() => stopping, enabled => store.SetQuotaRecoveryNotificationsEnabledAsync(enabled),
             enabled => store.SetQuotaEarlyResetNotificationsEnabledAsync(enabled),
             provider => quotaMonitor?.Snapshot().FirstOrDefault(state => state.Provider == provider),
@@ -189,7 +193,10 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 return;
             }
             http = ProviderStatusClient.CreateHttpClient();
-            statusMonitor = new(new ProviderStatusClient(http, xaiDiagnostic: LogXaiDiagnostic), store, scheduleAt: Schedule);
+            // The Google AI card also reads the AI Studio status page in a hidden, non-persistent web view (#236).
+            aiStudioReader = new(action => BeginInvokeOnMainThread(action));
+            statusMonitor = new(new ProviderStatusClient(http, xaiDiagnostic: LogXaiDiagnostic), store, scheduleAt: Schedule,
+                aiStudioReader: aiStudioReader);
             var quotaClient = new AccountQuotaClient();
             quotaMonitor = new(AccountQuotaMonitor.CreateSources(quotaClient, store, geminiReader, geminiWeb!.Enabled), store);
             statusMonitor.Changed += QueueDisplayRefresh;
@@ -445,6 +452,15 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             panel?.SetFeedback("공식 상태 페이지를 열지 못했습니다. 기본 브라우저를 확인하세요.", error: true);
     }
 
+    private void OpenAiStudioPage()
+    {
+        aiStudioPageRequests++;
+        if (stopping || smoke) return;
+        using var url = new NSUrl(ProviderStatusPages.AiStudio.AbsoluteUri);
+        if (!NSWorkspace.SharedWorkspace.OpenUrl(url))
+            panel?.SetFeedback("공식 상태 페이지를 열지 못했습니다. 기본 브라우저를 확인하세요.", error: true);
+    }
+
     private async Task RecordAsync(ProviderKind provider, UsageEventType type, bool withNote)
     {
         try { await initialization; }
@@ -545,6 +561,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             try { await initialization; } catch { }
             Task statisticsStop = statisticsWindow?.StopAsync() ?? Task.CompletedTask;
             if (statusMonitor is not null) await statusMonitor.StopAsync();
+            // The cancelled AI Studio read releases its web view on the main thread.
+            if (aiStudioReader is not null) await aiStudioReader.WaitIdleAsync(TimeSpan.FromSeconds(5));
             geminiWeb?.Shutdown();
             if (quotaMonitor is not null) await quotaMonitor.StopAsync();
             await statisticsStop;
@@ -1090,6 +1108,12 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             MacQuotaRowImages.RenderDetailTips(Schedule(now), now, quota, claudeQuota, geminiQuota, xaiQuota);
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
             panel.Verify(Schedule(now), healthy, quotas);
+            // AI Studio status page (#236): the reader against synthetic pages, then the Google AI card and its link.
+            string aiStudioReaderResult = await MacAiStudioSmoke.VerifyReaderAsync();
+            string aiStudioPanelResult = await MacAiStudioSmoke.VerifyPanelAsync(panel, Schedule(now), healthy, quotas, now,
+                () => aiStudioPageRequests);
+            panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
+            panel.Verify(Schedule(now), healthy, quotas);
             // Early reset (#70): the remembered record shows only in its Provider detail; rows and height do not change.
             string earlyResetUiResult = MacEarlyResetSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
             panel.Close();
@@ -1131,7 +1155,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 Console.WriteLine($"SKIP: {skippedScreenChecks.Count} screen checks not run because a window of {covering.Value.Owner} covers display {covering.Value.ScreenNumber}, " +
                     $"the display of the status item where ours would open (it would show the menu bar over it): {string.Join("; ", skippedScreenChecks)}. Run again with no full-screen app to check them.");
             string verdict = skippedScreenChecks.Count == 0 ? "PASS" : $"PASS with {skippedScreenChecks.Count} screen checks SKIPPED (not verified)";
-            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
+            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {aiStudioReaderResult}, {aiStudioPanelResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
             smokeAnchorWindow?.Close();
             ExitCode = 0;
         }

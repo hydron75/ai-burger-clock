@@ -11,8 +11,10 @@ namespace AiBurgerClock;
 // 'Apps/연결' moves to the next line whole (text layout alone also breaks at '·' and '/'); only a word longer than the
 // line, such as a URL, breaks inside itself, on text-element boundaries, so nothing is cut off and no emoji or combining
 // mark is torn apart. A detail taller than the screen's usable height (many Gemini windows, long errors) is capped to that
-// height and scrolls inside the tip, like the Windows popup: only then does the tip take mouse input (wheel, scroller) and stay
-// while the cursor is on it. Other tooltips (buttons, schedule, options) stay system tooltips.
+// height and scrolls inside the tip, like the Windows popup. A detail may also offer one link under its text (the Google AI
+// card's AI Studio page); its address line is then not repeated in the text, as in the Windows popup. Only a tip that
+// scrolls or offers a link takes mouse input and stays while the cursor is on it. Other tooltips (buttons, schedule,
+// options) stay system tooltips.
 internal static class MacDetailTip
 {
     internal const double Width = 320;
@@ -22,6 +24,14 @@ internal static class MacDetailTip
     private const double ShowDelay = 0.6;
     private const double Lifetime = 25;
     private const double ScreenMargin = 4;
+    private const double LinkHeight = 20;
+
+    // The link a tip offers under its text. Address is the last line of the shared detail it replaces.
+    internal readonly record struct Link(string Label, string Address, Action Open);
+
+    private static string ShownText(string text, Link? link) =>
+        link is { } offered && text.EndsWith("\n" + offered.Address, StringComparison.Ordinal)
+            ? text[..^(offered.Address.Length + 1)] : text;
 
     // What the layout of one text came to, for the smoke: the width the text may use, how wide its widest line is, and
     // whether every character was placed on some line.
@@ -148,22 +158,52 @@ internal static class MacDetailTip
 
     private const double ScrollInset = 1;
 
-    // The tip as it is drawn: panel colors, a thin outline, the text laid out above. When the text is taller than
-    // maxHeight the view is maxHeight high and the text sits in a scroll view (overlay scroller: the text keeps its width).
+    // A borderless button styled as a link. The tip never becomes the key window, so the first click must count.
+    private sealed class LinkButton : NSButton
+    {
+        public override bool AcceptsFirstMouse(NSEvent? theEvent) => true;
+        public override void ResetCursorRects() => AddCursorRect(Bounds, NSCursor.PointingHandCursor);
+    }
+
+    private static LinkButton CreateLink(Link link, double top)
+    {
+        var button = new LinkButton
+        {
+            Bordered = false,
+            AttributedTitle = new NSAttributedString(link.Label, new NSStringAttributes
+            {
+                Font = NSFont.ToolTipsFontOfSize(0), ForegroundColor = NSColor.Link, UnderlineStyle = (int)NSUnderlineStyle.Single
+            }),
+            AccessibilityHelp = link.Address
+        };
+        button.SizeToFit();
+        button.Frame = new CGRect(Padding, top, Math.Min((double)button.Frame.Width, TextWidth), LinkHeight);
+        button.Activated += (_, _) =>
+        {
+            link.Open();
+            Hide();
+        };
+        return button;
+    }
+
+    // The tip as it is drawn: panel colors, a thin outline, the text laid out above (and the link under it). When that is
+    // taller than maxHeight the view is maxHeight high and sits in a scroll view (overlay scroller: the text keeps its width).
     private sealed class TipView : NSView
     {
         private readonly TextLayout layout;
         private readonly NSScrollView? scroll;
         private NSTrackingArea? tracking;
 
-        internal TipView(string text, double maxHeight = double.MaxValue)
+        internal TipView(string text, double maxHeight = double.MaxValue, Link? link = null)
         {
-            layout = new TextLayout(text);
-            CGSize natural = layout.Measure().Size;
-            NaturalHeight = (double)natural.Height;
+            layout = new TextLayout(ShownText(text, link));
+            double textHeight = (double)layout.Measure().Size.Height;
+            NaturalHeight = textHeight + (link is null ? 0 : LinkHeight);
+            if (link is { } offered) LinkView = CreateLink(offered, textHeight - Padding / 2);
             if (NaturalHeight <= maxHeight)
             {
-                Frame = new CGRect(CGPoint.Empty, natural);
+                Frame = new CGRect(0, 0, Width, NaturalHeight);
+                if (LinkView is not null) AddSubview(LinkView);
                 return;
             }
             Frame = new CGRect(0, 0, Width, Math.Max(1, maxHeight));
@@ -178,8 +218,13 @@ internal static class MacDetailTip
                 VerticalScrollElasticity = NSScrollElasticity.None,
                 DocumentView = new TextBody(layout, new CGRect(0, 0, Width - 2 * ScrollInset, NaturalHeight))
             };
+            if (LinkView is not null) ((NSView)scroll.DocumentView!).AddSubview(LinkView);
             AddSubview(scroll);
         }
+
+        internal LinkButton? LinkView { get; }
+        internal bool Interactive => Overflows || LinkView is not null;
+        internal string Text => layout.Original;
 
         // The height the whole text needs (the view is shorter when it scrolls).
         internal double NaturalHeight { get; }
@@ -205,7 +250,7 @@ internal static class MacDetailTip
         {
             base.UpdateTrackingAreas();
             if (tracking is not null) { RemoveTrackingArea(tracking); tracking = null; }
-            if (scroll is null) return;
+            if (!Interactive) return;
             tracking = new NSTrackingArea(Bounds, NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.ActiveAlways |
                 NSTrackingAreaOptions.InVisibleRect, this, null);
             AddTrackingArea(tracking);
@@ -238,10 +283,24 @@ internal static class MacDetailTip
         return new(view.NaturalHeight, (double)view.Frame.Height, view.Overflows, view.MaxScrollOffset, top, view.ScrollOffset, view.ViewportHeight);
     }
 
-    // Smoke / review pictures: the tip drawn off screen under an explicit appearance.
-    internal static NSData? SnapshotPng(string text, bool dark)
+    // Smoke: the same for a tip that offers a link: what it shows and whether it takes the mouse.
+    internal readonly record struct LinkProbe(double Width, double Height, bool Interactive, bool Overflows, string Text,
+        string? Label, string? Help, bool LinkInside);
+
+    internal static LinkProbe ProbeLink(string text, Link? link, double maxHeight = double.MaxValue)
     {
-        var view = new TipView(text)
+        var view = new TipView(text, maxHeight, link);
+        LinkButton? button = view.LinkView;
+        bool inside = button is not null && button.Frame.Left >= 0 && button.Frame.Right <= Width &&
+            button.Frame.Bottom <= view.NaturalHeight + 0.5;
+        return new((double)view.Frame.Width, (double)view.Frame.Height, view.Interactive, view.Overflows, view.Text,
+            button?.AttributedTitle.Value, button?.AccessibilityHelp, inside);
+    }
+
+    // Smoke / review pictures: the tip drawn off screen under an explicit appearance.
+    internal static NSData? SnapshotPng(string text, bool dark, Link? link = null)
+    {
+        var view = new TipView(text, link: link)
         {
             Appearance = NSAppearance.GetAppearance(dark ? NSAppearance.NameDarkAqua : NSAppearance.NameAqua)
         };
@@ -260,8 +319,9 @@ internal static class MacDetailTip
             IsOpaque = false;
             BackgroundColor = NSColor.Clear;
             HasShadow = true;
-            // Like a native tooltip, a tip that fits does not take the mouse from the card below it; only a scrolling one does.
-            IgnoresMouseEvents = !view.Overflows;
+            // Like a native tooltip, a plain tip that fits does not take the mouse from the card below it; one that scrolls
+            // or offers a link does.
+            IgnoresMouseEvents = !view.Interactive;
             HidesOnDeactivate = false;
             ReleaseWhenClosed(false);
             ContentView = view;
@@ -269,11 +329,13 @@ internal static class MacDetailTip
 
         public override bool CanBecomeKeyWindow => false;
         public override bool CanBecomeMainWindow => false;
-        internal bool Scrolls => !IgnoresMouseEvents;
+        internal bool Interactive => !IgnoresMouseEvents;
     }
 
     private static NSView? owner;
     private static Func<string>? ownerText;
+    private static Func<Link?>? ownerLink;
+    private static Link? shownLink;
     private static NSTimer? timer;
     private static NSTimer? leaveTimer;
     private static TipPanel? panel;
@@ -284,16 +346,28 @@ internal static class MacDetailTip
 
     internal static bool IsShown => panel is { IsVisible: true };
     internal static CGRect? ShownFrame => panel is { IsVisible: true } ? panel.Frame : null;
-    internal static bool ShownScrolls => panel is { IsVisible: true, Scrolls: true };
+    internal static bool ShownScrolls => panel is { IsVisible: true } && tipView is { Overflows: true };
+    internal static bool ShownInteractive => panel is { IsVisible: true, Interactive: true };
+    internal static bool ShownHasLink => panel is { IsVisible: true } && tipView?.LinkView is not null;
+    // Smoke: click the shown link with real window events (posted to this app's own queue).
+    internal static bool ClickShownLink()
+    {
+        if (panel is not { IsVisible: true } || tipView?.LinkView is not { } button) return false;
+        CGPoint center = button.ConvertPointToView(new CGPoint(button.Bounds.Width / 2, button.Bounds.Height / 2), null);
+        foreach (NSEventType type in new[] { NSEventType.LeftMouseDown, NSEventType.LeftMouseUp })
+            NSApplication.SharedApplication.PostEvent(NSEvent.MouseEvent(type, center, 0,
+                NSProcessInfo.ProcessInfo.SystemUptime, panel.WindowNumber, null, 0, 1, 1f)!, false);
+        return true;
+    }
     internal static (double Natural, double Viewport, double Offset)? ShownScroll =>
         tipView is { Overflows: true } && panel is { IsVisible: true } ? (tipView.NaturalHeight, tipView.ViewportHeight, tipView.ScrollOffset) : null;
     internal static void ScrollShownTo(double offset) => tipView?.ScrollTo(offset);
 
     // The cursor entered the view: show the tip once it has rested there.
-    internal static void Arm(NSView view, Func<string> text)
+    internal static void Arm(NSView view, Func<string> text, Func<Link?>? link = null)
     {
-        // Back on the card of a scrolling tip that is still up (the cursor went to the tip and returned): keep it.
-        if (panel is { IsVisible: true, Scrolls: true } && ReferenceEquals(owner, view))
+        // Back on the card of an interactive tip that is still up (the cursor went to the tip and returned): keep it.
+        if (panel is { IsVisible: true, Interactive: true } && ReferenceEquals(owner, view))
         {
             leaveTimer?.Invalidate();
             leaveTimer = null;
@@ -302,13 +376,15 @@ internal static class MacDetailTip
         Hide();
         owner = view;
         ownerText = text;
-        timer = NSTimer.CreateScheduledTimer(ShowDelay, false, _ => Present(view, text(), NSEvent.CurrentMouseLocation));
+        ownerLink = link;
+        timer = NSTimer.CreateScheduledTimer(ShowDelay, false,
+            _ => Present(view, text(), NSEvent.CurrentMouseLocation, link?.Invoke()));
     }
 
     internal static void Cancel(NSView view)
     {
         if (!ReferenceEquals(owner, view)) return;
-        if (panel is { IsVisible: true, Scrolls: true }) CursorLeftTip(); // the cursor may be on its way to the tip
+        if (panel is { IsVisible: true, Interactive: true }) CursorLeftTip(); // the cursor may be on its way to the tip
         else Hide();
     }
 
@@ -318,7 +394,7 @@ internal static class MacDetailTip
         leaveTimer = null;
     }
 
-    // The cursor left the card or the scrolling tip: after a short rest, remove the tip unless it is on the tip or the card.
+    // The cursor left the card or the interactive tip: after a short rest, remove the tip unless it is on the tip or the card.
     private static void CursorLeftTip()
     {
         leaveTimer?.Invalidate();
@@ -340,12 +416,15 @@ internal static class MacDetailTip
     // The shared text of the hovered view changed while its tip is up: redraw it with the new text.
     internal static void TextChanged(NSView view)
     {
-        if (panel is { IsVisible: true } && ReferenceEquals(owner, view) && ownerText is { } text && text() != shownText)
-            Present(view, text(), NSEvent.CurrentMouseLocation);
+        if (panel is not { IsVisible: true } || !ReferenceEquals(owner, view) || ownerText is not { } text) return;
+        Link? link = ownerLink?.Invoke();
+        if (text() != shownText || link != shownLink) Present(view, text(), NSEvent.CurrentMouseLocation, link);
     }
 
     // Show the tip for the view at a screen point (below and right of the cursor, flipped or moved to stay on the screen).
-    internal static void Present(NSView view, string text, CGPoint cursor)
+    // A tip with a link joins the view's lower (or upper) edge under the cursor instead, so that the cursor reaches it
+    // without crossing another card, which would replace it.
+    internal static void Present(NSView view, string text, CGPoint cursor, Link? link = null)
     {
         if (text.Length == 0 || view.Window is not { IsVisible: true } window) { Hide(); return; }
         timer?.Invalidate();
@@ -354,10 +433,11 @@ internal static class MacDetailTip
         NSScreen? screen = NSScreen.Screens.FirstOrDefault(item => item.Frame.Contains(cursor)) ?? window.Screen ?? NSScreen.MainScreen;
         CGRect area = screen?.VisibleFrame ?? new CGRect(0, 0, 1280, 800);
         // Taller than the usable height: capped to it, the rest is reached by scrolling inside the tip.
-        var content = new TipView(text, (double)area.Height - 2 * ScreenMargin);
+        var content = new TipView(text, (double)area.Height - 2 * ScreenMargin, link);
         tipView = content;
         panel = new TipPanel(content);
         shownText = text;
+        shownLink = link;
         owner = view;
         parent = window;
 
@@ -370,6 +450,14 @@ internal static class MacDetailTip
         if (y < bottom + ScreenMargin) y = (double)cursor.Y + 20;
         y = Math.Min(y, top - size.Height - ScreenMargin);
         y = Math.Max(y, bottom + ScreenMargin);
+        if (link is not null)
+        {
+            CGRect source = window.ConvertRectToScreen(view.ConvertRectToView(view.Bounds, null));
+            x = Math.Max(Math.Min((double)cursor.X - 24, (double)area.Right - size.Width - ScreenMargin), (double)area.Left + ScreenMargin);
+            y = (double)source.Y + 1 - size.Height;
+            if (y < bottom + ScreenMargin) y = (double)source.Bottom - 1;
+            y = Math.Max(Math.Min(y, top - size.Height - ScreenMargin), bottom + ScreenMargin);
+        }
         panel.SetFrame(new CGRect(x, y, size.Width, size.Height), false);
 
         // Above the popover: a child window of the one holding the hovered view.
@@ -378,13 +466,13 @@ internal static class MacDetailTip
         panel.OrderFront(null);
         if (content.Overflows) content.FlashScrollers();
 
-        // Any click, key or scroll, or the window losing key, or the lifetime ending, takes the tip away; a scrolling tip
-        // keeps its own wheel and scroller clicks.
+        // Any click, key or scroll, or the window losing key, or the lifetime ending, takes the tip away; an interactive tip
+        // keeps its own wheel, scroller and link clicks.
         eventMonitor ??= NSEvent.AddLocalMonitorForEventsMatchingMask(
             NSEventMask.LeftMouseDown | NSEventMask.RightMouseDown | NSEventMask.OtherMouseDown | NSEventMask.KeyDown | NSEventMask.ScrollWheel,
             e =>
             {
-                if (e.Type != NSEventType.KeyDown && panel is { Scrolls: true } && ReferenceEquals(e.Window, panel)) return e;
+                if (e.Type != NSEventType.KeyDown && panel is { Interactive: true } && ReferenceEquals(e.Window, panel)) return e;
                 Hide();
                 return e;
             });
@@ -412,6 +500,8 @@ internal static class MacDetailTip
         if (eventMonitor is not null) { NSEvent.RemoveMonitor(eventMonitor); eventMonitor = null; }
         owner = null;
         ownerText = null;
+        ownerLink = null;
+        shownLink = null;
         shownText = "";
     }
 }
