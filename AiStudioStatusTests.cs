@@ -18,7 +18,7 @@ internal static class AiStudioStatusTests
             if (!ok) throw new InvalidOperationException("Synthetic AI Studio status: " + name);
             count++;
         }
-        Check(Parse(Healthy).Status == OfficialStatus.Operational, "green banner and all three unmarked Today cells");
+        Check(Parse(Healthy).Status == OfficialStatus.Operational, "green banner, three unmarked Today cells and confirmed empty history");
         var json = JsonSerializer.Serialize(Healthy, AiStudioStatusJson.Default.AiStudioPageText);
         Check(Parse(AiStudioStatusPage.Decode(json)).Status == OfficialStatus.Operational,
             "rendered text contract decodes");
@@ -84,18 +84,28 @@ internal static class AiStudioStatusTests
             is { Status: OfficialStatus.Operational, IncidentTitle: "" },
             "latest resolved update wins across dates despite title spacing, punctuation and case");
         Check(Parse(Healthy with { Incidents = [new("Synthetic case", "Detected", "Invalid date")] })
-            is { Status: OfficialStatus.Operational, IncidentTitle: "" }, "unreadable date is ignored");
+            is { Status: OfficialStatus.Unknown, Reason: "사건 목록 구조 미확인" }, "none of the history dates are readable");
+        Check(Parse(Healthy with { Incidents = [new(" ", "Detected", "Mar 4, 2032"), new(".", "Resolved", "Mar 3, 2032")] })
+            is { Status: OfficialStatus.Unknown, Reason: "사건 목록 구조 미확인" }, "none of the history titles are readable");
+        Check(Parse(Healthy with { Incidents =
+            [new("Unreadable date", "Detected", "Invalid date"), new("Closed case", "Resolved", "Mar 3, 2032")] })
+            is { Status: OfficialStatus.Operational, IncidentTitle: "" }, "one unreadable date does not invalidate the other rows");
         Check(Parse(Healthy with { Incidents =
             [new("Missing title", "", "Mar 4, 2032"), new("Unexpected stage", "Unrecognized", "Mar 4, 2032")] })
             .Status == OfficialStatus.Operational, "unusable entries do not invalidate a readable history container");
         Check(Parse(Healthy with { Incidents =
-            [new("Future event", "Detected", "Mar 5, 2032"), new("Old event", "Detected", "Feb 25, 2032")] })
-            .Status == OfficialStatus.Operational, "both future and more than seven days old are out of scope");
+            [new("Future event", "Detected", "Mar 6, 2032"), new("Old event", "Detected", "Feb 25, 2032")] })
+            .Status == OfficialStatus.Operational, "dates two days ahead or more than seven days old are out of scope");
+        Check(Parse(Healthy with { Incidents = [new("Local date event", "Detected", "Mar 5, 2032")] })
+            is { Status: OfficialStatus.Degraded, IncidentTitle: "Local date event" }, "the dashboard may show tomorrow in UTC");
         Check(Parse(Healthy with { Incidents = [new("Boundary event", "Detected", "Feb 26, 2032")] })
             .Status == OfficialStatus.Degraded, "seven-day boundary is in scope");
         Check(AiStudioStatusPage.Parse(Healthy with { Incidents = [new("Year rollover", "Detected", "Dec 30")] },
             new DateTimeOffset(2032, 1, 2, 0, 0, 0, TimeSpan.Zero)).Status == OfficialStatus.Degraded,
             "display dates without a year can refer to the previous year");
+        Check(AiStudioStatusPage.Parse(Healthy with { Incidents = [new("Local new year", "Detected", "Jan 1")] },
+            new DateTimeOffset(2032, 12, 31, 18, 0, 0, TimeSpan.Zero)).Status == OfficialStatus.Degraded,
+            "tomorrow in UTC can start the next year");
         Check(StatusMonitor.AiStudioPollInterval == TimeSpan.FromMinutes(15) &&
             StatusMonitor.AiStudioRequestTimeout == TimeSpan.FromSeconds(60), "independent polling cadence and timeout");
 

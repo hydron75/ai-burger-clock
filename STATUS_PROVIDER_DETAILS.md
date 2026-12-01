@@ -64,7 +64,7 @@ Windows 상태·한도 상세의 공용 Measure/Draw가 같은 줄 나누기를 
 - 2026-12-01 공개 페이지와 Google 공개 문서에서 이 상태 페이지용 공식 RSS·JSON feed는 확인하지 못했다. 화면은 스크립트로 렌더링되며, Windows에서 영어 화면을 로그인 없는 별도 WebView2로 관찰했다. 공개 페이지에서 RSS·Atom·JSON 피드로 선언된 링크도 찾지 못했다. [공식 페이지](https://aistudio.google.com/status)
 - `All Tiers`의 선택 상태를 확인한다. 읽기 스크립트는 등급과 UI를 조작하지 않고 렌더링 완료 뒤에만 내용을 읽는다.
 - 전체 배너는 `.status-content`, 세 서비스 이름은 `data-testid="service-name"`이다. 각 `ms-status-dashboard`의 `Today` 축과 마지막 `ms-status-dashboard-day`를 함께 확인한다. 관찰한 정상 화면의 Today 칸들은 별도 상태 문구 없이 `xap-inline-dialog timeline-day` 형태였다. 설명의 “Press space for more information”은 상태가 아니다. 이 구조에 표시가 더해졌는데 사용할 상태 문구가 없으면 판정할 수 없다.
-- `Past Incidents`의 `ms-status-daily-log`는 최신 날짜부터, 개별 `.daily-log` 안의 `.incident-update-status`도 최신 갱신부터 표시했다. 각 사건의 가장 안쪽 `.incident-title` 문구와 `.daily-log-date`를 읽는다. UTC 날짜 기준 오늘부터 7일 전까지의 사건에서 제목의 앞뒤 공백·연속 공백·끝 마침표를 정리하고 대소문자를 무시해, 날짜별 최신 갱신만 사용한다. 날짜를 읽을 수 없거나 기간 밖인 행은 건너뛴다.
+- `Past Incidents`의 `ms-status-daily-log`는 최신 날짜부터, 개별 `.daily-log` 안의 `.incident-update-status`도 최신 갱신부터 표시했다. 각 사건의 가장 안쪽 `.incident-title` 문구와 `.daily-log-date`를 읽는다. UTC 날짜 기준 7일 전부터 내일까지의 사건에서 제목의 앞뒤 공백·연속 공백·끝 마침표를 정리하고 대소문자를 무시해, 날짜별 최신 갱신만 사용한다. 내일까지 포함해 페이지의 현지 날짜가 UTC 날짜보다 하루 앞서도 판정한다. 날짜를 읽을 수 없거나 기간 밖인 행은 건너뛴다. 사건 행이 없으면 명시적인 “No incidents reported.” 안내가 있어야 빈 목록으로 인정한다.
 - 브라우저 탐색은 고정 HTTPS URL에 한정한다. 앱은 내부 RPC를 직접 호출하거나, 키·쿠키·토큰을 읽거나, Referer를 바꾸거나, Google에 로그인하지 않는다. Vertex Gemini API가 있는 Google Cloud 장애 데이터는 범위 밖이다.
 
 ### 판정과 실패 처리
@@ -73,8 +73,9 @@ Windows 상태·한도 상세의 공용 Measure/Draw가 같은 줄 나누기를 
 |---|---|
 | 정상 배너, 오늘 칸 세 개와 알려진 구조, 미해결 갱신 없음 | 정상 |
 | 허용 목록에 있는 성능 저하·일부 장애·주요 장애 문구 | 배너와 세 서비스 중 가장 심한 현재 상태 |
-| 최근 7일 이내의 최신 갱신이 알려진 진행 단계 | 진행 중 사건. 더 높은 장애 근거가 없으면 성능 저하 |
+| UTC 기준 7일 전부터 내일까지의 최신 갱신이 알려진 진행 단계 | 진행 중 사건. 더 높은 장애 근거가 없으면 성능 저하 |
 | 최신 갱신이 `Resolved` 또는 `Mitigated` | 해당 사건 종료. 이전 날짜의 진행 중 갱신은 합산하지 않음 |
+| 사건 행은 있으나 모든 날짜 또는 모든 제목을 읽을 수 없음 | AI Studio 확인 불가(사건 목록 구조 미확인) |
 | 비영어, 선택 등급·배너·오늘 칸·사건 목록 컨테이너를 읽을 수 없음, 배너·구성 요소의 새 상태 문구, 탐색·시간 초과 | AI Studio 확인 불가 |
 
 Workspace와 AI Studio 중 확인된 장애가 더 심한 쪽으로 카드와 기존 상태 변화 알림을 계산한다. AI Studio 확인 불가는 상세의 AI Studio 줄에만 표시하고 Workspace 결과를 유지한다. Workspace가 미확인이고 AI Studio가 정상이면 카드가 정상으로 바뀌지 않는다. 카드 상세는 두 출처와 AI Studio 확인 시각을 구분한다. Workspace의 기존 로컬 상태 캐시와 공식 HTTP 조회는 독립적으로 동작한다.

@@ -61,6 +61,8 @@ internal static class AiStudioStatusPage
             });
             if (components.length !== 3 || components.some(component => !component || component.today === null)) return null;
             const logs = [...history.querySelectorAll('ms-status-daily-log .daily-log')];
+            if (logs.length === 0 && text(history).replace(/\s+/g, ' ') !== 'Past Incidents No incidents reported.')
+                return null;
             const dateFor = log => {
                 for (let group = log; group && group !== history; group = group.parentElement) {
                     const date = by(group, '.daily-log-date');
@@ -135,19 +137,32 @@ internal static class AiStudioStatusPage
 
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var start = today.AddDays(-7);
-        var recent = new List<(DateOnly Date, AiStudioIncidentText Incident)>();
+        // The dashboard may use a local date that is already tomorrow in UTC.
+        var end = today.AddDays(1);
+        bool hasReadableDate = false;
+        bool hasReadableTitle = false;
+        var recent = new List<(DateOnly Date, string Title, string LatestUpdate)>();
         foreach (var incident in page.Incidents)
-            if (incident is not null && ParseDate(incident.Date, today) is { } date && date >= start && date <= today)
-                recent.Add((date, incident));
+        {
+            if (incident is null) continue;
+            var date = ParseDate(incident.Date, end);
+            string title = Regex.Replace(incident.Title?.Trim() ?? "", @"\s+", " ").TrimEnd('.').TrimEnd();
+            bool titleIsReadable = title.Length is > 0 and <= 240 && !title.Any(char.IsControl);
+            hasReadableDate |= date.HasValue;
+            hasReadableTitle |= titleIsReadable;
+            if (titleIsReadable && date is { } day && day >= start && day <= end)
+                recent.Add((day, title, incident.LatestUpdate));
+        }
+        if (page.Incidents.Length > 0 && (!hasReadableDate || !hasReadableTitle))
+            return Unavailable("사건 목록 구조 미확인");
 
         string incidentTitle = "";
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // OrderByDescending is stable; the dashboard puts newer updates first within a day.
-        foreach (var (_, incident) in recent.OrderByDescending(item => item.Date))
+        foreach (var (_, title, latestUpdate) in recent.OrderByDescending(item => item.Date))
         {
-            string title = Regex.Replace(incident.Title?.Trim() ?? "", @"\s+", " ").TrimEnd('.').TrimEnd();
-            if (title.Length is 0 or > 240 || title.Any(char.IsControl) || !seen.Add(title)) continue;
-            if (incident.LatestUpdate is not ("Detected" or "Identified" or "Investigating" or "Monitoring" or "Update")) continue;
+            if (!seen.Add(title)) continue;
+            if (latestUpdate is not ("Detected" or "Identified" or "Investigating" or "Monitoring" or "Update")) continue;
             incidentTitle = title;
             if (worst == OfficialStatus.Operational) worst = OfficialStatus.Degraded;
             break;
@@ -157,16 +172,16 @@ internal static class AiStudioStatusPage
             "진행 중 사건 있음" : RecommendationPolicy.OfficialLabel(worst), incidentTitle);
     }
 
-    private static DateOnly? ParseDate(string? label, DateOnly today)
+    private static DateOnly? ParseDate(string? label, DateOnly end)
     {
         if (string.IsNullOrWhiteSpace(label)) return null;
         label = label.Trim();
         if (DateOnly.TryParseExact(label, DatedLabels, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
             return date;
-        if (DateOnly.TryParseExact(FormattableString.Invariant($"{today.Year:D4} {label}"), LabelsWithoutYear,
-            CultureInfo.InvariantCulture, DateTimeStyles.None, out date) && date <= today)
+        if (DateOnly.TryParseExact(FormattableString.Invariant($"{end.Year:D4} {label}"), LabelsWithoutYear,
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out date) && date <= end)
             return date;
-        return DateOnly.TryParseExact(FormattableString.Invariant($"{today.Year - 1:D4} {label}"), LabelsWithoutYear,
+        return DateOnly.TryParseExact(FormattableString.Invariant($"{end.Year - 1:D4} {label}"), LabelsWithoutYear,
             CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ? date : null;
     }
 
