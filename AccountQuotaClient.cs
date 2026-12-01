@@ -203,6 +203,7 @@ internal sealed partial class AccountQuotaClient(
         {
             foreach (string argument in new[] { "-p", "/usage", "--output-format", "json", "--print-timeout", "20s" })
                 start.ArgumentList.Add(argument);
+            start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
         }
         else throw new ArgumentOutOfRangeException(nameof(provider));
         PrepareMacPath(start, provider);
