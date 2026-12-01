@@ -70,7 +70,7 @@ internal static class MacQuotaRowImages
             panel.SetSmokeAppearance(dark);
             foreach (var (name, xai) in scenes)
             {
-                QuotaState[] states = [codex, claude, gemini, xai, MacAntigravitySmoke.Off()];
+                QuotaState[] states = [codex, claude, gemini, xai, MacAntigravitySmoke.Waiting()];
                 panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
                 panel.Verify(schedule, providers, states);
                 panel.FitFor(restoreUsableHeight);

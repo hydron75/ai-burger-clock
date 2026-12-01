@@ -33,7 +33,7 @@ internal static class MacDetailTipSmoke
 
     // The standard quota boxes with one overlong error line each in the first and the last box.
     internal static QuotaState[] Quotas(QuotaState codex, QuotaState claude, QuotaState gemini, QuotaState xai) =>
-        [codex with { CacheError = "조회 실패 합성 예시 " + LongToken + new string('c', 200) }, claude, gemini, xai, MacAntigravitySmoke.Off()];
+        [codex with { CacheError = "조회 실패 합성 예시 " + LongToken + new string('c', 200) }, claude, gemini, xai, MacAntigravitySmoke.Waiting()];
 
     // A Claude box with the most windows the parser accepts (64, synthetic names) and an overlong error: a detail taller than
     // any screen. (It was a Gemini box until the Gemini query was stopped in #156; the Gemini detail is now a short fixed text.)
@@ -104,7 +104,7 @@ internal static class MacDetailTipSmoke
         }
 
         // A detail taller than the screen: capped to the usable height and scrollable, nothing lost.
-        QuotaState[] tallQuotas = [codex, TallClaude(claude, now), gemini, xai, MacAntigravitySmoke.Off()];
+        QuotaState[] tallQuotas = [codex, TallClaude(claude, now), gemini, xai, MacAntigravitySmoke.Waiting()];
         string tall = QuotaPanelModel.Sections(tallQuotas, now).First(section => section.Provider == QuotaProvider.Claude).Detail;
         CheckText("tall Claude box", tall);
         // Gemini's tip is the four fixed lines even beside a tall one (shared QuotaPanelModel.GeminiUnavailableDetail): it never
@@ -141,7 +141,7 @@ internal static class MacDetailTipSmoke
             MacDetailTip.Hide();
             Check(!MacDetailTip.IsShown, "tall detail: the tip stayed after Hide.");
         }
-        QuotaState[] standard = [codex, claude, gemini, xai, MacAntigravitySmoke.Off()];
+        QuotaState[] standard = [codex, claude, gemini, xai, MacAntigravitySmoke.Waiting()];
         panel.Update(schedule, healthy, standard, false, now.AddMinutes(5), "");
         panel.Verify(schedule, healthy, standard);
         return tallResult + $"detail tip ({status} status cards + {quota} quota boxes at {MacDetailTip.Width}pt fixed width, tallest {longest}pt; long URL, " +

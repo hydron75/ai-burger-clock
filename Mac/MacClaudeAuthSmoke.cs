@@ -29,7 +29,7 @@ internal static class MacClaudeAuthSmoke
         QuotaState With(QuotaAuth auth, bool reading = true) => reading ? claude with { Auth = auth }
             : new QuotaState(QuotaProvider.Claude, CheckedAtUtc: utc, NextCheckUtc: utc.AddMinutes(83), Auth: auth);
 
-        QuotaState antigravity = MacAntigravitySmoke.Off();
+        QuotaState antigravity = MacAntigravitySmoke.Waiting();
         MacStatusPanel.Layout Show(QuotaState claudeState)
         {
             QuotaState[] states = [codex, claudeState, gemini, xai, antigravity];

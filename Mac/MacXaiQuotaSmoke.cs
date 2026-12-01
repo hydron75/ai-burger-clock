@@ -40,8 +40,8 @@ internal static class MacXaiQuotaSmoke
             return panel.Verify(schedule, providers, states);
         }
 
-        // ---- The standard fixture: five boxes. Gemini (#156) and the switched-off Antigravity are bar-less notices, so the bars are ChatGPT 2 + Claude 3 + xAI 1 ----
-        QuotaState antigravity = MacAntigravitySmoke.Off();
+        // ---- The standard fixture: five boxes. Gemini (#156) is a bar-less notice and Antigravity is still waiting, so the bars are ChatGPT 2 + Claude 3 + xAI 1 ----
+        QuotaState antigravity = MacAntigravitySmoke.Waiting();
         MacStatusPanel.Layout standard = Show(codex, claude, gemini, xai, antigravity);
         Check(panel.QuotaBoxCount == 5, $"expected five quota boxes, found {panel.QuotaBoxCount}.");
         Check(panel.QuotaBarCount == 6, $"expected 6 bars in total (2 + 3 + the xAI weekly row, none for Gemini or Antigravity), found {panel.QuotaBarCount}.");

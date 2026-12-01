@@ -84,9 +84,9 @@ internal static class MacQuotaLayoutKeySmoke
         Step("xAI waiting box", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Placeholder(QuotaProvider.Xai));
         Step("xAI box disappears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"));
 
-        // The Antigravity box (above xAI): it appears as the off notice, turns into rows, and disappears.
-        Step("Antigravity off box appears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.Off());
-        Step("Antigravity on", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.On(Now));
+        // The Antigravity box (above xAI): it appears as the waiting row, turns into rows, and disappears.
+        Step("Antigravity box appears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.Waiting());
+        Step("Antigravity rows", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), MacAntigravitySmoke.On(Now));
         Check(panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2, "the Antigravity box does not show its two rows.");
         Step("Antigravity waiting box", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"), Placeholder(QuotaProvider.Antigravity));
         Step("Antigravity box disappears", Boxes(QuotaProvider.Codex, 10, "five", "week"), Claude("session"), Gemini("g5h"), Xai("week"));
