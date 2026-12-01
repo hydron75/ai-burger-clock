@@ -8,6 +8,17 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // One real read of the AI Studio status page without the app: no status item, window, database or instance lock.
+        if (args.Contains("--check-ai-studio", StringComparer.Ordinal))
+        {
+            if (args.Length != 1)
+            {
+                Console.Error.WriteLine("지원 옵션: --check-ai-studio (AI Studio 공개 상태 페이지 1회 실제 조회)");
+                return 2;
+            }
+            NSApplication.Init();
+            return MacAiStudioSmoke.RunLiveCheck();
+        }
         bool smoke = args.Contains("--smoke-test", StringComparer.Ordinal);
         // Normal launches ignore extra arguments (`open --args -AppleLanguages …`, debugger flags).
         // A smoke run stays strict so a mistyped command line never starts the real app.

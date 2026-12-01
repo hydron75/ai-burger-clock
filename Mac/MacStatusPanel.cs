@@ -23,6 +23,9 @@ internal sealed class MacStatusPanel : IDisposable
     // Room kept for the popover arrow and the gap below the menu bar.
     private const int ScreenMargin = 24;
     internal const string DefaultFeedback = "Provider 카드 클릭: 공식 페이지 · 우클릭: 기록";
+    // The link of the Google AI card's detail tip (the same wording as the Windows popup).
+    internal const string AiStudioLinkLabel = "AI Studio 공식 상태 페이지 열기";
+    private readonly MacDetailTip.Link aiStudioLink;
 
     private readonly NSPopover popover;
     private readonly NSView content;
@@ -57,10 +60,11 @@ internal sealed class MacStatusPanel : IDisposable
         Dictionary<string, QuotaRowView> Rows, Dictionary<string, UsageBarView> Bars, NSTextField Metadata);
 
     internal MacStatusPanel(Action requestRefresh, Action showStatistics, Action<bool> changeHoliday,
-        Action<bool> changeAutoStart, Action<ProviderKind> openPage,
+        Action<bool> changeAutoStart, Action<ProviderKind> openPage, Action openAiStudio,
         Action<ProviderKind, UsageEventType, bool> record, bool smoke)
     {
         this.smoke = smoke;
+        aiStudioLink = new(AiStudioLinkLabel, ProviderStatusPages.AiStudio.AbsoluteUri, openAiStudio);
         root = Stack(vertical: true, spacing: 3);
         root.EdgeInsets = new NSEdgeInsets(12, Inset, 12, Inset);
         root.WidthAnchor.ConstraintEqualTo(PanelWidth).Active = true;
@@ -240,6 +244,7 @@ internal sealed class MacStatusPanel : IDisposable
         SetText(timeZone, schedule.TimeZone);
         SetTip(timeZone, schedule.TimeZoneDetail);
 
+        bool hasAiStudio = states.Any(item => item.Provider == ProviderKind.Gemini && item.GoogleSources is not null);
         foreach (ProviderCardText text in StatusPanelModel.Cards(states, snapshot.State))
         {
             Card card = cards[text.Provider];
@@ -248,7 +253,9 @@ internal sealed class MacStatusPanel : IDisposable
             if (card.View.AccessibilityLabel != text.Heading) card.View.AccessibilityLabel = text.Heading;
             SetText(card.Official, text.Official);
             SetText(card.Reason, text.Reason);
-            // One fixed-width shared detail for the whole card (the card's tracking area covers its lines).
+            // One fixed-width shared detail for the whole card (the card's tracking area covers its lines). The card
+            // click still opens the Workspace page; the AI Studio page is the detail's own link.
+            card.View.Link = hasAiStudio && text.Provider == ProviderKind.Gemini ? aiStudioLink : null;
             SetDetail(card.View, text.Detail);
         }
 
@@ -545,6 +552,20 @@ internal sealed class MacStatusPanel : IDisposable
             }
         }
 
+        private MacDetailTip.Link? link;
+
+        // The link the detail tip offers (only the Google AI card, while it shows AI Studio).
+        internal MacDetailTip.Link? Link
+        {
+            get => link;
+            set
+            {
+                if (link == value) return;
+                link = value;
+                MacDetailTip.TextChanged(this);
+            }
+        }
+
         internal CardView(Action? press)
         {
             this.press = press;
@@ -579,7 +600,7 @@ internal sealed class MacStatusPanel : IDisposable
         public override void MouseEntered(NSEvent theEvent)
         {
             SetHovered(true);
-            if (detail.Length > 0) MacDetailTip.Arm(this, () => detail);
+            if (detail.Length > 0) MacDetailTip.Arm(this, () => detail, () => link);
         }
 
         public override void MouseExited(NSEvent theEvent)
@@ -1191,6 +1212,12 @@ internal sealed class MacStatusPanel : IDisposable
 
     // Smoke: the fixed-width detail tip text each card and quota box carries.
     internal string CardDetail(ProviderKind provider) => cards[provider].View.Detail;
+    internal MacDetailTip.Link? CardLink(ProviderKind provider) => cards[provider].View.Link;
+    internal CGRect CardScreenFrame(ProviderKind provider)
+    {
+        CardView view = cards[provider].View;
+        return view.Window!.ConvertRectToScreen(view.ConvertRectToView(view.Bounds, null));
+    }
     internal string QuotaDetail(QuotaProvider provider) => quotas[provider].Box.Detail;
 
     // Smoke: show the real tip (the popover must be shown) for a card or a quota box at a point inside it, and return its frame.
@@ -1198,7 +1225,7 @@ internal sealed class MacStatusPanel : IDisposable
     {
         CardView view = card is { } kind ? cards[kind].View : quotas[quota!.Value].Box;
         CGPoint inside = view.Window!.ConvertPointToScreen(view.ConvertPointToView(new CGPoint(view.Bounds.Width / 2, view.Bounds.Height / 2), null));
-        MacDetailTip.Present(view, view.Detail, inside);
+        MacDetailTip.Present(view, view.Detail, inside, view.Link);
         return MacDetailTip.ShownFrame;
     }
 
