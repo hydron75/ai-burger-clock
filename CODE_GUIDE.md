@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.16.0 기준**으로 [AiStudioStatusPage.cs](AiStudioStatusPage.cs)가 공개 상태 화면에서 읽은 문구를 판정하고, [StatusMonitor.cs](StatusMonitor.cs)가 15분마다 별도 조회해 Workspace와 상태를 합칩니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 조회 동안만 별도 WebView2를 만들고 해제합니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 앱에서 시작한 agy에 자동 업데이트 비활성화 환경 변수를 전달합니다. [2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
+
 **Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
 
 **Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](MAINTENANCE_2_14_2.md)
@@ -400,7 +402,13 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.14.2의 추적 C#은 루트·Properties 160개, Mac 35개, 공통 검사 입구 1개로 총 196개입니다. 공통 제품 원본 48개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.16.0 소스 커밋의 추적 C#은 루트·Properties 162개, Mac 35개, 공통 검사 입구 1개로 총 198개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| P6 Google AI 상태에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [AiStudioStatusPage.cs](AiStudioStatusPage.cs), [AiStudioStatusTests.cs](AiStudioStatusTests.cs) | 렌더링된 상태 판정, Workspace 상태 결합과 합성 검사 |
+| [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs), [Mac/MacAiStudioStatusReader.cs](Mac/MacAiStudioStatusReader.cs) | 로그인 없는 별도 WebView로 공개 페이지 조회 |
+| [StatusPanelModel.cs](StatusPanelModel.cs), [ProviderStatusPages.cs](ProviderStatusPages.cs) | 출처별 상세, 확인 시각과 공식 링크 |
 
 | P4에서 찾을 파일 | 맡은 일 |
 |---|---|

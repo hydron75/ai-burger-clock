@@ -1,6 +1,6 @@
-# AI Burger Clock 2.15.0
+# AI Burger Clock 2.16.0
 
-**Windows 2.15.0(2026-12-01 KST)**은 별도 Antigravity 박스에 공식 `agy` CLI로 조회한 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 표시합니다. Antigravity는 설치·로그인된 CLI에서 30분마다 조회하며, Gemini 앱 웹 조회와 독립적으로 동작합니다. 한도 기록의 행 ID와 모바일 송신 v3 계약을 유지합니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_15_0.md)
+**Windows 2.16.0(2026-12-01 KST)**은 Google AI 상태 카드에 Gemini 앱과 Gemini API·AI Studio의 공식 상태를 함께 표시합니다. AI Studio는 15분마다 확인합니다. 앱에서 실행하는 Antigravity CLI의 자동 업데이트도 끕니다. [최신 변경·검사·외부 배포](MAINTENANCE_2_16_0.md)
 
 **Windows 2.14.2(2026-11-30 KST)**는 공식 상태 카드에 **Google AI**를 표시합니다. 상태 사유의 Gemini와 Gemini·Antigravity 한도 박스 이름은 그대로입니다. 사이트 v22에도 같은 상태 표시를 적용했으며, Windows 배포 후보는 내장 PDB를 검사합니다. [2.14.2 변경·검사·외부 배포](MAINTENANCE_2_14_2.md)
 
@@ -155,6 +155,7 @@ dist\win-x64\AI Burger Clock.exe
 |---|---|
 | 현재 상태 보기 | 트레이 아이콘 왼쪽 클릭 |
 | 공식 공지 직접 보기 | 앱 안의 ChatGPT·Claude·Google AI·xAI 상태 영역 왼쪽 클릭 |
+| Gemini API·AI Studio 공식 상태 보기 | Google AI 카드를 호버해 상세의 상태와 확인 시각을 보고, `AI Studio 공식 상태 페이지 열기`를 클릭 |
 | 지금 다시 조회하기 | Refresh |
 | Work/Codex·Claude·Gemini 앱·Antigravity·xAI 사용량 보기 | 한도 보기 → 한도 영역 안에서 세로로 스크롤 → 상태 보기로 복귀 |
 | 내 사용 경험 남기기 | Provider 행 우클릭 → 결과 선택 |
@@ -185,7 +186,7 @@ Provider는 여기서 **ChatGPT·Claude·Gemini 같은 서비스 구분**을 뜻
 
 ### 계정 한도는 어떻게 보나요?
 
-**현재 Windows 2.15.0**의 Antigravity 박스는 시작 시 공식 `agy`의 `/usage`로 조회합니다. 두 한도 행에 정확한 리셋 시각을 표시하며 전용 켜기 메뉴는 제거됐습니다. Antigravity CLI 로그인이 필요하면 예약을 멈추고 수동 새로 고침에서 상태를 다시 확인합니다. Gemini 박스는 Gemini 앱 한도만 표시합니다. [2.15.0 변경 범위](MAINTENANCE_2_15_0.md#변경-범위)
+**현재 Windows의 Antigravity 박스**는 시작 시 공식 `agy`의 `/usage`로 조회합니다. 두 한도 행에 정확한 리셋 시각을 표시하며 전용 켜기 메뉴는 제거됐습니다. Antigravity CLI 로그인이 필요하면 예약을 멈추고 수동 새로 고침에서 상태를 다시 확인합니다. Gemini 박스는 Gemini 앱 한도만 표시합니다. [2.15.0 변경 범위](MAINTENANCE_2_15_0.md#변경-범위)
 
 **2.4.0**에서는 ‘한도 보기’를 누르면 같은 작은 창 안에서 **ChatGPT·Claude·Gemini**의 사용률·막대, 간략 리셋 시간, 마지막 성공·다음 조회 시각을 보여줍니다. 이전 2.3.0은 잔여율과 기존 카운트다운 표시였습니다. ChatGPT 제목 아래의 **Work/Codex**와 Gemini 아래의 **Antigravity · Gemini 모델**은 실제 조회 범위이며, 일반 ChatGPT나 Gemini Apps의 모든 한도를 뜻하지 않습니다. 이전 **2.2.4에는 ChatGPT와 Claude 한도만** 있었으며 Gemini 서비스 상태·기록·통계는 기존에도 있었습니다.
 
@@ -398,6 +399,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_16_0.md](MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
 - [MAINTENANCE_2_15_0.md](MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_2.md](MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_1.md](MAINTENANCE_2_14_1.md)에는 한도 박스 순서, 사이트 v21, Esc 검사 결과와 단일 EXE 번들 비교가 있습니다.
