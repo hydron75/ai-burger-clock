@@ -9,12 +9,11 @@ internal sealed record WindowsGeminiPageDom(string? Url, string? Text);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(WindowsGeminiPageDom))]
-[JsonSerializable(typeof(WindowsAntigravityDom))]
 [JsonSerializable(typeof(WindowsGeminiWebSettings))]
 internal partial class WindowsGeminiWebJson : JsonSerializerContext;
 
-internal sealed partial class WindowsGeminiWebSession(Control dispatcher, string dataDirectory, Action<string> reportLoginIssue)
-    : IWindowsGeminiWebSession, IAntigravityUsagePageReader
+internal sealed class WindowsGeminiWebSession(Control dispatcher, string dataDirectory, Action<string> reportLoginIssue)
+    : IWindowsGeminiWebSession
 {
     internal const string ProfileName = "GeminiWeb";
     private readonly Control viewDispatcher = dispatcher;

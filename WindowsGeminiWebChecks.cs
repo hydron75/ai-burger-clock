@@ -7,13 +7,10 @@ namespace AiBurgerClock;
 
 internal static class WindowsGeminiWebChecks
 {
-    internal sealed class FakeSession : IWindowsGeminiWebSession, IAntigravityUsagePageReader
+    internal sealed class FakeSession : IWindowsGeminiWebSession
     {
         private int reads;
         internal int Reads => Volatile.Read(ref reads);
-        private int antigravityReads;
-        internal int AntigravityReads => Volatile.Read(ref antigravityReads);
-        internal Func<AntigravityUsagePageLoad> ReadAntigravity { get; set; } = () => AntigravityUsageTests.Valid();
         internal int SignIns { get; private set; }
         internal int ProfileDeletes { get; private set; }
         internal bool LoginSucceeds { get; set; }
@@ -48,12 +45,6 @@ internal static class WindowsGeminiWebChecks
 
         public void Dispose() { }
 
-        public Task<AntigravityUsagePageLoad> LoadAntigravityAsync(CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Interlocked.Increment(ref antigravityReads);
-            return Task.FromResult(ReadAntigravity());
-        }
     }
 
     internal static GeminiUsagePageLoad ValidPage(DateTimeOffset now, TimeZoneInfo zone)
@@ -258,128 +249,34 @@ internal static class WindowsGeminiWebChecks
                 throw new IOException("Synthetic Gemini fixture cleanup boundary mismatch.");
             temp.Delete(recursive: true);
         }
-        await CheckAntigravityAsync(Check);
+        await CheckLegacySettingAsync(Check);
         return count;
     }
 
-    private static async Task CheckAntigravityAsync(Action<bool, string> check)
+    private static async Task CheckLegacySettingAsync(Action<bool, string> check)
     {
-        foreach (var (flags, expected) in new (int?, QuotaReadiness)[]
-        {
-            (0, QuotaReadiness.Deferred), (1, QuotaReadiness.Ready), (-1, QuotaReadiness.Ready),
-            (7, QuotaReadiness.Ready), (null, QuotaReadiness.Ready)
-        })
-            check(WindowsAntigravitySession.ReadinessForSessionFlags(flags) == expected,
-                "only the explicit session lock defers Antigravity");
-
-        var now = GeminiUsagePageTests.Now;
         var temp = Directory.CreateTempSubdirectory("AiBurgerClock-antigravity-tests-");
         try
         {
-            var store = new UsageStore(Path.Combine(temp.FullName, "synthetic.db"));
             var settings = new WindowsGeminiWebSettingsStore(Path.Combine(temp.FullName, WindowsGeminiWebSettingsStore.FileName));
+            var initial = new WindowsGeminiWebSettings(Enabled: true, AntigravityEnabled: true);
+            settings.Save(initial);
             using var session = new FakeSession { LoginSucceeds = true };
-            var sources = AccountQuotaMonitor.CreateSources(new NoCli(), store, session, false, session);
-            using var monitor = new AccountQuotaMonitor(sources, store, () => now, zone: TimeZoneInfo.Utc);
+            var sources = AccountQuotaMonitor.CreateSources(new NoCli(), null, session, true);
+            using var monitor = new AccountQuotaMonitor(sources);
             var access = new WindowsGeminiWebAccess(monitor, session, settings, settings.Load());
-            const QuotaProvider web = QuotaProvider.Antigravity;
-            bool excludedFromNotifications = false;
-            try { _ = WindowsNotificationRequest.FromQuota(new(web, 1, "Synthetic", "Synthetic", null, null)); }
-            catch (ArgumentOutOfRangeException) { excludedFromNotifications = true; }
-            check(excludedFromNotifications, "Antigravity cannot enter the four-provider notification mapping");
-            QuotaState State(QuotaProvider provider) => monitor.Snapshot().Single(state => state.Provider == provider);
-            JsonElement Providers()
-            {
-                using var json = JsonDocument.Parse(WindowsQuotaExportSnapshot.Serialize(monitor.Snapshot(),
-                    new(1, true, "https://quota.example.invalid", "00000000-0000-4000-8000-000000000001", 1), now, "0.0.0-synthetic"));
-                return json.RootElement.GetProperty("providers").Clone();
-            }
-            static IEnumerable<string> OriginalProviders(JsonElement providers) =>
-                providers.EnumerateArray().Take(4).Select(provider => provider.GetRawText());
-            int sends = 0;
-            using var bridge = new WindowsQuotaExportBridge(monitor, _ => sends++);
-            check(!access.CanToggleAntigravity && !access.AntigravityEnabled && State(web).Mode == QuotaSourceMode.Off,
-                "Antigravity is separately off and unavailable to toggle without Gemini enabled");
-            await access.LoginAsync(default);
-            check(access.CanToggleAntigravity && !settings.Load().AntigravityEnabled, "Gemini login doesn't opt in");
-            var original = OriginalProviders(Providers()).ToArray();
-            access.ToggleAntigravity();
-            await monitor.RefreshSourceIfDueAsync(web);
-            var success = Providers();
-            check(session.AntigravityReads == 1 && State(web).Reading is not null && sends == 1 &&
-                OriginalProviders(success).SequenceEqual(original) && success[4].GetProperty("webState").GetString() == "ok",
-                "Antigravity success sends once without changing the other four providers");
-            session.ReadAntigravity = () => default;
-            now = now.AddHours(1);
-            await monitor.RefreshSourceIfDueAsync(web);
-            var failed = Providers();
-            check(session.AntigravityReads == 2 && State(web).Failure?.Code == "antigravity.load" && sends == 2 &&
-                OriginalProviders(failed).SequenceEqual(original) && failed[4].GetProperty("reading").GetString() == "previous",
-                "Antigravity failure sends the previous reading without changing the other four providers");
-            access.ToggleAntigravity();
-            check(sends == 3 && State(web).Mode == QuotaSourceMode.Off && Providers()[4].GetProperty("webState").GetString() == "off",
-                "Antigravity toggle off sends once and clears the fifth provider");
-            access.ToggleAntigravity();
-            session.ReadAntigravity = () => AntigravityUsageTests.Valid();
-            await monitor.RefreshSourceIfDueAsync(web);
-            var cache = QuotaCacheAdapter.ForAntigravityWeb(store);
+            QuotaState State() => monitor.Snapshot().Single(state => state.Provider == QuotaProvider.Antigravity);
             access.TurnOff();
-            check(State(web).Mode == QuotaSourceMode.Off && settings.Load().AntigravityEnabled &&
-                await cache.ReadAsync(default) is not null, "Gemini off suspends Antigravity and preserves preference and cache");
+            check(State().Mode == QuotaSourceMode.Active && settings.Load().AntigravityEnabled,
+                "turning Gemini off leaves the CLI mode and the legacy setting alone");
             await access.LoginAsync(default);
-            await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 4 && State(web).Mode == QuotaSourceMode.Active, "Gemini login reactivates a prior opt-in");
-            session.ReadPage = () => new("https://gemini.google.com/app", null);
-            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
-            now = now.AddHours(1);
-            var state = State(web);
-            await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 4 && State(web).CheckedAtUtc == state.CheckedAtUtc,
-                "Gemini login-required defers Antigravity before mutating read state");
-            session.ReadPage = () => ValidPage(now, TimeZoneInfo.Utc);
-            await access.LoginAsync(default);
-            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
-            await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 5 && State(web).Failure is null, "Gemini relogin wakes deferred Antigravity immediately");
-            session.ReadAntigravity = () => AntigravityUsageTests.Valid() with { FinalUri = new("https://accounts.google.com/") };
-            monitor.RequestSourceRefresh(web, afterSignIn: true);
-            await monitor.RefreshSourceIfDueAsync(web);
-            check(State(web) is { Failure.Kind: QuotaFailureKind.LoginRequired, NextCheckUtc: null } &&
-                State(QuotaProvider.Gemini).Failure is null && access.MenuState.Login,
-                "Antigravity login-required alone pauses its reads and enables the shared login menu");
-            session.ReadAntigravity = () => AntigravityUsageTests.Valid();
-            await access.LoginAsync(default);
-            await monitor.RefreshSourceIfDueAsync(web);
-            await monitor.RefreshSourceIfDueAsync(web);
-            check(session.AntigravityReads == 7 && State(web).Failure is null,
-                "shared relogin resumes only one Antigravity read");
-
-            session.BeforeDelete = async _ =>
-            {
-                check(settings.Load() == new WindowsGeminiWebSettings(LogoutPending: true) &&
-                    State(web).Mode == QuotaSourceMode.Off && State(QuotaProvider.Gemini).Mode == QuotaSourceMode.Off &&
-                    await cache.ReadAsync(default) is null && await store.ReadGeminiWebQuotaAsync() is null,
-                    "profile removal follows turning off and clearing both web sources");
-                if (session.ProfileDeletes == 1) throw new IOException("Synthetic profile release failure");
-            };
-            try { await access.LogoutAsync(default); throw new InvalidOperationException("Expected synthetic profile failure."); }
-            catch (IOException) { }
-            var retry = new WindowsGeminiWebAccess(monitor, session, settings, settings.Load());
-            await retry.RetryLogoutAsync(default);
-            check(!settings.Load().AntigravityEnabled && session.ProfileDeletes == 2 && !retry.LogoutPending,
-                "retry completes both-cache logout and leaves Antigravity off");
-
-            int navigations = 0, scripts = 0;
-            var fromDom = await WindowsGeminiWebSession.ReadAntigravityDomAsync(
-                () => ++navigations == 1 ? "https://accounts.google.com/" : AntigravityUsagePage.Url,
-                () =>
-                {
-                    scripts++;
-                    var dom = new WindowsAntigravityDom(AntigravityUsagePage.Url, AntigravityUsageTests.Text, "visible", "en");
-                    return Task.FromResult(JsonSerializer.Serialize(JsonSerializer.Serialize(dom, WindowsGeminiWebJson.Default.WindowsAntigravityDom)));
-                }, default);
-            check(scripts == 1 && AntigravityUsagePage.Parse(fromDom, now).Reading is not null,
-                "the DOM script runs only after navigation to the Antigravity usage page");
+            await access.LogoutAsync(default);
+            check(State().Mode == QuotaSourceMode.Active && settings.Load() == initial with { Enabled = false } &&
+                session.ProfileDeletes == 1, "Gemini logout clears its own state and preserves the legacy setting");
+            bool excludedFromNotifications = false;
+            try { _ = WindowsNotificationRequest.FromQuota(new(QuotaProvider.Antigravity, 1, "Synthetic", "Synthetic", null, null)); }
+            catch (ArgumentOutOfRangeException) { excludedFromNotifications = true; }
+            check(excludedFromNotifications, "Antigravity remains excluded from quota notifications");
         }
         finally
         {
@@ -389,4 +286,5 @@ internal static class WindowsGeminiWebChecks
             temp.Delete(recursive: true);
         }
     }
+
 }

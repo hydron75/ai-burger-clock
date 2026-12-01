@@ -25,7 +25,7 @@ internal static class QuotaPanelModel
     public const string AccessibleName = "개인 계정 사용량";
     public const string ShowQuotas = "한도 보기";
     public const string ShowStatus = "상태 보기";
-    public const string ToggleDetail = "ChatGPT (Work/Codex) · Claude · Gemini 앱 · xAI (Grok 주간 크레딧) · Antigravity 한도. Gemini 앱과 Antigravity는 각각 켠 경우에 조회합니다.";
+    public const string ToggleDetail = "ChatGPT (Work/Codex) · Claude · Gemini 앱 · xAI (Grok 주간 크레딧) · Antigravity 한도. Gemini 앱은 웹 조회를 켠 경우에 조회합니다.";
     public const string Caption = "진함: 사용 · 연함/선: 조회 당시 시간\n마우스 올리기: 상세 · Refresh: 다시 조회";
     public const string CodexScope = "Work/Codex";
     public const string CodexScopeDetail = "ChatGPT 계정의 Work/Codex 한도입니다. 일반 채팅의 모든 모델 한도를 뜻하지 않습니다.";
@@ -39,14 +39,14 @@ internal static class QuotaPanelModel
     private const string GeminiWebOffDetail = "Gemini 한도 · 꺼짐\n" + GeminiWebScopeDetail + "\n" +
         "Gemini에 로그인하면 웹 사용량 조회가 켜집니다.";
     public const string XaiScopeDetail = "Grok CLI의 ACP _x.ai/billing 응답으로 받은 주간 크레딧 한도입니다.";
-    private const string AntigravityScopeDetail = "Antigravity 설정의 Gemini Models 5시간·주간 한도입니다. Gemini 앱 한도와 별개입니다.";
+    private const string AntigravityScopeDetail = "공식 Antigravity CLI(agy /usage)의 Gemini Models 5시간·주간 한도입니다. Gemini 앱 한도와 별개입니다.";
 
     internal static string FailureMessage(QuotaProvider provider, QuotaFailureKind kind) => kind switch
     {
         QuotaFailureKind.LoginRequired => provider switch
         {
             QuotaProvider.Gemini => "로그인 필요 · Gemini 앱 사용량",
-            QuotaProvider.Antigravity => "로그인 필요 · Antigravity 사용량",
+            QuotaProvider.Antigravity => "Antigravity CLI 로그인 필요 · 터미널에서 agy에 로그인하세요.",
             QuotaProvider.Claude => ClaudeAuth.LoginRequiredText,
             _ => $"{QuotaNames.For(provider)} CLI 로그인 필요"
         },
@@ -55,7 +55,7 @@ internal static class QuotaPanelModel
         QuotaFailureKind.Timeout => "한도 조회 시간 초과",
         QuotaFailureKind.Unreachable => provider == QuotaProvider.Gemini
             ? "한도 조회 실패 · 네트워크와 로그인을 확인하세요."
-            : provider == QuotaProvider.Antigravity ? "한도 조회 실패 · Antigravity 연결과 Gemini 로그인을 확인하세요."
+            : provider == QuotaProvider.Antigravity ? "한도 조회 실패 · Antigravity CLI 연결을 확인하세요."
             : "한도 조회 실패 · 네트워크와 CLI 상태를 확인하세요.",
         QuotaFailureKind.Rejected => "한도 조회 거부 · CLI 로그인과 버전을 확인하세요.",
         QuotaFailureKind.FormatChanged => "형식 변경 · 조회 불가",
@@ -87,23 +87,9 @@ internal static class QuotaPanelModel
     public static IReadOnlyList<QuotaSectionText> Sections(IReadOnlyList<QuotaState> states, DateTimeOffset now,
         IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
     {
-        var gemini = states.FirstOrDefault(state => state.Provider == QuotaProvider.Gemini);
-        var orderedStates = QuotaProviders.Boxes.Select(provider => states.FirstOrDefault(state => state.Provider == provider));
-        return orderedStates.OfType<QuotaState>().Select(state =>
-        {
-            bool needsGeminiLogin = state.Provider == QuotaProvider.Antigravity && state.Mode == QuotaSourceMode.Active &&
-                gemini?.Failure?.Kind == QuotaFailureKind.LoginRequired;
-            var section = Section(needsGeminiLogin ? state with { Reading = null } : state, now,
-                recentEarlyResets?.GetValueOrDefault(state.Provider));
-            if (!needsGeminiLogin) return section;
-            string detail = section.Detail + "\n" + AntigravityWebText.GeminiLoginRequired;
-            return section with
-            {
-                Heading = section.Heading with { Detail = detail },
-                Rows = [new(AntigravityWebText.GeminiLoginRequired, PanelTone.Danger, detail)],
-                Metadata = section.Metadata with { Detail = detail }
-            };
-        }).ToArray();
+        return QuotaProviders.Boxes.Select(provider => states.FirstOrDefault(state => state.Provider == provider))
+            .OfType<QuotaState>().Select(state => Section(state, now, recentEarlyResets?.GetValueOrDefault(state.Provider)))
+            .ToArray();
     }
 
     // Both hosts cache native controls by section/row identity. IDs are opaque and
@@ -133,14 +119,6 @@ internal static class QuotaPanelModel
     {
         if (state.Mode is QuotaSourceMode.Off or QuotaSourceMode.Unavailable)
         {
-            if (state.Provider == QuotaProvider.Antigravity)
-            {
-                string noticeText = state.Mode == QuotaSourceMode.Off
-                    ? AntigravityWebText.OffText : AntigravityWebText.EnableGemini;
-                string offDetail = "Antigravity 한도 · 꺼짐\n" + AntigravityScopeDetail + "\n" + noticeText;
-                return new(state.Provider, new("Antigravity", PanelTone.Normal, offDetail), null,
-                    [new(noticeText, PanelTone.Muted, offDetail)], new("", PanelTone.Muted, offDetail));
-            }
             bool webOff = state.Mode == QuotaSourceMode.Off;
             string detail = webOff ? GeminiWebOffDetail : GeminiUnavailableDetail;
             string notice = webOff ? GeminiWebOffText : QuotaNames.GeminiUnavailableText;
@@ -148,7 +126,7 @@ internal static class QuotaPanelModel
                 [new(notice, PanelTone.Muted, detail)], new("", PanelTone.Muted, detail));
         }
         var presentation = state.Presentation ?? (state.Provider == QuotaProvider.Antigravity
-            ? QuotaPresentationPolicy.AntigravityWeb : QuotaPresentationPolicy.Cli);
+            ? QuotaPresentationPolicy.AntigravityCli : QuotaPresentationPolicy.Cli);
         var failure = state.Failure;
         bool hideReading = failure is not null && presentation.HideReadingInPanel.Contains(failure.Kind);
         if (hideReading || (state.Reading is { } candidate && presentation.AcceptForDisplay?.Invoke(candidate) == false))
@@ -255,16 +233,15 @@ internal static class QuotaPanelModel
         {
             QuotaProvider.Gemini => FixedScheduleText(GeminiUsagePage.PollMinutes),
             QuotaProvider.Xai => FixedScheduleText(CliQuotaSource.XaiPollMinutes),
-            QuotaProvider.Antigravity => FixedScheduleText(AntigravityUsagePage.PollMinutes),
+            QuotaProvider.Antigravity => FixedScheduleText(AntigravityUsageCli.PollMinutes),
             _ => "기본 1시간 · 사용 90% 초과~100% 미만은 1시간 · 사용 100%는 15분 · 리셋 전후 15분은 5분 · 실패 시 15분부터 재시도"
         });
         lines.Add("참고: " + (state.Provider switch
         {
             QuotaProvider.Gemini => "사용량 페이지 자체 갱신에 수 분이 걸릴 수 있습니다. 세션이 만료되면 로그인 필요로 표시하고 자동 조회를 멈춥니다.",
-            QuotaProvider.Antigravity => "남은 기간을 바탕으로 초기화 시각을 추정합니다. Gemini 로그인 필요 또는 세션 잠금 상태에서는 조회를 미룹니다.",
             _ => "—"
         }));
-        lines.Add(state.Provider is QuotaProvider.Gemini or QuotaProvider.Antigravity
+        lines.Add(state.Provider == QuotaProvider.Gemini
             ? "사용량 페이지를 읽은 시각이며 서버 데이터 생성 시각을 보장하지 않습니다."
             : "공식 CLI 응답 수신 시각이며 서버 데이터 생성 시각을 보장하지 않습니다.");
         return string.Join('\n', lines);

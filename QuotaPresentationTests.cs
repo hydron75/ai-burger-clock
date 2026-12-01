@@ -206,9 +206,9 @@ internal static class QuotaPresentationTests
             var engine = new QuotaEarlyResetNotifications();
             QuotaObservation Reading(long sequence, DateTimeOffset at, double used, DateTimeOffset reset) =>
                 new(provider, sequence, at, new(provider, [new("synthetic-weekly", "합성 주간", used, reset, 10080)]), 1);
-            _ = engine.Observe(Reading(1, now.AddHours(-1), 60, now.AddDays(2)), true, QuotaNames.HasCliRoute(provider));
+            _ = engine.Observe(Reading(1, now.AddHours(-1), 60, now.AddDays(2)), true, QuotaEarlyResetNotificationTests.IsEligible(provider));
             var observation = Reading(2, now, 5, now.AddDays(6));
-            var recent = engine.Observe(observation, true, QuotaNames.HasCliRoute(provider))!;
+            var recent = engine.Observe(observation, true, QuotaEarlyResetNotificationTests.IsEligible(provider))!;
             if (provider == QuotaProvider.Gemini)
             {
                 Check(recent is null && engine.Recent(provider) is null,

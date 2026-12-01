@@ -1,17 +1,16 @@
+using System.Diagnostics;
+using System.Globalization;
 using AppKit;
 using CoreGraphics;
-using Foundation;
 
 namespace AiBurgerClock;
 
-// Native smoke for the Antigravity usage reader and its Mac UI. Synthetic values only: every page text, percentage and
-// time below is made up and has nothing to do with a real account. No web view is created and no network is used; the
-// actual page read (visibility of the transparent window, displays, lock) is checked separately by hand.
-//   1. the page-reading loop driven with scripted answers,
-//   2. the screen decision (locked / asleep / covered / unknown), the display functions and the read window's settings,
-//   3. the Antigravity menu item, its setting and the logout order (recording fake backend),
-//   4. the real backend with a monitor that is never started and a temporary database: source modes and both caches,
-//   5. the separate Antigravity box (fourth, above xAI) in its states, with the Gemini app box unchanged by it.
+// Native smoke for Antigravity quotas through the official CLI (P5) and their box. Synthetic values only: a stand-in shell
+// script in a temporary folder prints made-up ratios and reset times. The installed agy is never run and no account or
+// network is used.
+//   1. the CLI search paths and the real shared client, source and monitor against the stand-in script: start-up read,
+//      manual Refresh, sign-in needed, a hung command, a missing command, no window created, no child process left,
+//   2. the separate Antigravity box (fourth, above xAI) in its states, independent of the Gemini app box.
 internal static class MacAntigravitySmoke
 {
     private static void Check(bool condition, string message)
@@ -19,332 +18,201 @@ internal static class MacAntigravitySmoke
         if (!condition) throw new InvalidOperationException("Antigravity: " + message);
     }
 
-    private const string PageUrl = "https://antigravity.google.com/remote";
-    private const string SignInUrl = "https://accounts.google.com/v3/signin/identifier?continue=synthetic-token#fragment";
-    private const string PageText = "Gemini Models\nWeekly Limit Remaining\nYou have used some of your weekly limit, it will fully refresh in 4 days, 3 hours.\n" +
-        "45%\nFive Hour Limit Remaining\nYou have used some of your 5-hour limit, it will fully refresh in 2 hours, 10 minutes.\n70%";
-
-    private static string Answer(string url, string? text, string visibility = "visible")
-    {
-        static string Quote(string? value) => value is null ? "null"
-            : "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n") + "\"";
-        return $"{{\"url\":{Quote(url)},\"text\":{Quote(text)},\"visibilityState\":{Quote(visibility)},\"documentLanguage\":\"en\"}}";
-    }
-
-    internal static async Task<string> VerifyReadingAsync()
-    {
-        Check(MacAntigravityPageReading.RetryMilliseconds == 250 && MacAntigravityPageReading.RetryWindowSeconds == 20 &&
-              MacAntigravityPageReading.TotalTimeoutSeconds == 30, "the retry interval, wait window or total limit is not 250 ms / 20 s / 30 s.");
-        var now = new DateTimeOffset(2026, 11, 28, 3, 0, 0, TimeSpan.Zero);
-
-        // The wait window ends after 'waits' delays (the real one ends after 20 s).
-        async Task<(AntigravityUsagePageLoad Load, int Reads, List<TimeSpan> Delays)> Run(Func<int, string> source,
-            Func<int, string?> answer, int waits = 10)
-        {
-            int turn = 0, reads = 0;
-            var delays = new List<TimeSpan>();
-            using var window = new CancellationTokenSource();
-            var load = await MacAntigravityPageReading.ReadAsync(() => source(turn), _ => { reads++; return Task.FromResult(answer(turn)); },
-                (span, token) =>
-                {
-                    delays.Add(span);
-                    turn++;
-                    if (delays.Count >= waits) window.Cancel();
-                    token.ThrowIfCancellationRequested();
-                    return Task.CompletedTask;
-                }, window.Token, CancellationToken.None);
-            return (load, reads, delays);
-        }
-        static string? Rule(AntigravityUsagePageLoad load, DateTimeOffset at) => AntigravityUsagePage.Parse(load, at).Failure?.Code;
-        const string Query = PageUrl + "?settingsOpen=true&settingsScreen=Models";
-
-        // Ready on the first try: one read, no wait; the query never leaves the web view and the shared parser accepts it.
-        var ready = await Run(_ => Query, _ => Answer(Query, PageText));
-        var parsed = AntigravityUsagePage.Parse(ready.Load, now);
-        Check(ready.Reads == 1 && ready.Delays.Count == 0 && ready.Load.FinalUri?.AbsoluteUri == PageUrl &&
-              parsed.Reading is { } reading && reading.Windows.Select(item => item.UsedPercent).SequenceEqual([30, 55]),
-              "a page that is ready was not read once, cut to its path and accepted.");
-        // The area appears late: retried every 250 ms until it is there.
-        var late = await Run(_ => Query, turn => Answer(Query, turn < 3 ? null : PageText));
-        Check(late.Reads == 4 && late.Delays.Count == 3 && late.Delays.All(span => span == TimeSpan.FromMilliseconds(250)) &&
-              AntigravityUsagePage.Parse(late.Load, now).Reading is not null, "a late reading area was not retried every 250 ms.");
-        // A hidden page is not accepted although the text is there; it is waited out and reported as not visible.
-        var hidden = await Run(_ => Query, _ => Answer(Query, PageText, "hidden"));
-        Check(hidden.Reads == 10 && Rule(hidden.Load, now) == "antigravity.not-visible", "a hidden page was accepted or misreported.");
-        var empty = await Run(_ => Query, _ => Answer(Query, null));
-        Check(empty.Reads == 10 && Rule(empty.Load, now) == "antigravity.not-rendered", "a missing reading area was misreported.");
-        // The sign-in host: no script runs there, only scheme, host and path remain, and it is "sign-in needed".
-        var signIn = await Run(_ => SignInUrl, _ => Answer(Query, PageText));
-        Check(signIn.Reads == 0 && signIn.Load.FinalUri?.AbsoluteUri == "https://accounts.google.com/v3/signin/identifier" &&
-              AntigravityUsagePage.Parse(signIn.Load, now).Failure?.Kind == QuotaFailureKind.LoginRequired,
-              "the sign-in host was scripted, kept its query or was not reported as sign-in needed.");
-        var bounce = await Run(turn => turn < 4 ? SignInUrl : Query, _ => Answer(Query, PageText));
-        Check(bounce.Reads == 1 && bounce.Delays.Count == 4 && AntigravityUsagePage.Parse(bounce.Load, now).Reading is not null,
-              "a pass through the sign-in host and back was not read.");
-        // An answer from another address than the one shown (a move in between) is not used.
-        var moved = await Run(_ => Query, turn => Answer(turn < 2 ? "https://antigravity.google.com/elsewhere" : Query, PageText));
-        Check(moved.Reads == 3 && AntigravityUsagePage.Parse(moved.Load, now).Reading is not null, "an answer from another address was used.");
-        Check(MacAntigravityPageReading.Interpret(null) is null && MacAntigravityPageReading.Interpret("not json") is null &&
-              MacAntigravityPageReading.Interpret("{\"url\":5}") is null && MacAntigravityPageReading.Interpret("[]") is null,
-              "an unreadable answer was accepted.");
-        // The caller's cancellation (or the 30 s limit) is passed on, not turned into a result.
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        bool threw = false;
-        try { await MacAntigravityPageReading.ReadAsync(() => Query, _ => Task.FromResult<string?>(null), Task.Delay, cancelled.Token, cancelled.Token); }
-        catch (OperationCanceledException) { threw = true; }
-        Check(threw, "a cancelled read did not stop.");
-        return "Antigravity page reading (ready at once, query cut; late area retried every 250 ms; hidden / missing area waited out; sign-in host not scripted and sign-in needed; " +
-               "move in between ignored; cancellation; 20 s wait / 30 s total)";
-    }
-
-    internal static string VerifyScreen()
-    {
-        MacScreenCoverage.Display free = new(false, false), asleep = new(true, false), covered = new(false, true);
-        (bool Locked, MacScreenCoverage.Display[]? Displays, QuotaReadiness Expected)[] cases =
-        [
-            (false, [free], QuotaReadiness.Ready), (true, [free], QuotaReadiness.Deferred), (true, null, QuotaReadiness.Deferred),
-            (false, [asleep], QuotaReadiness.Deferred), (false, [covered], QuotaReadiness.Deferred),
-            (false, [asleep, covered], QuotaReadiness.Deferred), (false, [covered, free], QuotaReadiness.Ready),
-            (false, [asleep, free], QuotaReadiness.Ready), (false, null, QuotaReadiness.Ready), (false, [], QuotaReadiness.Ready)
-        ];
-        foreach (var item in cases)
-            Check(MacScreenCoverage.Decide(item.Locked, item.Displays) == item.Expected,
-                $"locked={item.Locked} displays=[{string.Join(", ", item.Displays ?? [])}] was not {item.Expected}.");
-        // The real functions answer on this machine, and the CoreGraphics display rectangles match the AppKit screens.
-        QuotaReadiness now = MacScreenCoverage.Readiness();
-        NSScreen[] screens = NSScreen.Screens;
-        CGRect[] rects = screens.Length == 0 ? [] : MacScreenCoverage.DisplayRects(screens);
-        for (int index = 0; index < screens.Length; index++)
-        {
-            Check(screens[index].DeviceDescription["NSScreenNumber"] is NSNumber, "a screen has no display number.");
-            CGRect bounds = MacScreenCoverage.Bounds(((NSNumber)screens[index].DeviceDescription["NSScreenNumber"]!).UInt32Value);
-            Check(Math.Abs((double)(bounds.X - rects[index].X)) < 1 && Math.Abs((double)(bounds.Y - rects[index].Y)) < 1 &&
-                  Math.Abs((double)(bounds.Width - rects[index].Width)) < 1 && Math.Abs((double)(bounds.Height - rects[index].Height)) < 1,
-                $"display {index + 1}: CoreGraphics bounds differ from the AppKit screen rectangle.");
-        }
-        // The read window, created but never ordered in.
-        var area = new CGRect(100, 50, 2000, 1200);
-        NSWindow window = MacAntigravityUsageReader.CreateWindow(area);
-        try
-        {
-            Check(window.AlphaValue == 0 && window.Level == NSWindowLevel.Status && window.IgnoresMouseEvents && !window.HasShadow &&
-                  window.StyleMask == NSWindowStyle.Borderless && !window.CanBecomeKeyWindow && !window.IsVisible &&
-                  window.CollectionBehavior == (NSWindowCollectionBehavior.CanJoinAllSpaces | NSWindowCollectionBehavior.Transient |
-                      NSWindowCollectionBehavior.IgnoresCycle),
-                "the read window is not transparent, click-through, status-level, in all Spaces without fullScreenAuxiliary.");
-            Check(window.Frame.Equals(new CGRect(550, 250, 1100, 800)), $"the read window is not centred inside the display area ({window.Frame}).");
-        }
-        finally { window.Close(); window.Dispose(); }
-        using (NSWindow small = MacAntigravityUsageReader.CreateWindow(new CGRect(0, 0, 900, 600)))
-        {
-            Check(small.Frame.Equals(new CGRect(0, 0, 900, 600)), "the read window spills over a small display.");
-            small.Close();
-        }
-        return $"screen decision ({cases.Length} locked/asleep/covered/unknown cases; display rectangles match on {screens.Length} display(s), current readiness {now}; " +
-               "read window alpha 0, status level, click-through, no fullScreenAuxiliary, inside the display)";
-    }
-
-    private sealed class FakeBackend : IMacGeminiWebBackend
-    {
-        internal readonly List<string> Calls = [];
-        internal Action? Succeeded;
-        internal bool RemoveResult = true;
-        public bool LoginOpen { get; set; }
-        public void SetEnabled(bool enabled) => Calls.Add("gemini:" + enabled);
-        public void SetAntigravity(bool active, bool afterSignIn = false) => Calls.Add("antigravity:" + active + (afterSignIn ? ":sign-in" : ""));
-        public Task DeleteCacheAsync() { Calls.Add("delete-cache"); return Task.CompletedTask; }
-        public void ShowLogin(Action succeeded) { Calls.Add("show-login"); LoginOpen = true; Succeeded = succeeded; }
-        public void CloseLogin() => LoginOpen = false;
-        public Task WaitReadsAsync() { Calls.Add("wait-reads"); return Task.CompletedTask; }
-        public Task<bool> RemoveDataStoreAsync() { Calls.Add("remove-store"); return Task.FromResult(RemoveResult); }
-    }
-
-    internal static async Task<string> VerifyMenuAsync(MacGeminiWebController appController)
-    {
-        Check(appController.AntigravityItem is (false, false, AntigravityWebText.EnableGemini) && !appController.AntigravityEnabled,
-            "a fresh run does not show the Antigravity item unchecked, disabled and with the enable-Gemini text.");
-        string directory = Path.Combine(Path.GetTempPath(), "antigravity-menu-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            string path = Path.Combine(directory, MacGeminiWebSettings.FileName);
-            // A 0.10.0 settings file has no Antigravity line: off.
-            File.WriteAllText(path, "enabled=1\nsession=1\n");
-            Check(MacGeminiWebSettings.Load(directory) is { Enabled: true, AntigravityEnabled: false, AntigravityActive: false },
-                "a file without the Antigravity line did not leave it off.");
-            File.WriteAllText(path, "antigravity=1\n");
-            Check(MacGeminiWebSettings.Load(directory) is { Enabled: false, AntigravityEnabled: true, AntigravityActive: false },
-                "the saved Antigravity choice was active without the Gemini reader.");
-            File.Delete(path);
-
-            var settings = MacGeminiWebSettings.Load(directory);
-            var backend = new FakeBackend();
-            var feedback = new List<(string Text, bool Error)>();
-            var controller = new MacGeminiWebController(settings, backend, (text, error) => feedback.Add((text, error)));
-            string[] titles = controller.MenuItem.Submenu!.Items.Select(item => item.Title).ToArray();
-            Check(titles.SequenceEqual([GeminiWebText.LoginLabel, GeminiWebText.OffLabel, GeminiWebText.LogoutLabel, AntigravityWebText.MenuLabel]),
-                "the submenu items are wrong.");
-            controller.ToggleAntigravity();
-            Check(backend.Calls.Count == 0 && !settings.AntigravityEnabled && controller.AntigravityItem is (false, false, AntigravityWebText.EnableGemini),
-                "the Antigravity item acted while the Gemini reader was off.");
-
-            void SignIn() { controller.Login(); backend.LoginOpen = false; backend.Succeeded!(); }
-            SignIn();
-            Check(backend.Calls.SequenceEqual(["show-login", "gemini:True", "antigravity:False:sign-in"]) &&
-                  controller.AntigravityItem is (true, false, ""), "the first sign-in switched Antigravity on by itself or left its item unusable.");
-            backend.Calls.Clear();
-            controller.ToggleAntigravity();
-            Check(backend.Calls.SequenceEqual(["antigravity:True"]) && controller.AntigravityItem is (true, true, "") &&
-                  MacGeminiWebSettings.Load(directory) is { AntigravityActive: true } && feedback.Count == 1, "checking the item did not switch Antigravity on and save it.");
-            // A later sign-in asks the source that is on to read again.
-            backend.Calls.Clear();
-            SignIn();
-            Check(backend.Calls.SequenceEqual(["show-login", "gemini:True", "antigravity:True:sign-in"]), "a sign-in did not wake Antigravity after Gemini.");
-            // 끄기: Antigravity off with the Gemini reader, the choice kept and shown on the disabled item.
-            backend.Calls.Clear();
-            controller.Off();
-            Check(backend.Calls.SequenceEqual(["antigravity:False", "gemini:False"]) &&
-                  controller.AntigravityItem is (false, true, AntigravityWebText.EnableGemini) &&
-                  MacGeminiWebSettings.Load(directory) is { Enabled: false, AntigravityEnabled: true }, "'끄기' did not switch both off and keep the choice.");
-            backend.Calls.Clear();
-            SignIn();
-            Check(backend.Calls.SequenceEqual(["show-login", "gemini:True", "antigravity:True:sign-in"]), "signing in again did not restore the kept choice.");
-            controller.ToggleAntigravity();
-            Check(backend.Calls[^1] == "antigravity:False" && controller.AntigravityItem is (true, false, "") &&
-                  MacGeminiWebSettings.Load(directory) is { Enabled: true, AntigravityEnabled: false }, "unchecking did not switch only Antigravity off.");
-            controller.ToggleAntigravity();
-
-            // 로그아웃: choice cleared, both off, both caches, both readers, then the data store; never switched on again by itself.
-            backend.Calls.Clear();
-            await controller.LogoutAsync();
-            Check(backend.Calls.SequenceEqual(["antigravity:False", "gemini:False", "delete-cache", "wait-reads", "remove-store"]) &&
-                  MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: false, AntigravityEnabled: false } &&
-                  controller.AntigravityItem is (false, false, AntigravityWebText.EnableGemini), "logout order or the cleared choice is wrong.");
-            backend.Calls.Clear();
-            SignIn();
-            Check(backend.Calls[^1] == "antigravity:False:sign-in" && !settings.AntigravityEnabled, "signing in after logout switched Antigravity on.");
-            // A logout that cannot remove the data store still leaves the choice cleared.
-            controller.ToggleAntigravity();
-            backend.RemoveResult = false;
-            await controller.LogoutAsync();
-            Check(MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: true, AntigravityEnabled: false } &&
-                  controller.AntigravityItem is (false, false, AntigravityWebText.EnableGemini), "a failed logout kept the Antigravity choice.");
-        }
-        finally { Directory.Delete(directory, recursive: true); }
-        return "Antigravity menu (4th item, default off; disabled with the enable-Gemini text while Gemini is off; separate saved choice; Gemini off keeps it; sign-in wakes it after Gemini; " +
-               "logout clears it first, failure included)";
-    }
-
-    private sealed class NoClient : IAccountQuotaClient
+    // Passes only the Antigravity query on to the real client, so no other CLI can be started from here.
+    private sealed class OnlyAntigravity(AccountQuotaClient client) : IAccountQuotaClient
     {
         public Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("synthetic: no query is expected");
+            provider == QuotaProvider.Antigravity ? client.ReadAsync(provider, cancellationToken)
+                : throw new InvalidOperationException("synthetic: only Antigravity is expected");
     }
 
-    internal static async Task<string> VerifyBackendAsync(CancellationToken cancellationToken)
+    private static string Json(DateTimeOffset fiveHourReset, double fiveHourLeft, DateTimeOffset weeklyReset, double weeklyLeft)
     {
-        string directory = Path.Combine(Path.GetTempPath(), "antigravity-backend-" + Guid.NewGuid().ToString("N"));
+        static string Time(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
+        return "{\"status\":\"SUCCESS\",\"num_turns\":0," +
+               "\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0}," +
+               "\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[" +
+               $"{{\"id\":\"gemini-weekly\",\"window\":\"weekly\",\"remaining_fraction\":{Number(weeklyLeft)},\"reset_time\":\"{Time(weeklyReset)}\"}}," +
+               $"{{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":{Number(fiveHourLeft)},\"reset_time\":\"{Time(fiveHourReset)}\"}}" +
+               "]}]}}}\n";
+    }
+
+    private static void Script(string path, string body)
+    {
+        File.WriteAllText(path, "#!/bin/sh\n" + body);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private static bool Running(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    // Polls on the main thread; 'sample' also runs on every pass.
+    private static async Task<bool> Until(Func<bool> condition, Action? sample = null)
+    {
+        DateTime end = DateTime.UtcNow.AddSeconds(10);
+        while (true)
+        {
+            sample?.Invoke();
+            if (condition()) return true;
+            if (DateTime.UtcNow >= end) return false;
+            await Task.Delay(50);
+        }
+    }
+
+    private static nint[] AppWindows()
+    {
+        var handles = new List<nint>();
+        foreach (NSWindow window in NSApplication.SharedApplication.DangerousWindows) handles.Add(window.Handle);
+        return handles.ToArray();
+    }
+
+    internal static async Task<string> VerifyCliAsync(MacStatusPanel panel, ScheduleSnapshot schedule, IReadOnlyList<ProviderStatus> providers,
+        QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now)
+    {
+        // A Finder-launched app has only the system directories in PATH; the official install folder is still searched.
+        string[] found = MacCliPaths.Candidates(QuotaProvider.Antigravity, ["/usr/bin", "/bin", "/usr/sbin", "/sbin"],
+            "/Users/synthetic", "/").ToArray();
+        Check(found.SequenceEqual(["/usr/bin/agy", "/bin/agy", "/usr/sbin/agy", "/sbin/agy",
+            "/Users/synthetic/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"]),
+            "the CLI search paths are [" + string.Join(", ", found) + "].");
+
+        string directory = Path.Combine(Path.GetTempPath(), "antigravity-cli-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
-            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
-            var geminiCache = QuotaCacheAdapter.ForGeminiWeb(store);
-            var antigravityCache = QuotaCacheAdapter.ForAntigravityWeb(store);
-            // The monitors are never started, so no read runs. Both readers' main-thread dispatch throws, so neither can
-            // create a window or a web view; the login window is never shown.
-            static void NoRead(Action _) => throw new InvalidOperationException("synthetic: no read is expected");
-            var gemini = new MacGeminiUsageReader(NoRead);
-            var antigravity = new MacAntigravityUsageReader(NoRead);
-            var login = new MacGeminiLoginWindow(_ => { });
+            string command = Path.Combine(directory, "agy");
+            string At(string name) => Path.Combine(directory, name);
+            // Records how it was started; "signin" switches it to the sign-in diagnostic.
+            Script(command,
+                "d=$(dirname \"$0\")\necho $$ >> \"$d/pids\"\nprintf '%s\\n' \"$@\" > \"$d/args\"\n" +
+                "if read -r line; then : > \"$d/input\"; fi\n" +
+                "if [ -f \"$d/signin\" ]; then echo 'Error: authentication required' >&2; exit 1; fi\n" +
+                "cat \"$d/answer.json\"\n");
             DateTimeOffset utc = DateTimeOffset.UtcNow;
-            async Task Save()
-            {
-                await geminiCache.WriteAsync(GeminiReading(utc), utc, [], cancellationToken);
-                await antigravityCache.WriteAsync(Reading(utc), utc, [], cancellationToken);
-            }
-            async Task<(bool Gemini, bool Antigravity)> Saved() => (await geminiCache.ReadAsync(cancellationToken) is not null,
-                await antigravityCache.ReadAsync(cancellationToken) is not null);
-            static QuotaSourceMode Mode(AccountQuotaMonitor monitor) =>
-                monitor.Snapshot().Single(state => state.Provider == QuotaProvider.Antigravity).Mode;
-            AccountQuotaMonitor Create(bool geminiOn, bool antigravityOn) => new(AccountQuotaMonitor.CreateSources(new NoClient(), store,
-                gemini, geminiOn, antigravity, antigravityOn, MacScreenCoverage.Readiness), store);
-            MacGeminiWebBackend Backend(AccountQuotaMonitor? monitor) => new(() => monitor, store, gemini, antigravity, login, cancellationToken);
+            DateTimeOffset fiveHourReset = DateTimeOffset.FromUnixTimeSeconds(utc.AddHours(3).ToUnixTimeSeconds());
+            DateTimeOffset weeklyReset = DateTimeOffset.FromUnixTimeSeconds(utc.AddDays(4).ToUnixTimeSeconds());
+            File.WriteAllText(At("answer.json"), Json(fiveHourReset, 0.7, weeklyReset, 0.45));
 
-            foreach (var (geminiOn, antigravityOn, expected) in new[] { (true, true, QuotaSourceMode.Active), (true, false, QuotaSourceMode.Off),
-                (false, true, QuotaSourceMode.Off), (false, false, QuotaSourceMode.Off) })
+            var client = new OnlyAntigravity(new AccountQuotaClient(workingDirectory: At("work"), agyExecutable: command));
+            var store = new UsageStore(At("burgerclock.db"));
+            // The Gemini reader is registered but off; its main-thread dispatch throws, so no web view can be created.
+            var gemini = new MacGeminiUsageReader(_ => throw new InvalidOperationException("synthetic: no read is expected"));
+            using var monitor = new AccountQuotaMonitor(AccountQuotaMonitor.CreateSources(client, store, gemini, false)
+                .Where(item => item.Source.Provider is QuotaProvider.Gemini or QuotaProvider.Antigravity), store);
+            QuotaState State() => monitor.Snapshot().Single(state => state.Provider == QuotaProvider.Antigravity);
+            Check(State() is { Mode: QuotaSourceMode.Active, Reading: null }, "the source is not on from the start without any setting.");
+            // Windows that appear while the reads run (looked for on every poll and once at the end).
+            nint[] windows = AppWindows();
+            var added = new HashSet<nint>();
+            void Watch() => added.UnionWith(AppWindows().Except(windows));
+            QuotaState[] Boxes() => [codex, claude, xai, State()];
+            void Draw()
             {
-                using var started = Create(geminiOn, antigravityOn);
-                Check(started.Snapshot().Select(state => state.Provider).SequenceEqual(QuotaProviders.All),
-                    "the real monitor does not report the five quota sources in the snapshot order.");
-                Check(Mode(started) == expected, $"start-up with Gemini {geminiOn} / Antigravity {antigravityOn} was not {expected}.");
+                QuotaState[] states = Boxes();
+                panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
+                panel.Verify(schedule, providers, states);
             }
+            Draw();
+            int waitingBars = panel.QuotaBarCount;
 
-            using (var monitor = Create(geminiOn: true, antigravityOn: false))
+            // Start-up reads by itself; the next read is 30 minutes later.
+            monitor.Start();
+            Check(await Until(() => State() is { Reading: not null, IsRefreshing: false }, Watch), "start-up did not read through the CLI.");
+            QuotaState first = State();
+            Check(first.Failure is null && AntigravityUsageCli.IsReading(first.Reading!) &&
+                  first.Reading!.Windows.Select(window => window.Id).SequenceEqual([AntigravityUsageCli.FiveHourId, AntigravityUsageCli.WeeklyId]) &&
+                  first.Reading.Windows.Select(window => Math.Round(window.UsedPercent, 6)).SequenceEqual([30, 55]) &&
+                  first.Reading.Windows.Select(window => window.ResetsAtUtc).SequenceEqual([fiveHourReset, weeklyReset]) &&
+                  first.NextCheckUtc is { } due && Math.Abs((due - first.LastSuccessfulCheckUtc!.Value).TotalMinutes - 30) < 0.1,
+                "the reading, its row IDs, exact resets or the 30-minute schedule are wrong.");
+            Check(File.ReadAllLines(At("args")).SequenceEqual(["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"]) &&
+                  !File.Exists(At("input")), "the command line is wrong or the command was given input.");
+            Draw();
+            QuotaSectionText section = QuotaPanelModel.Sections(Boxes(), DateTimeOffset.UtcNow).Single(item => item.Provider == QuotaProvider.Antigravity);
+            Check(panel.QuotaRowIds(QuotaProvider.Antigravity).SequenceEqual([AntigravityUsageCli.FiveHourId, AntigravityUsageCli.WeeklyId]) &&
+                  panel.QuotaRowText(QuotaProvider.Antigravity, AntigravityUsageCli.FiveHourId).StartsWith("5시간  30% 사용 · ", StringComparison.Ordinal) &&
+                  panel.QuotaRowText(QuotaProvider.Antigravity, AntigravityUsageCli.WeeklyId).StartsWith("주간  55% 사용 · ", StringComparison.Ordinal) &&
+                  panel.QuotaBarCount == waitingBars + 2, "the box does not show the 5-hour and weekly rows with bars.");
+            // The reset time itself is exact (to the second) and not marked as an estimate; the row countdown is the shared one.
+            string Exact(string label, DateTimeOffset at) =>
+                $"\n{label}: {AgentSchedule.ToKst(at).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} KST\n";
+            Check(section.Detail.Contains(Exact("5시간", fiveHourReset), StringComparison.Ordinal) &&
+                  section.Detail.Contains(Exact("주간", weeklyReset), StringComparison.Ordinal) &&
+                  !section.Detail.Contains("약 20", StringComparison.Ordinal) &&
+                  section.Rows.All(row => row.Text.EndsWith(DisplayFormatting.CompactResetCountdown(
+                      row.WindowId == AntigravityUsageCli.FiveHourId ? fiveHourReset : weeklyReset, DateTimeOffset.UtcNow,
+                      row.WindowId == AntigravityUsageCli.FiveHourId ? 300 : 10080), StringComparison.Ordinal)),
+                "the reset times are not shown exactly.");
+
+            // Manual Refresh, as the host requests it, reads again.
+            File.WriteAllText(At("answer.json"), Json(fiveHourReset, 0.2, weeklyReset, 0.4));
+            MacApplication.RequestManualSourceRefresh(monitor);
+            Check(await Until(() => State() is { IsRefreshing: false, Reading: { } reading } && Math.Round(reading.Windows[0].UsedPercent, 6) == 80, Watch),
+                "manual Refresh did not read again.");
+
+            // Sign-in needed stops the schedule; manual Refresh asks again and recovers.
+            File.WriteAllText(At("signin"), "");
+            MacApplication.RequestManualSourceRefresh(monitor);
+            Check(await Until(() => State() is { IsRefreshing: false, Failure.Kind: QuotaFailureKind.LoginRequired }, Watch), "sign-in needed was not reported.");
+            Check(State() is { Reading: null, NextCheckUtc: null }, "sign-in needed kept the values or a next check.");
+            Draw();
+            string signIn = QuotaPanelModel.FailureMessage(QuotaProvider.Antigravity, QuotaFailureKind.LoginRequired);
+            Check(panel.QuotaRowText(QuotaProvider.Antigravity, "") == signIn && panel.QuotaRowTextFits(QuotaProvider.Antigravity, "") &&
+                  panel.QuotaBarCount == waitingBars, "the sign-in notice is missing or cut off.");
+            File.Delete(At("signin"));
+            MacApplication.RequestManualSourceRefresh(monitor);
+            Check(await Until(() => State() is { IsRefreshing: false, Reading: not null, Failure: null }, Watch), "manual Refresh did not recover after sign-in.");
+
+            // No window was created by any read, and every started command is gone.
+            Watch();
+            Check(added.Count == 0, $"{added.Count} app window(s) appeared while the reads ran.");
+            await monitor.StopAsync();
+            int[] started = File.ReadAllLines(At("pids")).Select(line => int.Parse(line, CultureInfo.InvariantCulture)).ToArray();
+            Check(started.Length == 4 && !started.Any(Running), $"{started.Count(Running)} of {started.Length} commands are still running.");
+
+            // A command that hangs with a child of its own: time-out, and both processes are ended.
+            string hung = At("agy-hung");
+            Script(hung, "d=$(dirname \"$0\")\nsleep 30 &\necho $! > \"$d/hung-child\"\necho $$ > \"$d/hung\"\nwait\n");
+            async Task<QuotaFailure?> Read(string executable)
             {
-                var backend = Backend(monitor);
-                int changes = 0;
-                monitor.Changed += () => changes++;
-                backend.SetAntigravity(true);
-                Check(Mode(monitor) == QuotaSourceMode.Active && changes == 1, "switching on did not activate the source.");
-                backend.SetAntigravity(true);
-                backend.SetAntigravity(true, afterSignIn: true);
-                Check(Mode(monitor) == QuotaSourceMode.Active && changes == 1, "a source that is on was reset instead of asked to read again.");
-                await Save();
-                backend.SetAntigravity(false);
-                Check(Mode(monitor) == QuotaSourceMode.Off && await Saved() == (true, true), "switching off did not keep the saved reading.");
-                backend.SetEnabled(false);
-                await backend.DeleteCacheAsync();
-                Check(await Saved() == (false, false), "logout's delete left a saved reading with a running monitor.");
-                await backend.WaitReadsAsync();
+                try
+                {
+                    await new AccountQuotaClient(workingDirectory: At("work"), timeout: TimeSpan.FromSeconds(2), agyExecutable: executable)
+                        .ReadAsync(QuotaProvider.Antigravity, CancellationToken.None);
+                    return null;
+                }
+                catch (QuotaReadException error) { return error.Failure; }
             }
-            // Started off (never switched): logout's "off" is still passed on, which is what allows the delete.
-            using (var monitor = Create(geminiOn: false, antigravityOn: false))
-            {
-                var backend = Backend(monitor);
-                await Save();
-                backend.SetAntigravity(false);
-                backend.SetEnabled(false);
-                await backend.DeleteCacheAsync();
-                Check(await Saved() == (false, false), "logout's delete failed for sources that started off.");
-            }
-            // Without any web reader neither source can be switched; the calls are ignored and logout still deletes both.
-            using (var monitor = new AccountQuotaMonitor(new NoClient(), store))
-            {
-                var backend = Backend(monitor);
-                await Save();
-                backend.SetEnabled(true);
-                backend.SetAntigravity(true, afterSignIn: true);
-                backend.SetAntigravity(false);
-                backend.SetEnabled(false);
-                await backend.DeleteCacheAsync();
-                Check(Mode(monitor) == QuotaSourceMode.Unavailable && await Saved() == (false, false), "logout's delete failed without web sources.");
-            }
-            // A monitor without an Antigravity source, and no monitor at all: both entries are still deleted.
-            using (var monitor = new AccountQuotaMonitor(new NoClient(), store, geminiWebReader: gemini, geminiWebEnabled: true))
-            {
-                var backend = Backend(monitor);
-                await Save();
-                backend.SetAntigravity(true);
-                backend.SetAntigravity(false);
-                backend.SetEnabled(false);
-                await backend.DeleteCacheAsync();
-                Check(Mode(monitor) == QuotaSourceMode.Unavailable && await Saved() == (false, false), "logout's delete failed without an Antigravity source.");
-            }
-            var early = Backend(null);
-            await Save();
-            early.SetAntigravity(false);
-            early.SetEnabled(false);
-            await early.DeleteCacheAsync();
-            Check(await Saved() == (false, false), "logout's delete left a saved reading without a monitor.");
+            Check((await Read(hung))?.Kind == QuotaFailureKind.Timeout, "a hung command was not a time-out.");
+            int[] hanging = new[] { "hung", "hung-child" }
+                .Select(name => int.Parse(File.ReadAllText(At(name)).Trim(), CultureInfo.InvariantCulture)).ToArray();
+            Check(await Until(() => !hanging.Any(Running)), "a process of the timed-out command is still running.");
+            Check((await Read(At("agy-missing")))?.Kind == QuotaFailureKind.NotInstalled, "a missing command was not reported as not installed.");
         }
         finally
         {
             try { Directory.Delete(directory, recursive: true); }
             catch (IOException) { }
         }
-        return "Antigravity backend (real monitor and temporary DB: start-up mode needs both settings, an active source is not reset, logout deletes both caches with, without and before a monitor)";
+        return "Antigravity CLI (stand-in script, real shared client/source/monitor: ~/.local/bin searched with a Finder PATH; on from the start; exact arguments, no input; " +
+               "two rows with the shared IDs and exact reset times; 30 min; host manual Refresh; sign-in needed stops and recovers; no app window created; " +
+               "no process left, hung command and its child ended; missing command = not installed)";
     }
+
+    internal static QuotaReading Reading(DateTimeOffset utc) => new(QuotaProvider.Antigravity,
+    [
+        new(AntigravityUsageCli.FiveHourId, "5시간", 30, utc.ToUniversalTime().AddHours(3), 300),
+        new(AntigravityUsageCli.WeeklyId, "주간", 55, utc.ToUniversalTime().AddDays(4), 10080)
+    ]);
 
     private static QuotaReading GeminiReading(DateTimeOffset utc) => new(QuotaProvider.Gemini,
     [
@@ -352,39 +220,31 @@ internal static class MacAntigravitySmoke
         new(GeminiUsagePage.WeeklyId, "주간", 12, utc.AddDays(5), 10080)
     ]);
 
-    private static QuotaReading Reading(DateTimeOffset utc) => new(QuotaProvider.Antigravity,
-    [
-        new(AntigravityUsagePage.FiveHourId, "5시간", 30, utc.ToUniversalTime().AddHours(3), 300),
-        new(AntigravityUsagePage.WeeklyId, "주간", 55, utc.ToUniversalTime().AddDays(4), 10080)
-    ]);
-
-    private static QuotaState Web(QuotaProvider provider, DateTimeOffset utc, QuotaReading? reading, QuotaFailure? failure = null) =>
+    private static QuotaState Result(QuotaProvider provider, DateTimeOffset utc, QuotaReading? reading, QuotaFailure? failure = null) =>
         new(provider, reading, CheckedAtUtc: utc.AddMinutes(-2), LastSuccessfulCheckUtc: reading is null ? null : utc.AddMinutes(-2),
             NextCheckUtc: utc.AddMinutes(13), ContinuityId: 1, Failure: failure, HasResultSinceModeChange: true,
-            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
+            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityCli);
 
-    // The Antigravity box while its source is switched off, as the shared monitor reports it: one muted notice.
-    internal static QuotaState Off() => new(QuotaProvider.Antigravity, ContinuityId: 1, Mode: QuotaSourceMode.Off,
-        Presentation: QuotaPresentationPolicy.AntigravityWeb);
+    // The Antigravity box before its first read: one muted placeholder row.
+    internal static QuotaState Waiting() => new(QuotaProvider.Antigravity, ContinuityId: 1,
+        Presentation: QuotaPresentationPolicy.AntigravityCli);
 
-    // The Antigravity box while it is on and holds a synthetic reading.
+    // The Antigravity box holding a synthetic reading.
     internal static QuotaState On(DateTimeOffset now) =>
-        Web(QuotaProvider.Antigravity, now.ToUniversalTime(), Reading(now.ToUniversalTime()));
+        Result(QuotaProvider.Antigravity, now.ToUniversalTime(), Reading(now.ToUniversalTime()));
 
     // The five states in the monitor's snapshot order (the panel arranges them in the shared box order), with both Google
-    // web sources holding a synthetic reading: the most rows and bars.
+    // boxes holding a synthetic reading: the most rows and bars.
     internal static QuotaState[] FiveBoxes(QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now) =>
-        [codex, claude, Web(QuotaProvider.Gemini, now.ToUniversalTime(), GeminiReading(now.ToUniversalTime())), xai, On(now)];
+        [codex, claude, Result(QuotaProvider.Gemini, now.ToUniversalTime(), GeminiReading(now.ToUniversalTime())), xai, On(now)];
 
     internal static string VerifyPanel(MacStatusPanel panel, ScheduleSnapshot schedule, IReadOnlyList<ProviderStatus> providers,
         QuotaState codex, QuotaState claude, QuotaState xai, DateTimeOffset now)
     {
         DateTimeOffset utc = now.ToUniversalTime();
         QuotaFailure signIn = new(QuotaFailureKind.LoginRequired, "synthetic");
-        QuotaState gemini = Web(QuotaProvider.Gemini, utc, GeminiReading(utc));
-        QuotaState antigravity = Web(QuotaProvider.Antigravity, utc, Reading(utc));
-        QuotaState Waiting(QuotaProvider provider) => new(provider, ContinuityId: 1,
-            Presentation: provider == QuotaProvider.Gemini ? QuotaPresentationPolicy.GeminiWeb : QuotaPresentationPolicy.AntigravityWeb);
+        QuotaState gemini = Result(QuotaProvider.Gemini, utc, GeminiReading(utc));
+        QuotaState antigravity = On(now);
 
         // The box order on screen, top to bottom, written out: the states are passed in another order (xAI before Antigravity).
         QuotaProvider[] onScreen = [QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Gemini, QuotaProvider.Antigravity, QuotaProvider.Xai];
@@ -425,37 +285,28 @@ internal static class MacAntigravitySmoke
                 sections.Single(item => item.Provider == QuotaProvider.Antigravity));
         }
 
-        // Switched off, or waiting for the Gemini reader: one muted notice in its own box, no bar, no check times.
-        string[]? geminiLines = null;
-        nfloat geminiHeight = 0, offHeight = 0;
-        int offBars = 0;
-        foreach (var (state, text) in new[] { (Off(), AntigravityWebText.OffText),
-                     (Off() with { Mode = QuotaSourceMode.Unavailable }, AntigravityWebText.EnableGemini) })
-        {
-            var shown = Show(gemini, state);
-            Check(shown.Antigravity.Heading.Text == "Antigravity" &&
-                  shown.Antigravity.Rows is [{ Tone: PanelTone.Muted, UsedPercent: null } notice] && notice.Text == text &&
-                  panel.QuotaMetadataHidden(QuotaProvider.Antigravity) &&
-                  panel.QuotaBoxLines(QuotaProvider.Antigravity).SequenceEqual(["Antigravity", text]),
-                  $"Antigravity {state.Mode} is not one muted notice in its own box.");
-            geminiLines ??= panel.QuotaBoxLines(QuotaProvider.Gemini);
-            if (geminiHeight == 0) { geminiHeight = panel.QuotaBoxHeight(QuotaProvider.Gemini); offBars = panel.QuotaBarCount; }
-            offHeight = panel.QuotaBoxHeight(QuotaProvider.Antigravity);
-        }
+        // No result yet: one muted placeholder row in its own box, no bar.
+        var empty = Show(gemini, Waiting());
+        Check(empty.Antigravity.Heading.Text == "Antigravity" &&
+              empty.Antigravity.Rows is [{ Tone: PanelTone.Muted, UsedPercent: null, Text: "한도 조회 대기" }],
+            "the waiting Antigravity box is not one muted placeholder row.");
+        string[] geminiLines = panel.QuotaBoxLines(QuotaProvider.Gemini);
+        nfloat geminiHeight = panel.QuotaBoxHeight(QuotaProvider.Gemini), waitingHeight = panel.QuotaBoxHeight(QuotaProvider.Antigravity);
+        int waitingBars = panel.QuotaBarCount;
 
-        // Both with values: two more bars in the Antigravity box, the Gemini box exactly as before. Every web row says
-        // "약 ... 후 리셋"; only the Antigravity detail marks the reset time itself as an estimate ("약 yyyy-MM-dd HH:mm KST").
+        // With values: two more bars in the Antigravity box, the Gemini box exactly as before. Only the Gemini web detail
+        // comes from a page; the Antigravity detail names the official CLI and has no estimate mark.
         var both = Show(gemini, antigravity);
-        Check(panel.QuotaBarCount == offBars + 2 && panel.QuotaBoxHeight(QuotaProvider.Antigravity) > offHeight &&
+        Check(panel.QuotaBarCount == waitingBars + 2 && panel.QuotaBoxHeight(QuotaProvider.Antigravity) > waitingHeight &&
               panel.QuotaBoxHeight(QuotaProvider.Gemini) == geminiHeight &&
-              panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines!),
-              "switching Antigravity on did not add two bars to its own box only.");
+              panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines),
+              "Antigravity values did not add two bars to its own box only.");
         Check(both.Gemini.Heading.Text == "Gemini" && both.Antigravity.Heading.Text == "Antigravity" &&
               panel.QuotaRowIds(QuotaProvider.Gemini).Length == 2 && panel.QuotaRowIds(QuotaProvider.Antigravity).Length == 2 &&
-              both.Antigravity.Rows.All(row => row.Text.Contains("약 ", StringComparison.Ordinal) && row.Detail.Contains("약 20", StringComparison.Ordinal)) &&
-              !both.Gemini.Detail.Contains("약 20", StringComparison.Ordinal) &&
-              !both.Gemini.Detail.Contains("Antigravity 설정", StringComparison.Ordinal),
-              "the two boxes, their rows or the estimate mark are wrong.");
+              both.Antigravity.Detail.Contains("공식 Antigravity CLI(agy /usage)", StringComparison.Ordinal) &&
+              !both.Antigravity.Detail.Contains("약 20", StringComparison.Ordinal) &&
+              !both.Gemini.Detail.Contains("Antigravity CLI", StringComparison.Ordinal),
+              "the two boxes, their rows or details are wrong.");
         Check(new[] { both.Gemini, both.Antigravity }.All(section =>
                   section.Detail.Contains(MacPollingDiagnosticSmoke.FixedCadenceLine, StringComparison.Ordinal)),
               "a box detail does not state the fixed cadence.");
@@ -485,26 +336,23 @@ internal static class MacAntigravitySmoke
         Show(gemini, antigravity);
         Picture("both");
 
-        // No result yet in either box: one placeholder row each, no bars.
-        var waiting = Show(Waiting(QuotaProvider.Gemini), Waiting(QuotaProvider.Antigravity));
-        Check(waiting.Gemini.Rows is [{ UsedPercent: null }] && waiting.Antigravity.Rows is [{ UsedPercent: null }] &&
-              panel.QuotaBarCount == offBars - 2, "a waiting box drew a bar or more than one row.");
+        Show(gemini, Waiting());
         Picture("waiting");
-        // Gemini needs a sign-in: the Antigravity box says so instead of showing its earlier values.
-        var geminiSignIn = Show(Web(QuotaProvider.Gemini, utc, null, signIn), antigravity);
-        Check(geminiSignIn.Antigravity.Rows is [{ Text: AntigravityWebText.GeminiLoginRequired, Tone: PanelTone.Danger }] &&
-              panel.QuotaBarCount == offBars - 2, "the Gemini sign-in state did not replace the Antigravity values.");
-        Picture("gemini-sign-in");
+        // Independent sources: a needed Gemini sign-in leaves the Antigravity values.
+        var geminiSignIn = Show(Result(QuotaProvider.Gemini, utc, null, signIn), antigravity);
+        Check(geminiSignIn.Antigravity.Rows.Count == 2 && geminiSignIn.Antigravity.Rows.All(row => row.UsedPercent is not null) &&
+              panel.QuotaBarCount == waitingBars, "the Gemini sign-in state changed the Antigravity box.");
         // Only Antigravity needs a sign-in: its box warns, the Gemini box keeps its values.
-        var ownSignIn = Show(gemini, Web(QuotaProvider.Antigravity, utc, null, signIn));
+        var ownSignIn = Show(gemini, Result(QuotaProvider.Antigravity, utc, null, signIn));
         Check(ownSignIn.Antigravity.Rows is [{ Tone: PanelTone.Danger } warning] &&
               warning.Text == QuotaPanelModel.FailureMessage(QuotaProvider.Antigravity, QuotaFailureKind.LoginRequired) &&
-              panel.QuotaBarCount == offBars && panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines!),
+              panel.QuotaBarCount == waitingBars && panel.QuotaBoxLines(QuotaProvider.Gemini).SequenceEqual(geminiLines),
               "the Antigravity sign-in state is wrong.");
-        // The longest one-line failure notices of both web sources are shown whole (Show checks every notice row).
+        Picture("sign-in");
+        // The longest one-line failure notices of both sources are shown whole (Show checks every notice row).
         foreach (QuotaFailureKind kind in Enum.GetValues<QuotaFailureKind>())
-            Show(Web(QuotaProvider.Gemini, utc, null, new(kind, "synthetic")),
-                Web(QuotaProvider.Antigravity, utc, null, new(kind, "synthetic")));
+            Show(Result(QuotaProvider.Gemini, utc, null, new(kind, "synthetic")),
+                Result(QuotaProvider.Antigravity, utc, null, new(kind, "synthetic")));
 
         // The usual screens with the most rows: popover not cut off, every control reachable, and every line of all five
         // boxes (down to xAI at the bottom) can be scrolled into view, even where a box is taller than the area.
@@ -523,8 +371,8 @@ internal static class MacAntigravitySmoke
             sizes.Add($"{screen}pt screen: popover {size.Height:0}pt, quota area {panel.QuotaAreaHeight:0}pt of {panel.QuotaRowsHeight:0}pt boxes");
         }
         panel.FitFor(full.Layout.UsableHeight);
-        Show(gemini, Off());
-        return $"separate Antigravity box, fourth above xAI (off/unavailable one muted notice; Gemini box unchanged; both values, Antigravity reset marked as an estimate; " +
-               $"waiting; Gemini and own sign-in; every web notice whole; value-only update keeps the boxes; all lines of five boxes down to xAI reachable: {string.Join("; ", sizes)})";
+        Show(gemini, Waiting());
+        return $"separate Antigravity box, fourth above xAI (waiting one muted row; Gemini box unchanged; both values without an estimate mark; " +
+               $"Gemini sign-in does not touch it; own sign-in; every notice whole; value-only update keeps the boxes; all lines of five boxes down to xAI reachable: {string.Join("; ", sizes)})";
     }
 }

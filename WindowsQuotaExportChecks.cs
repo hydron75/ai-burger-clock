@@ -92,7 +92,8 @@ internal static class WindowsQuotaExportChecks
         {
             if (Gate is not null) await Gate.Task.WaitAsync(cancellationToken);
             if (Fail) throw new InvalidDataException(Credentials.SyntheticToken);
-            return Readings(clock.GetUtcNow()).Single(s => s.Provider == provider).Reading!;
+            return provider == QuotaProvider.Antigravity ? AntigravityUsageTests.Reading(clock.GetUtcNow()) :
+                Readings(clock.GetUtcNow()).Single(s => s.Provider == provider).Reading!;
         }
     }
 
@@ -310,9 +311,11 @@ internal static class WindowsQuotaExportChecks
             f.Http.Reply = (index, ct) => index == 0 ? blocked.Task.WaitAsync(ct) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
             for (int round = 0; round < 40; round++)
             {
+                int before = completions;
                 client.Fail = round % 2 == 1;
+                monitor.RequestSourceRefresh(QuotaProvider.Antigravity);
                 await Task.WhenAll(QuotaProviders.Boxes.Select(p => monitor.RefreshSourceIfDueAsync(p))).WaitAsync(TimeSpan.FromSeconds(3));
-                Check(completions == (round + 1) * QuotaProviders.Boxes.Count(QuotaNames.HasCliRoute), "parallel completion round has no missed or duplicate enabled Provider success/failure");
+                Check(completions - before is >= 3 and <= 4, "three completion Providers plus at most one independent Antigravity transition send per round");
             }
             Check(f.Http.Count <= 1, "slow sender never holds Provider callbacks");
             blocked.TrySetResult(new HttpResponseMessage(HttpStatusCode.OK)); await f.Service.WaitForIdleAsync();
@@ -325,8 +328,8 @@ internal static class WindowsQuotaExportChecks
             var cachedStore = new UsageStore(Path.Combine(f.DirectoryPath, "synthetic-cache.db"));
             foreach (var state in f.States.Where(state => state.Provider != QuotaProvider.Antigravity))
                 await cachedStore.SaveQuotaAsync(new(1, state.Reading!, f.Time.GetUtcNow().AddHours(-1), []));
-            var cachedAntigravity = AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), f.Time.GetUtcNow()).Reading!;
-            await QuotaCacheAdapter.ForAntigravityWeb(cachedStore).WriteAsync(cachedAntigravity,
+            var cachedAntigravity = AntigravityUsageTests.Reading(f.Time.GetUtcNow());
+            await QuotaCacheAdapter.ForCli(cachedStore, QuotaProvider.Antigravity).WriteAsync(cachedAntigravity,
                 f.Time.GetUtcNow().AddHours(-1), [], default);
             var client = new Client(f.Time) { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
             using var monitor = new AccountQuotaMonitor(client, cachedStore, f.Time.GetUtcNow);
@@ -339,13 +342,14 @@ internal static class WindowsQuotaExportChecks
                 Check(monitor.Snapshot().Single(s => s.Provider == QuotaProvider.Gemini) is { IsRefreshing: false, Reading: null, NextCheckUtc: null },
                     "startup ignores historical Gemini cache and starts no Gemini query");
                 Check(monitor.Snapshot().Single(s => s.Provider == QuotaProvider.Antigravity) is
-                    { Mode: QuotaSourceMode.Unavailable, IsRefreshing: false, Reading: null, NextCheckUtc: null },
-                    "startup with an unregistered Antigravity reader ignores its web cache");
+                    { Mode: QuotaSourceMode.Active, IsRefreshing: true, Reading: not null, IsPrevious: true },
+                    "startup restores the CLI cache as previous before its first live result");
                 Check(completions == 0 && f.Http.Count == 0 && f.Vault.Reads == 0, "startup/cache/start events do not export");
                 client.Gate.SetResult();
-                await Wait(() => Volatile.Read(ref completions) == QuotaProviders.Boxes.Count(QuotaNames.HasCliRoute));
+                await Wait(() => monitor.Snapshot().Where(s => QuotaNames.HasCliRoute(s.Provider)).All(s => s.LastSuccessfulCheckUtc == f.Time.GetUtcNow()) &&
+                    Volatile.Read(ref completions) >= 3);
                 await f.Service.WaitForIdleAsync();
-                Check(completions == QuotaProviders.Boxes.Count(QuotaNames.HasCliRoute) && f.Http.Count > 0, "only completed live enabled Provider startup reads export");
+                Check(completions is >= 3 and <= 4 && f.Http.Count > 0, "startup exports the three completion callbacks and at most one standalone Antigravity change");
             }
             finally { await monitor.StopAsync(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); }
         }

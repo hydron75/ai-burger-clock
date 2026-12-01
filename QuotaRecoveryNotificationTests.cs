@@ -39,7 +39,7 @@ internal static class QuotaRecoveryNotificationTests
         foreach (QuotaProvider provider in QuotaProviders.Boxes)
         {
             var engine = new QuotaRecoveryNotifications();
-            bool eligible = QuotaNames.HasCliRoute(provider);
+            bool eligible = QuotaEarlyResetNotificationTests.IsEligible(provider);
             Check(engine.Observe(Provider(provider, 1, Row()), true, eligible) is null, provider + " silent first observation");
             QuotaRecoveryAlert? alert = engine.Observe(Provider(provider, 2, Row(used: 20)), true, eligible);
             if (!eligible)

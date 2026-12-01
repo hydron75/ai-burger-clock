@@ -429,7 +429,7 @@ internal static class QuotaSchedulingTests
         using (var restarted = new AccountQuotaMonitor(client, store, () => Now))
         {
             restarted.Start();
-            await MonitorTests.WaitUntilAsync(() => restarted.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state =>
+            await MonitorTests.WaitUntilAsync(() => restarted.Snapshot().Where(state => restarted.EmitsObservations(state.Provider)).All(state =>
                 state.CheckedAtUtc.HasValue && !state.IsRefreshing), milliseconds: 5000);
             await restarted.StopAsync();
             QuotaCache? compact = await store.ReadQuotaAsync(QuotaProvider.Claude);
@@ -447,7 +447,7 @@ internal static class QuotaSchedulingTests
             ? advanced : new QuotaReading(provider, [Window(20)]));
         using var again = new AccountQuotaMonitor(client, store, () => inOldBand);
         again.Start();
-        await MonitorTests.WaitUntilAsync(() => again.Snapshot().Where(state => QuotaNames.HasCliRoute(state.Provider)).All(state =>
+        await MonitorTests.WaitUntilAsync(() => again.Snapshot().Where(state => again.EmitsObservations(state.Provider)).All(state =>
             state.CheckedAtUtc.HasValue && !state.IsRefreshing), milliseconds: 5000);
         await again.StopAsync();
         QuotaCache? persisted = await store.ReadQuotaAsync(QuotaProvider.Claude);

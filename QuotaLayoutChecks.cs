@@ -54,7 +54,7 @@ internal static class QuotaLayoutChecks
             Box(QuotaProvider.Gemini).Controls.OfType<AccountQuotaView.RowLabel>().Count() == 1 &&
             Box(antigravity).Controls.OfType<AccountQuotaView.RowLabel>().Count() == 1 && Bars() == 0,
             "two source placeholders occupy separate boxes without bars");
-        QuotaReading ag = AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), now).Reading!;
+        QuotaReading ag = AntigravityUsageTests.Reading(now);
         var geminiWeb = GeminiUsagePage.Parse(new(GeminiUsagePage.Url, GeminiUsagePageTests.English),
             GeminiUsagePageTests.Now, TimeZoneInfo.Utc).Reading!;
         providers[(int)QuotaProvider.Gemini] = new(QuotaProvider.Gemini, geminiWeb, LastSuccessfulCheckUtc: now);
@@ -65,15 +65,15 @@ internal static class QuotaLayoutChecks
             antigravityBox.Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
             geminiBox.Controls.OfType<Label>().Any(label => label.Text == "Gemini") &&
             antigravityBox.Controls.OfType<Label>().Any(label => label.Text == "Antigravity"),
-            "each web source gets its own heading and two bars");
-        Check(view.DetailFor(antigravityBox).Contains("약 ", StringComparison.Ordinal) &&
+            "each source gets its own heading and two bars");
+        Check(!view.DetailFor(antigravityBox).Contains("약 ", StringComparison.Ordinal) &&
             antigravityBox.Controls.OfType<QuotaBalanceBar>().All(bar => bar.Bottom <= antigravityBox.Height),
-            "Antigravity shows approximate resets and every bar fits its box");
-        view.UpdateQuotas([.. providers, new(antigravity, Mode: QuotaSourceMode.Off)], now);
+            "Antigravity shows exact resets and every bar fits its box");
+        view.UpdateQuotas([.. providers, new(antigravity, Failure: new(QuotaFailureKind.LoginRequired, "synthetic.login"))], now);
         Check(Box(QuotaProvider.Gemini).Controls.OfType<QuotaBalanceBar>().Count() == 2 &&
             Box(antigravity).Controls.OfType<QuotaBalanceBar>().Count() == 0 &&
-            Box(antigravity).Controls.OfType<Label>().Any(label => label.Text == AntigravityWebText.OffText),
-            "turning Antigravity off keeps both independent boxes");
+            Box(antigravity).Controls.OfType<Label>().Any(label => label.Text.StartsWith("Antigravity CLI 로그인 필요", StringComparison.Ordinal)),
+            "Antigravity sign-in required keeps both independent boxes");
         return count;
     }
 }

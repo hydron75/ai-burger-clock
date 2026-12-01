@@ -65,8 +65,8 @@ internal static class MacGeminiQuotaOffSmoke
             return panel.Verify(schedule, providers, states);
         }
 
-        // A host without web readers reports both web sources unavailable; the Antigravity box then shows its own notice.
-        QuotaState antigravity = MacAntigravitySmoke.Off() with { Mode = QuotaSourceMode.Unavailable };
+        // A host without the Gemini web reader reports only that source unavailable; the Antigravity box (official CLI) waits.
+        QuotaState antigravity = MacAntigravitySmoke.Waiting();
         // Baseline without any Gemini input: the other four boxes alone, to compare bars and heights with.
         MacStatusPanel.Layout without = Show(codex, claude, xai, antigravity);
         int baselineBars = panel.QuotaBarCount;
@@ -121,7 +121,7 @@ internal static class MacGeminiQuotaOffSmoke
         Show(codex, claude, scenes[0].State, xai, antigravity);
         Check(panel.QuotaBarCount == baselineBars && panel.QuotaRowIds(QuotaProvider.Codex).Length == 2 && panel.QuotaRowIds(QuotaProvider.Claude).Length == 3 &&
               panel.QuotaRowIds(QuotaProvider.Xai).Length == 1 &&
-              panel.QuotaRowText(QuotaProvider.Antigravity, "") == AntigravityWebText.EnableGemini &&
+              panel.QuotaRowText(QuotaProvider.Antigravity, "") == "한도 조회 대기" &&
               panel.QuotaRowTextFits(QuotaProvider.Antigravity, ""), "the other four boxes changed their rows.");
 
         // A failed or waiting Gemini state still leaves the other boxes' bars and the popover alone, and a Gemini early-reset/recovery

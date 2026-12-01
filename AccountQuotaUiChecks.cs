@@ -9,6 +9,7 @@ internal sealed class TestAccountQuotaClient(Func<DateTimeOffset> clock, SmokeQu
     private int claudeCalls;
     private int geminiCalls;
     private int xaiCalls;
+    private int antigravityCalls;
     private TaskCompletionSource? claudeResponseGate;
     internal bool FailClaude { get; set; }
     internal TaskCompletionSource? NextClaudeResponseGate { set => Interlocked.Exchange(ref claudeResponseGate, value); }
@@ -17,6 +18,7 @@ internal sealed class TestAccountQuotaClient(Func<DateTimeOffset> clock, SmokeQu
         QuotaProvider.Codex => Volatile.Read(ref codexCalls),
         QuotaProvider.Claude => Volatile.Read(ref claudeCalls),
         QuotaProvider.Xai => Volatile.Read(ref xaiCalls),
+        QuotaProvider.Antigravity => Volatile.Read(ref antigravityCalls),
         _ => Volatile.Read(ref geminiCalls)
     };
     public async Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken cancellationToken)
@@ -27,6 +29,7 @@ internal sealed class TestAccountQuotaClient(Func<DateTimeOffset> clock, SmokeQu
             case QuotaProvider.Codex: Interlocked.Increment(ref codexCalls); break;
             case QuotaProvider.Claude: Interlocked.Increment(ref claudeCalls); break;
             case QuotaProvider.Xai: Interlocked.Increment(ref xaiCalls); break;
+            case QuotaProvider.Antigravity: Interlocked.Increment(ref antigravityCalls); break;
             case QuotaProvider.Gemini:
                 Interlocked.Increment(ref geminiCalls);
                 break;
@@ -37,6 +40,7 @@ internal sealed class TestAccountQuotaClient(Func<DateTimeOffset> clock, SmokeQu
         if (provider == QuotaProvider.Claude && FailClaude)
             throw new IOException("Synthetic offline condition");
         var now = clock();
+        if (provider == QuotaProvider.Antigravity) return AntigravityUsageTests.Reading(now);
         QuotaWindow[] windows = provider switch
         {
             QuotaProvider.Codex => [new("session", "5시간", 18, now.AddHours(2), 300), new("weekly", "주간", 92, now.AddDays(2), 10080)],
@@ -60,7 +64,7 @@ internal static class QuotaViewportUiChecks
         var states = new List<QuotaState>();
         foreach (var provider in QuotaProviders.Boxes)
             states.Add(new QuotaState(provider, provider == QuotaProvider.Antigravity
-                    ? AntigravityUsagePage.Parse(AntigravityUsageTests.Valid(), now).Reading
+                    ? AntigravityUsageTests.Reading(now)
                     : await client.ReadAsync(provider, CancellationToken.None),
                 LastSuccessfulCheckUtc: now, NextCheckUtc: now.AddHours(1),
                 Mode: provider == QuotaProvider.Gemini ? QuotaSourceMode.Unavailable : QuotaSourceMode.Active));

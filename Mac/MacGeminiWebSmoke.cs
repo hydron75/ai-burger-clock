@@ -122,7 +122,6 @@ internal static class MacGeminiWebSmoke
         internal bool ThrowOnRemove;
         public bool LoginOpen { get; set; }
         public void SetEnabled(bool enabled) => Calls.Add("enabled:" + enabled);
-        public void SetAntigravity(bool active, bool afterSignIn = false) { } // checked by MacAntigravitySmoke
         public Task DeleteCacheAsync() { Calls.Add("delete-cache"); return Task.CompletedTask; }
         public void ShowLogin(Action succeeded) { Calls.Add("show-login"); LoginOpen = true; Succeeded = succeeded; }
         public void CloseLogin() { if (LoginOpen) Calls.Add("close-login"); LoginOpen = false; }
@@ -137,10 +136,11 @@ internal static class MacGeminiWebSmoke
 
     internal static async Task<string> VerifyControllerAsync(NSMenu contextMenu, MacGeminiWebController appController)
     {
-        // The app's own menu: the submenu is in the right-click menu with its four items, and a fresh run starts off.
+        // The app's own menu: the submenu is in the right-click menu with its three items (no Antigravity item), and a
+        // fresh run starts off.
         NSMenuItem? item = contextMenu.Items.FirstOrDefault(entry => entry.Title == GeminiWebText.MenuTitle);
-        Check(item?.Submenu is { } appSubmenu && appSubmenu.Items.Select(entry => entry.Title).SequenceEqual(["로그인…", "끄기", "로그아웃", AntigravityWebText.MenuLabel]),
-            "the right-click menu has no 'Gemini 사용량' submenu with 로그인… / 끄기 / 로그아웃 / Antigravity.");
+        Check(item?.Submenu is { } appSubmenu && appSubmenu.Items.Select(entry => entry.Title).SequenceEqual(["로그인…", "끄기", "로그아웃"]),
+            "the right-click menu has no 'Gemini 사용량' submenu with exactly 로그인… / 끄기 / 로그아웃.");
         Check(!appController.Enabled && !appController.HasSession && appController.Items == (true, false, true),
             "a fresh run is not off with sign-in and logout usable.");
 
@@ -177,7 +177,7 @@ internal static class MacGeminiWebSmoke
             var backend = new FakeBackend();
             var feedback = new List<(string Text, bool Error)>();
             var controller = new MacGeminiWebController(settings, backend, (text, error) => feedback.Add((text, error)));
-            Check(controller.MenuItem.Title == "Gemini 사용량" && controller.MenuItem.Submenu!.Items.Length == 4, "the controller's submenu is wrong.");
+            Check(controller.MenuItem.Title == "Gemini 사용량" && controller.MenuItem.Submenu!.Items.Length == 3, "the controller's submenu is wrong.");
 
             // 끄기 does nothing while off.
             controller.Off();
@@ -246,6 +246,19 @@ internal static class MacGeminiWebSmoke
                   MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: false } && controller.Items == (true, false, true),
                 "logout did not run its cleanup while off with no session recorded.");
 
+            // The Antigravity line an earlier version saved survives sign-in, 끄기 and logout unchanged.
+            File.WriteAllText(Path.Combine(directory, MacGeminiWebSettings.FileName), "enabled=1\nsession=1\nantigravity=1\n");
+            var earlier = new MacGeminiWebController(MacGeminiWebSettings.Load(directory), backend, (_, _) => { });
+            bool Kept(string state) => File.ReadAllText(Path.Combine(directory, MacGeminiWebSettings.FileName)) == state + "antigravity=1\n";
+            earlier.Off();
+            Check(Kept("enabled=0\nsession=1\n"), "'끄기' changed the saved Antigravity line.");
+            earlier.Login();
+            backend.LoginOpen = false;
+            backend.Succeeded!();
+            Check(Kept("enabled=1\nsession=1\n"), "a sign-in changed the saved Antigravity line.");
+            await earlier.LogoutAsync();
+            Check(Kept("enabled=0\nsession=0\n"), "logout changed the saved Antigravity line.");
+
             // Shutdown closes an open sign-in window.
             controller.Login();
             controller.Shutdown();
@@ -253,7 +266,7 @@ internal static class MacGeminiWebSmoke
         }
         finally { Directory.Delete(directory, recursive: true); }
 
-        return "Gemini menu (right-click 'Gemini 사용량' with 로그인… / 끄기 / 로그아웃 and the Antigravity item; 6 usable-item states (로그아웃 always usable unless busy); settings missing/garbage/on-without-session = off, round trip; " +
+        return "Gemini menu (right-click 'Gemini 사용량' with exactly 로그인… / 끄기 / 로그아웃; saved Antigravity line of earlier versions kept unchanged; 6 usable-item states (로그아웃 always usable unless busy); settings missing/garbage/on-without-session = off, round trip; " +
                "sign-in window closed without login = no change; login = on + saved; 끄기 keeps login; logout = off -> cache -> web views -> data store, failure and exception keep retry, repeat finishes; shutdown closes sign-in)";
     }
 
@@ -274,7 +287,6 @@ internal static class MacGeminiWebSmoke
             // The monitors are never started, so no read runs. The reader's main-thread dispatch throws, so it cannot create
             // a web view either way; the login window is never shown.
             var reader = new MacGeminiUsageReader(_ => throw new InvalidOperationException("synthetic: no read is expected"));
-            var antigravity = new MacAntigravityUsageReader(_ => throw new InvalidOperationException("synthetic: no read is expected"));
             var login = new MacGeminiLoginWindow(_ => { });
             DateTimeOffset utc = DateTimeOffset.UtcNow;
             QuotaReading reading = new(QuotaProvider.Gemini,
@@ -282,6 +294,9 @@ internal static class MacGeminiWebSmoke
                 new(GeminiUsagePage.FiveHourId, "5시간", 40, utc.AddHours(2), 300),
                 new(GeminiUsagePage.WeeklyId, "주간", 12, utc.AddDays(5), 10080)
             ]);
+            // A saved Antigravity CLI reading: Gemini's logout must leave it.
+            var antigravityCache = QuotaCacheAdapter.ForCli(store, QuotaProvider.Antigravity);
+            await antigravityCache.WriteAsync(MacAntigravitySmoke.Reading(utc), utc, [], cancellationToken);
             Task Save() => cache.WriteAsync(reading, utc, [], cancellationToken);
             async Task<bool> Saved() => await cache.ReadAsync(cancellationToken) is not null;
             static QuotaSourceMode Mode(AccountQuotaMonitor monitor) =>
@@ -289,7 +304,7 @@ internal static class MacGeminiWebSmoke
 
             using (var monitor = new AccountQuotaMonitor(new NoClient(), store, geminiWebReader: reader, geminiWebEnabled: true))
             {
-                var backend = new MacGeminiWebBackend(() => monitor, store, reader, antigravity, login, cancellationToken);
+                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login, cancellationToken);
                 await Save();
                 Check(Mode(monitor) == QuotaSourceMode.Active && await Saved(), "the backend fixture did not start on with a saved reading.");
                 backend.SetEnabled(false);
@@ -303,7 +318,7 @@ internal static class MacGeminiWebSmoke
             // Started with the setting off: logout switches it off again first, which is what allows the delete.
             using (var monitor = new AccountQuotaMonitor(new NoClient(), store, geminiWebReader: reader, geminiWebEnabled: false))
             {
-                var backend = new MacGeminiWebBackend(() => monitor, store, reader, antigravity, login, cancellationToken);
+                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login, cancellationToken);
                 await Save();
                 backend.SetEnabled(false);
                 await backend.DeleteCacheAsync();
@@ -311,18 +326,19 @@ internal static class MacGeminiWebSmoke
             }
 
             // No monitor yet (start-up not finished): the saved reading is still deleted.
-            var early = new MacGeminiWebBackend(() => null, store, reader, antigravity, login, cancellationToken);
+            var early = new MacGeminiWebBackend(() => null, store, reader, login, cancellationToken);
             await Save();
             early.SetEnabled(false);
             await early.DeleteCacheAsync();
             Check(!await Saved(), "logout's delete left the saved reading without a monitor.");
+            Check(await antigravityCache.ReadAsync(cancellationToken) is not null, "Gemini's logout deleted the Antigravity reading.");
         }
         finally
         {
             try { Directory.Delete(directory, recursive: true); }
             catch (IOException) { }
         }
-        return "Gemini backend (real monitor and temporary DB: off keeps the saved reading, sign-in switches on, logout's delete works with a monitor that started on or off and without one)";
+        return "Gemini backend (real monitor and temporary DB: off keeps the saved reading, sign-in switches on, logout's delete works with a monitor that started on or off and without one, the saved Antigravity CLI reading is left)";
     }
 
     internal static string VerifyPanel(MacStatusPanel panel, ScheduleSnapshot schedule, IReadOnlyList<ProviderStatus> providers,
@@ -361,7 +377,7 @@ internal static class MacGeminiWebSmoke
             return panel.Verify(schedule, providers, states);
         }
 
-        QuotaState antigravity = MacAntigravitySmoke.Off();
+        QuotaState antigravity = MacAntigravitySmoke.Waiting();
         MacStatusPanel.Layout without = Show(codex, claude, xai, antigravity);
         int baselineBars = panel.QuotaBarCount;
         var details = new List<string>();

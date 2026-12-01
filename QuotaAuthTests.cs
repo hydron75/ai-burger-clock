@@ -90,37 +90,40 @@ internal static class QuotaAuthTests
         }
 
         var gemini = new GeminiReader();
-        var antigravity = new AntigravityUsageTests.Reader();
-        var webSources = new IQuotaSource[] { new GeminiWebQuotaSource(gemini, null), new AntigravityWebQuotaSource(antigravity, null) };
-        foreach (var source in webSources)
+        var antigravity = new AntigravityUsageTests.Client();
+        var readBasedSources = new IQuotaSource[] { new GeminiWebQuotaSource(gemini, null), new CliQuotaSource(QuotaProvider.Antigravity, antigravity, null) };
+        foreach (var source in readBasedSources)
         {
             var provider = source.Provider;
             gemini.Page = new(GeminiUsagePage.Url, GeminiUsagePageTests.English);
-            antigravity.Page = AntigravityUsageTests.Valid();
+            antigravity.Failure = null;
             using var monitor = new AccountQuotaMonitor([(source, QuotaSourceMode.Active)], utcNow: () => now, zone: TimeZoneInfo.Utc);
-            Check(source.Auth is null && monitor.LatestAuth(provider) is null, "web sources do not probe or infer a check before a live response");
+            Check(source.Auth is null && monitor.LatestAuth(provider) is null, "read-based sources do not probe or infer a check before a live response");
             await monitor.RefreshSourceIfDueAsync(provider);
             Check(monitor.LatestAuth(provider) == new QuotaAuth(QuotaAuthStatus.SignedIn, now) &&
                 QuotaPanelModel.Section(monitor.Snapshot().Single(), now).Detail.Contains("\n로그인 상태\n로그인 확인\n", StringComparison.Ordinal),
-                "a successful web read confirms login without a method or expiry");
+                "a successful quota read confirms login without a method or expiry");
 
             gemini.Page = new(GeminiUsagePage.Url, null);
-            antigravity.Page = AntigravityUsageTests.Valid(null);
+            antigravity.Failure = QuotaFailureKind.Unreachable;
             monitor.RequestSourceRefresh(provider);
             await monitor.RefreshSourceIfDueAsync(provider);
             Check(monitor.Snapshot().Single() is { Reading: not null, Auth.Status: QuotaAuthStatus.Unknown } &&
                 QuotaPanelModel.Section(monitor.Snapshot().Single(), now).Detail.Contains(QuotaPanelModel.AuthUnknownText, StringComparison.Ordinal),
-                "an unrelated web failure is unknown even with a previous reading");
+                "an unrelated quota failure is unknown even with a previous reading");
 
             gemini.Page = new("https://gemini.google.com/app", null);
-            antigravity.Page = new(new Uri("https://accounts.google.com/"), null, null, null, false);
+            antigravity.Failure = QuotaFailureKind.LoginRequired;
             monitor.RequestSourceRefresh(provider);
             await monitor.RefreshSourceIfDueAsync(provider);
             Check(monitor.LatestAuth(provider) == new QuotaAuth(QuotaAuthStatus.SignedOut, now) &&
                 QuotaPanelModel.Section(monitor.Snapshot().Single(), now).Detail.Contains("\n로그인 상태\n로그인 필요\n", StringComparison.Ordinal),
-                "web login-required result is shown by the common detail");
-            monitor.SetMode(provider, QuotaSourceMode.Off);
-            Check(monitor.LatestAuth(provider) is null, "changing mode clears previous web login evidence");
+                "read-based login-required result is shown by the common detail");
+            if (provider == QuotaProvider.Gemini)
+            {
+                monitor.SetMode(provider, QuotaSourceMode.Off);
+                Check(monitor.LatestAuth(provider) is null, "changing mode clears previous web login evidence");
+            }
         }
 
         var xai = new QuotaState(QuotaProvider.Xai, Auth: new(QuotaAuthStatus.Unknown, now));

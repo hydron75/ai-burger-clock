@@ -4,6 +4,15 @@ Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰�
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../MACOS_PORT.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../MACOS_PORT.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../MACOS_PORT.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../MACOS_PORT.md#21-012-실제-mac-release-빌드-성공), [native 검사](../MACOS_PORT.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../MACOS_PORT.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
 
+## 다음 버전(예정): Antigravity 한도를 공식 `agy` CLI로 조회
+
+공통 원본의 조회 방식 변경(PR #229)에 맞춘 Mac 호스트입니다. 버전은 아직 0.13.2 / 43 그대로이며 배포하지 않았습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../MACOS_PORT.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트)
+
+- **조회:** Antigravity 박스는 설정 없이 항상 켜져 있습니다. 설치·로그인된 공식 CLI를 `agy -p /usage --output-format json --print-timeout 20s`로 실행해 `Gemini Models` 그룹의 5시간·주간 두 행을 읽습니다. 성공·실패 모두 30분 뒤에 다시 조회하고, 로그인 필요가 확인되면 자동 조회를 멈춥니다. 터미널에서 `agy`에 로그인한 뒤 Refresh를 누르면 다시 확인합니다. 앱은 로그인·로그아웃을 실행하지 않습니다.
+- **표시:** 리셋 시각은 CLI가 준 정확한 시각이라 `약`을 붙이지 않습니다. 행의 남은 시간은 Codex·Claude와 같은 공통 형식(`약 N 후 리셋`)입니다. 첫 조회 전에는 `한도 조회 대기` 한 줄입니다.
+- **Gemini 앱과 분리:** `Gemini 사용량` 메뉴는 `로그인…`·`끄기`·`로그아웃` 세 항목이고, 어느 것도 Antigravity에 영향을 주지 않습니다. 이전의 Antigravity 선택값과 웹 조회 저장 값은 지우지 않고 쓰지도 않습니다.
+- **설치 위치:** Finder·로그인 항목으로 실행한 앱은 `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`의 `agy`를 찾습니다(아래 "설치 경로 제약").
+
 ## 0.13.2: 공식 상태 Google AI 표시
 
 공통 원본의 표시 이름 변경(PR #223)과 Mac 호스트 검사(PR #224)를 싣는 버전입니다. 공식 서비스 상태의 `Gemini`가 **Google AI**로 보이고(카드·툴팁·알림·기록 안내·통계), 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)입니다. 한도 박스 `Gemini`·`Antigravity`와 상태 사유 줄의 `Gemini` 문구는 그대로입니다. 아래 0.13.1 이하 버전 절의 상태 이름은 그 버전 기준입니다. 기록: [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트), [106절](../MACOS_PORT.md#106-0132-정리-공식-상태-google-ai-표시)
@@ -354,7 +363,7 @@ open "/Users/hydron/ai-burger-clock/Mac/bin/Release/net10.0-macos27.2/osx-arm64/
 - 메뉴바의 F/B 아이콘과 공식 상태에 따른 색상, KST 카운트다운.
 - 미국 ET 09:00~PT 18:00 업무시간, DST, 미국 연방 공휴일 보정. Windows와 같은 정책입니다.
 - OpenAI·Claude·Google AI 공식 상태와 Provider별 독립 권고. 클릭하면 기본 브라우저에서 공식 상태 페이지를 엽니다. 카드에는 마지막으로 응답을 정상 수신한 시각이 함께 표시됩니다(0.4.1).
-- 개인 계정 한도: ChatGPT(Work/Codex), Claude, Gemini(Antigravity의 Gemini 모델 그룹, #30). 설치·로그인된 공식 CLI(`codex`, `claude`, `agy`)가 조회하며 앱은 토큰·Keychain·쿠키를 읽지 않습니다. Gemini는 Gemini Apps(웹·모바일) 전체 한도가 아니라 Antigravity CLI의 Gemini 모델 그룹 5시간·주간 한도(모델 전용 주간 한도가 있으면 추가 행)입니다. 아래 "Gemini 한도(agy)"를 보세요.
+- 개인 계정 한도: ChatGPT(Work/Codex), Claude, Gemini 앱, Antigravity, xAI. ChatGPT·Claude·Antigravity·xAI는 설치·로그인된 공식 CLI(`codex`, `claude`, `agy`, `grok`)가 조회하고, Gemini 앱은 켜고 로그인했을 때 사용량 웹 화면을 읽습니다(위 "0.9.6" 절). 앱은 토큰·Keychain·쿠키를 읽지 않습니다. Antigravity는 Gemini 앱 한도가 아니라 Antigravity CLI의 Gemini 모델 그룹 5시간·주간 한도입니다.
 - 조회 간격(공통 정책, #68): 기본 1시간(0.7.0까지는 6시간, 0.8.0부터 1시간), 사용 90% 초과~100% 미만 1시간, 사용 정확히 100%는 15분, 리셋 전후 각 15분은 5분, 실패하면 15분부터 최대 1시간 간격으로 재시도. 조건이 겹치면 짧은 주기가 적용됩니다. 예정 리셋 시각 경과만으로 100% 회복을 가정하지 않습니다. 이 앱이 쓰는 이유별 예약은 진단 파일에 `Regular`(기본)·`LowRemaining`(90% 초과)·`Exhausted`·`ResetPeriod`·`ResetEntry`·`FailureRetry`로 구분해 기록됩니다. xAI·Gemini 앱·Antigravity는 이 정책 대신 30분 고정입니다(PR #197, 0.11.1부터).
 - 수동 Refresh, 절전 복귀 조회, 연결 복구 조회(네트워크 이벤트는 1분 제한), 정상 종료 시 작업 취소.
 - 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(0.13.2부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
@@ -577,7 +586,7 @@ log stream --predicate 'subsystem == "com.hydron75.aiburgerclock"'
 
 ## Gemini 한도(agy)
 
-> **중단됨(PR #156 이후 소스):** 아래는 0.9.4까지의 동작 기록입니다. 이후 소스는 `agy`를 실행하지 않고 Gemini 한도를 조회하지 않습니다(위 "0.9.5" 절).
+> **이전 방식의 기록:** 아래는 0.9.4까지의 동작 기록입니다. 0.9.5부터 0.13.2까지는 `agy`를 실행하지 않습니다(위 "0.9.5" 절). PR #229 이후 소스는 Antigravity 박스가 `agy`를 다시 실행하며, 버전 확인·행 구성·조회 주기는 아래와 다릅니다(위 "다음 버전(예정)" 절). 아래 "설치 경로 제약"은 지금도 적용됩니다.
 
 Gemini 한도는 공식 Antigravity CLI `agy`의 내장 명령 결과를 읽습니다(#30, 공통 코드).
 
@@ -596,7 +605,7 @@ Finder 더블클릭이나 로그인 항목으로 실행된 앱은 터미널의 P
 - `/opt/homebrew/bin`
 - `/usr/local/bin`
 
-**`agy`(그리고 `codex`·`claude`)가 이 세 폴더 밖에 있으면 Finder·로그인 항목으로 실행한 앱은 찾지 못합니다.** 예: `~/bin`, `~/.npm-global/bin`. 이때 Gemini 한도 박스에 `공식 CLI를 찾지 못했습니다. 설치 경로를 확인하세요.`가 나옵니다(이전 성공값이 있으면 그 값을 "이전"으로 함께 표시). 터미널에서 `open`으로 실행하면 터미널 PATH가 넘어가서 찾을 수 있으므로, 터미널 실행만으로는 이 문제를 확인할 수 없습니다. 해결하려면 실행 파일을 위 폴더 중 하나에 두거나 링크합니다. 예: `ln -s ~/bin/agy ~/.local/bin/agy`.
+**`agy`(그리고 `codex`·`claude`)가 이 세 폴더 밖에 있으면 Finder·로그인 항목으로 실행한 앱은 찾지 못합니다.** 예: `~/bin`, `~/.npm-global/bin`. 이때 해당 한도 박스(`agy`는 Antigravity)에 `공식 CLI를 찾지 못했습니다. 설치 경로를 확인하세요.`가 나옵니다(이전 성공값이 있으면 그 값을 "이전"으로 함께 표시). 터미널에서 `open`으로 실행하면 터미널 PATH가 넘어가서 찾을 수 있으므로, 터미널 실행만으로는 이 문제를 확인할 수 없습니다. 해결하려면 실행 파일을 위 폴더 중 하나에 두거나 링크합니다. 예: `ln -s ~/bin/agy ~/.local/bin/agy`.
 
 ## CLI를 찾지 못하는 경우
 

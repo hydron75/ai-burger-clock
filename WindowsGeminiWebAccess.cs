@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace AiBurgerClock;
 
+// Keep the legacy key when writing Gemini settings. It has no effect on quota reads.
 internal sealed record WindowsGeminiWebSettings(bool Enabled = false, bool LogoutPending = false, bool AntigravityEnabled = false);
 
 internal sealed class WindowsGeminiWebSettingsStore(string path)
@@ -15,7 +16,7 @@ internal sealed class WindowsGeminiWebSettingsStore(string path)
             using var file = File.OpenRead(path);
             if (file.Length > 1024) throw new InvalidDataException("Invalid Gemini web settings.");
             var settings = JsonSerializer.Deserialize(file, WindowsGeminiWebJson.Default.WindowsGeminiWebSettings);
-            return settings is null || settings.LogoutPending && (settings.Enabled || settings.AntigravityEnabled)
+            return settings is null || settings.LogoutPending && settings.Enabled
                 ? throw new InvalidDataException("Invalid Gemini web settings.")
                 : settings;
         }
@@ -59,27 +60,14 @@ internal sealed class WindowsGeminiWebAccess(
 
     internal const string LogoutPendingText = "Gemini 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
     internal bool LogoutPending => settings.LogoutPending;
-    internal bool AntigravityEnabled => settings.AntigravityEnabled;
-    internal bool CanToggleAntigravity => settings.Enabled && !busy && !LogoutPending && HasAntigravity;
-    private bool HasAntigravity => monitor.Snapshot().Any(state =>
-        state.Provider == QuotaProvider.Antigravity && state.Mode != QuotaSourceMode.Unavailable);
+    internal WindowsGeminiWebMenuState MenuState =>
+        MenuFor(monitor.Snapshot().Single(state => state.Provider == Provider), busy, LogoutPending);
 
-    internal WindowsGeminiWebMenuState MenuState
-    {
-        get
-        {
-            var states = monitor.Snapshot();
-            return MenuFor(states.Single(state => state.Provider == Provider), busy, LogoutPending,
-                states.Any(state => state is { Provider: QuotaProvider.Antigravity, Mode: QuotaSourceMode.Active,
-                    Failure.Kind: QuotaFailureKind.LoginRequired }));
-        }
-    }
-
-    internal static WindowsGeminiWebMenuState MenuFor(QuotaState state, bool busy, bool logoutPending, bool antigravityNeedsLogin = false)
+    internal static WindowsGeminiWebMenuState MenuFor(QuotaState state, bool busy, bool logoutPending)
     {
         if (state.Mode == QuotaSourceMode.Unavailable || busy) return default;
         if (logoutPending) return new(false, false, true);
-        return new(state.Mode == QuotaSourceMode.Off || state.Failure?.Kind == QuotaFailureKind.LoginRequired || antigravityNeedsLogin,
+        return new(state.Mode == QuotaSourceMode.Off || state.Failure?.Kind == QuotaFailureKind.LoginRequired,
             state.Mode == QuotaSourceMode.Active, true);
     }
 
@@ -103,7 +91,6 @@ internal sealed class WindowsGeminiWebAccess(
             cancellationToken.ThrowIfCancellationRequested();
             Save(settings with { Enabled = true });
             monitor.SetMode(Provider, QuotaSourceMode.Active);
-            UpdateAntigravityMode(afterSignIn: true);
         }
         finally { busy = false; }
     }
@@ -112,31 +99,13 @@ internal sealed class WindowsGeminiWebAccess(
     {
         if (!MenuState.Off) return;
         Save(settings with { Enabled = false });
-        UpdateAntigravityMode();
         monitor.SetMode(Provider, QuotaSourceMode.Off);
-    }
-
-    internal void ToggleAntigravity()
-    {
-        if (!CanToggleAntigravity) return;
-        Save(settings with { AntigravityEnabled = !settings.AntigravityEnabled });
-        UpdateAntigravityMode();
     }
 
     private void Save(WindowsGeminiWebSettings next)
     {
         settingsStore.Save(next);
         settings = next;
-    }
-
-    private void UpdateAntigravityMode(bool afterSignIn = false)
-    {
-        if (!HasAntigravity) return;
-        var mode = settings.Enabled && settings.AntigravityEnabled ? QuotaSourceMode.Active : QuotaSourceMode.Off;
-        if (monitor.Snapshot().Single(state => state.Provider == QuotaProvider.Antigravity).Mode != mode)
-            monitor.SetMode(QuotaProvider.Antigravity, mode);
-        else if (afterSignIn && mode == QuotaSourceMode.Active)
-            monitor.RequestSourceRefresh(QuotaProvider.Antigravity, afterSignIn: true);
     }
 
     internal async Task LogoutAsync(CancellationToken cancellationToken)
@@ -146,7 +115,7 @@ internal sealed class WindowsGeminiWebAccess(
         {
             // Record the retry before touching the cache or profile. A restart
             // remains off even if the previous process could not finish deletion.
-            Save(new(LogoutPending: true));
+            Save(settings with { Enabled = false, LogoutPending = true });
         }
         await RetryLogoutAsync(cancellationToken);
     }
@@ -161,14 +130,12 @@ internal sealed class WindowsGeminiWebAccess(
             // monitor's off generation before queuing the cache delete.
             if (!logoutModeSet)
             {
-                if (HasAntigravity) monitor.SetMode(QuotaProvider.Antigravity, QuotaSourceMode.Off);
                 monitor.SetMode(Provider, QuotaSourceMode.Off);
                 logoutModeSet = true;
             }
             await monitor.ClearCacheAsync(Provider, cancellationToken);
-            if (HasAntigravity) await monitor.ClearCacheAsync(QuotaProvider.Antigravity, cancellationToken);
             await session.DeleteProfileAsync(cancellationToken);
-            Save(new());
+            Save(settings with { LogoutPending = false });
             logoutModeSet = false;
         }
         finally { busy = false; }

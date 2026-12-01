@@ -69,7 +69,7 @@ internal sealed partial class UsageStore(string? databasePath = null)
 
     private static void ValidateAntigravityCacheKey(string key, QuotaProvider provider)
     {
-        if ((key == QuotaCacheAdapter.AntigravityWebKey) != (provider == QuotaProvider.Antigravity))
+        if ((key is QuotaCacheAdapter.AntigravityKey or QuotaCacheAdapter.LegacyAntigravityWebKey) != (provider == QuotaProvider.Antigravity))
             throw new InvalidDataException("Invalid quota cache key.");
     }
 

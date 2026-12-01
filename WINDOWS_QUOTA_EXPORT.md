@@ -1,5 +1,9 @@
 # Windows 모바일 사이트 한도 송신기
 
+## P5 — Antigravity CLI 조회
+
+스키마 v3의 Provider 순서·행 ID·`OnChange`·`webState`는 유지합니다. `loginRequired`는 Antigravity CLI의 인증 결과이며 Gemini 로그인과 독립적입니다. P5 Antigravity 행의 리셋은 정확한 시각이므로 `resetPrecisionMinutes`를 생략하고, 사이트는 "약" 없이 표시합니다. 기존 v2와 이전 버전의 v3(웹 조회·추정 리셋) 수신 규칙은 동일합니다.
+
 ## P4 계약 — schemaVersion 3
 
 - `PUT /api/quota`의 봉투, 인증, 크기 제한, 재시도 및 15분 하트비트는 기존과 같습니다. `schemaVersion`은 3이며, `providers`는 `Codex` → `Claude` → `Gemini` → `Xai` → `Antigravity` 순으로 중복 없이 정확히 다섯 항목입니다. 다른 버전의 필수 목록과 서로 바꿔 쓸 수 없습니다.

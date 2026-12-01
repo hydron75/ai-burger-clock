@@ -127,10 +127,10 @@ internal static class WindowsQuotaP0Checks
 
     private static async Task AntigravityWireAsync(Action<bool, string> check)
     {
-        var reader = new AntigravityUsageTests.Reader();
+        var reader = new AntigravityUsageTests.Client();
         var gemini = new GeminiWireReader();
         var now = AntigravityUsageTests.Epoch;
-        var registration = AccountQuotaMonitor.CreateSources(new AccountQuotaClient(), null, gemini, true, reader);
+        var registration = AccountQuotaMonitor.CreateSources(reader, null, gemini, true);
         using var monitor = new AccountQuotaMonitor(registration, utcNow: () => now, zone: TimeZoneInfo.Utc);
         var packets = new List<byte[]>();
         var settings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
@@ -145,7 +145,6 @@ internal static class WindowsQuotaP0Checks
         }
         JsonElement Last() => Provider(packets[^1], nameof(Antigravity));
 
-        monitor.SetMode(Antigravity, QuotaSourceMode.Active);
         var awaiting = Provider(Snapshot(monitor.Snapshot()), nameof(Antigravity));
         check(packets.Count == 0 && !awaiting.TryGetProperty("webState", out _) &&
             awaiting.GetProperty("rows").GetArrayLength() == 0, "3.3-4 Antigravity awaiting its first result does not send");
@@ -155,38 +154,35 @@ internal static class WindowsQuotaP0Checks
         check(packets.Count == 1 && first.GetProperty("webState").GetString() == "ok" &&
             first.GetProperty("reading").GetString() == "ok" &&
             rows.EnumerateArray().Select(row => row.GetProperty("id").GetString()).SequenceEqual(
-                [AntigravityUsagePage.FiveHourId, AntigravityUsagePage.WeeklyId]) &&
-            rows.EnumerateArray().Select(row => row.GetProperty("resetPrecisionMinutes").GetInt32()).SequenceEqual([1, 60]),
-            "3.3-4 v3 Antigravity rows include their positive reset precision, in order");
+                [AntigravityUsageCli.FiveHourId, AntigravityUsageCli.WeeklyId]) &&
+            rows.EnumerateArray().All(row => !row.TryGetProperty("resetPrecisionMinutes", out _) &&
+                row.GetProperty("resetsAtUtc").ValueKind == JsonValueKind.String),
+            "3.3-4 v3 Antigravity rows include exact resets without precision, in order");
         await ReadAsync();
         check(packets.Count == 1, "3.3-4 unchanged Antigravity result does not send again");
 
-        reader.Page = AntigravityUsageTests.Valid(AntigravityUsageTests.Text
-            .Replace("You have used some of your 5-hour limit, it will fully refresh in 1 hour, 2 minutes.\n", "", StringComparison.Ordinal)
-            .Replace("61%", "100%", StringComparison.Ordinal));
+        reader.Reading = AntigravityUsageTests.Reading(now, usedPercent: 0);
         await ReadAsync();
-        var noReset = Last().GetProperty("rows")[0];
-        check(packets.Count == 2 && noReset.GetProperty("resetsAtUtc").ValueKind == JsonValueKind.Null &&
-            !noReset.TryGetProperty("resetPrecisionMinutes", out _), "3.3-4 v3 omits precision when Antigravity has no reset estimate");
+        check(packets.Count == 2 && Last().GetProperty("rows")[0].GetProperty("usedPercent").GetDouble() == 0,
+            "a changed CLI bucket produces one update");
 
-        foreach (var (page, webState) in new[]
+        foreach (var (failure, webState) in new[]
         {
-            (AntigravityUsageTests.Valid("synthetic changed page"), "formatChanged"),
-            (AntigravityUsageTests.Valid() with { TimedOut = true }, "loadFailed")
+            (QuotaFailureKind.FormatChanged, "formatChanged"),
+            (QuotaFailureKind.Timeout, "loadFailed")
         })
         {
             int before = packets.Count;
-            reader.Page = page;
+            reader.Failure = failure;
             await ReadAsync();
             var result = Last();
             check(packets.Count == before + 1 && result.GetProperty("webState").GetString() == webState &&
-                result.GetProperty("reading").GetString() == "previous" && result.GetProperty("rows")[1]
-                    .GetProperty("resetPrecisionMinutes").GetInt32() == 60, "3.3-4 Antigravity " + webState + " retains previous rows");
+                result.GetProperty("reading").GetString() == "previous" && !result.GetProperty("rows")[1].TryGetProperty("resetPrecisionMinutes", out _), "3.3-4 Antigravity " + webState + " retains previous rows");
             await ReadAsync();
             check(packets.Count == before + 1, "3.3-4 repeating Antigravity " + webState + " does not resend");
         }
 
-        reader.Page = new(new Uri("https://accounts.google.com/"), null, null, null, false);
+        reader.Failure = QuotaFailureKind.LoginRequired;
         await ReadAsync();
         var login = Last();
         check(packets.Count == 5 && login.GetProperty("webState").GetString() == "loginRequired" &&
@@ -195,25 +191,18 @@ internal static class WindowsQuotaP0Checks
             login.GetProperty("nextCheckUtc").ValueKind == JsonValueKind.Null, "3.3-4 Antigravity login required clears rows and times");
         await ReadAsync();
         check(packets.Count == 5, "3.3-4 repeated Antigravity login requirement does not resend");
-        monitor.SetMode(Antigravity, QuotaSourceMode.Off);
-        monitor.SetMode(Antigravity, QuotaSourceMode.Off);
-        check(packets.Count == 6 && Last().GetProperty("webState").GetString() == "off" &&
-            Last().GetProperty("rows").GetArrayLength() == 0, "3.3-4 Antigravity off sends the transition only");
-
-        reader.Page = AntigravityUsageTests.Valid();
-        monitor.SetMode(Antigravity, QuotaSourceMode.Active);
+        reader.Failure = null;
         await ReadAsync();
-        check(packets.Count == 7 && Last().GetProperty("rows").GetArrayLength() == 2,
-            "3.3-4 Antigravity resumes with fresh usage after re-enable");
-        int loaded = reader.Calls;
+        check(packets.Count == 6 && Last().GetProperty("rows").GetArrayLength() == 2,
+            "Antigravity resumes with fresh usage after a successful manual check");
         await monitor.RefreshSourceIfDueAsync(Gemini);
-        check(packets.Count == 8 && Provider(packets[^1]).GetProperty("webState").GetString() == "loginRequired" &&
-            Last().GetProperty("webState").GetString() == "loginRequired" && Last().GetProperty("rows").GetArrayLength() == 0,
-            "3.3-4 shared login loss hides both web results in one packet");
+        check(packets.Count == 7 && Provider(packets[^1]).GetProperty("webState").GetString() == "loginRequired" &&
+            Last().GetProperty("webState").GetString() == "ok" && Last().GetProperty("rows").GetArrayLength() == 2,
+            "Gemini login loss leaves Antigravity rows intact");
+        int beforeIndependent = reader.Calls;
         await ReadAsync();
-        check(reader.Calls == loaded && packets.Count == 8 &&
-            monitor.Snapshot().Single(state => state.Provider == Antigravity).Reading is not null,
-            "3.3-4 deferral keeps the Antigravity snapshot without contacting the reader or sending twice");
+        check(reader.Calls == beforeIndependent + 1 && packets.Count == 7,
+            "Antigravity can read while Gemini needs login and an unchanged reading does not resend");
     }
 
     private sealed class GeminiWireReader : IGeminiUsagePageReader

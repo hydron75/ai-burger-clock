@@ -77,9 +77,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
     }
 
     internal static IEnumerable<(IQuotaSource Source, QuotaSourceMode Mode)> CreateSources(IAccountQuotaClient client,
-        UsageStore? store, IGeminiUsagePageReader? web, bool webEnabled,
-        IAntigravityUsagePageReader? antigravity = null, bool antigravityEnabled = false,
-        Func<QuotaReadiness>? antigravityReadiness = null)
+        UsageStore? store, IGeminiUsagePageReader? web, bool webEnabled)
     {
         yield return (new CliQuotaSource(QuotaProvider.Codex, client, store), QuotaSourceMode.Active);
         yield return (new CliQuotaSource(QuotaProvider.Claude, client, store), QuotaSourceMode.Active);
@@ -87,10 +85,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             ? (new UnavailableQuotaSource(QuotaProvider.Gemini), QuotaSourceMode.Unavailable)
             : (new GeminiWebQuotaSource(web, store), webEnabled ? QuotaSourceMode.Active : QuotaSourceMode.Off);
         yield return (new CliQuotaSource(QuotaProvider.Xai, client, store), QuotaSourceMode.Active);
-        yield return antigravity is null
-            ? (new UnavailableQuotaSource(QuotaProvider.Antigravity), QuotaSourceMode.Unavailable)
-            : (new AntigravityWebQuotaSource(antigravity, store, antigravityReadiness),
-                web is not null && webEnabled && antigravityEnabled ? QuotaSourceMode.Active : QuotaSourceMode.Off);
+        yield return (new CliQuotaSource(QuotaProvider.Antigravity, client, store), QuotaSourceMode.Active);
     }
 
     private static QuotaState InitialState(IQuotaSource source, QuotaSourceMode mode) =>

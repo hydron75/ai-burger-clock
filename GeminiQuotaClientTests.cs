@@ -31,7 +31,7 @@ internal static class GeminiQuotaClientTests
             monitor.Start();
             try
             {
-                await fake.FirstThree.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await fake.FirstFour.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 // These all enter the same public wake path used by Refresh, resume and network recovery.
                 monitor.RequestRefresh();
                 monitor.RequestRefresh(queueWhileRefreshing: true);
@@ -45,7 +45,7 @@ internal static class GeminiQuotaClientTests
             var state = monitor.Snapshot().Single(s => s.Provider == QuotaProvider.Gemini);
             Check(state.Reading is null && state.CheckedAtUtc is null && state.LastSuccessfulCheckUtc is null && state.NextCheckUtc is null && !state.IsRefreshing, "cached Gemini is never loaded or scheduled");
             Check(geminiSuccesses == 0, "no Gemini observation or alert callback");
-            Check(new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Xai }.All(p => fake.Calls.GetValueOrDefault(p) > 0), "other three providers still run");
+            Check(QuotaProviders.All.Where(QuotaNames.HasCliRoute).All(p => fake.Calls.GetValueOrDefault(p) > 0), "all CLI providers run independently of Gemini web");
             var preserved = await store.ReadQuotaAsync(QuotaProvider.Gemini);
             Check(preserved is not null && preserved.Reading.Windows.SequenceEqual(reading.Windows) && preserved.SuccessfulAtUtc == now, "legacy cache preserved unchanged for rollback; never displayed");
             foreach (bool previous in new[] { false, true })
@@ -79,12 +79,13 @@ internal static class GeminiQuotaClientTests
     private sealed class CountingClient(DateTimeOffset now) : IAccountQuotaClient
     {
         internal readonly ConcurrentDictionary<QuotaProvider, int> Calls = new();
-        internal readonly TaskCompletionSource FirstThree = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource FirstFour = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<QuotaReading> ReadAsync(QuotaProvider provider, CancellationToken token)
         {
             Calls.AddOrUpdate(provider, 1, (_, count) => count + 1);
-            if (Calls.Count >= 3) FirstThree.TrySetResult();
-            return Task.FromResult(new QuotaReading(provider, [new("synthetic-week", "Synthetic", 25, now.AddDays(2), 10080)]));
+            if (Calls.Count == 4) FirstFour.TrySetResult();
+            return Task.FromResult(provider == QuotaProvider.Antigravity ? AntigravityUsageTests.Reading(now) :
+                new QuotaReading(provider, [new("synthetic-week", "Synthetic", 25, now.AddDays(2), 10080)]));
         }
     }
 }
