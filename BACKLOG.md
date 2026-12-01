@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.16.0에 반영 · P6 Google AI 상태와 agy 자동 업데이트
+
+- #236·#237의 Google AI 공식 상태 출처와 상세 링크, #235의 앱에서 실행하는 agy 자동 업데이트 비활성화를 포함합니다. [Windows 2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
+
 ## Windows 2.15.0에 반영 · P5 Antigravity 공식 CLI
 
 - #229·#230의 공식 `agy` headless `/usage` 조회를 배포했습니다. 이전 웹 캐시는 보존하고 CLI 전용 캐시는 별도로 저장합니다. Gemini 웹과 분리했고 한도 기록 행 ID와 송신 v3는 유지합니다.
