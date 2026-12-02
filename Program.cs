@@ -9,6 +9,9 @@ internal static class Program
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         bool HasArgument(string value) => args.Contains(value, StringComparer.OrdinalIgnoreCase);
+        const string quitEventName = MutexName + "-Quit";
+        if (WindowsRunningInstance.TryRunQuitCommand(args, MutexName, quitEventName, TimeSpan.FromSeconds(15)) is int quit)
+            return quit;
 
         // COM launch MUST precede normal mutex/UI/store/startup paths, even when a normal
         // tray instance owns the mutex. Acknowledging a notification has no application action.
@@ -57,17 +60,25 @@ internal static class Program
             return 0;
         }
 
-        ApplicationConfiguration.Initialize();
-        if (HasArgument("--smoke-test"))
+        try
         {
-            int reportIndex = Array.FindIndex(args, value => value.Equals("--report-directory", StringComparison.OrdinalIgnoreCase));
-            string? reportDirectory = reportIndex >= 0 && reportIndex + 1 < args.Length ? args[reportIndex + 1] : null;
-            return SmokeTest.Run(HasArgument("--verify-autostart"), reportDirectory);
-        }
+            ApplicationConfiguration.Initialize();
+            if (HasArgument("--smoke-test"))
+            {
+                int reportIndex = Array.FindIndex(args, value => value.Equals("--report-directory", StringComparison.OrdinalIgnoreCase));
+                string? reportDirectory = reportIndex >= 0 && reportIndex + 1 < args.Length ? args[reportIndex + 1] : null;
+                return SmokeTest.Run(HasArgument("--verify-autostart"), reportDirectory);
+            }
 
-        using var activation = WindowsQuotaToastActivation.StartIfRegistered(WindowsQuotaToastIdentity.Production);
-        using var context = new TrayApplicationContext(HasArgument("--autostart"));
-        Application.Run(context);
-        return 0;
+            using var quitEvent = new EventWaitHandle(false, EventResetMode.ManualReset, quitEventName);
+            using var dispatcher = new Control();
+            using var activation = WindowsQuotaToastActivation.StartIfRegistered(WindowsQuotaToastIdentity.Production);
+            using var context = new TrayApplicationContext(HasArgument("--autostart"));
+            var quitWait = WindowsRunningInstance.Listen(quitEvent, dispatcher, context.ExitApplication);
+            try { Application.Run(context); }
+            finally { quitWait.Unregister(null); }
+            return 0;
+        }
+        finally { mutex.ReleaseMutex(); }
     }
 }
