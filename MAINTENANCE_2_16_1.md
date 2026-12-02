@@ -31,6 +31,7 @@
 - Smoke 작업은 요청 ID가 일치했고 종료 코드가 0이었습니다. `is-a676c3ac` 그룹에서 세 차례 결과와 트레이 기록 증가 검사를 확인한 뒤 Deploy 작업을 실행했습니다.
 - Deploy 작업은 요청 ID가 일치했고 `Succeeded=true`, `ExitCode=0`, `Failure=null`이었습니다. Receipt·Preflight·Backup·Replace·Inspect·Launch 여섯 단계가 모두 `Passed`였습니다. 기존 알림·자동 시작 등록을 대조했고 변경은 없었습니다.
 - Deploy 내부에서 Run 작업을 요청했습니다. 운영 경로에서 PID `44868`, 세션 `2`의 단일 프로세스를 확인했고 배포 EXE의 FileVersion과 SHA-256을 후보와 대조했습니다.
+- 2026-12-02 17:29 KST에 사용자가 Windows 2.16.1의 트레이 아이콘과 상태 창이 모두 정상임을 확인했습니다.
 - 다음 배포부터는 2.16.1의 `--quit-running`을 사용하는 Quit 작업으로 운영 앱의 정상 종료를 요청할 수 있습니다. 시작 요청과 실제 종료를 구분하고, 운영 프로세스가 0개인지 확인한 뒤 Smoke를 시작합니다. [Windows 배포 절차](WINDOWS_DEPLOYMENT.md)
 
 ## Git 기준점과 백업
@@ -72,5 +73,4 @@
 
 ## 수행하지 않은 검증
 
-- 배포 후 실제 트레이 아이콘과 상태 창 표시는 사용자 확인 대기입니다.
 - 운영 2.16.1을 대상으로 한 Quit 작업, 재부팅 뒤 자동 시작, 실제 알림 노출과 self-test의 심볼릭 링크 검사 1건은 미확인입니다.
