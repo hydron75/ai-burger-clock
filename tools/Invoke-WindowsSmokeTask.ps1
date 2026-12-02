@@ -13,7 +13,7 @@ exit (Invoke-InteractiveTaskRequest 'smoke' @('SourceCommit', 'SourceDirectory',
     $group = 'interactive-' + $request.RequestId
     $arguments = @{
         Slot = 'after'; SourceDirectory = $source; SourceCommit = $request.SourceCommit
-        ReportGroup = $group; Repeat = 1; NoForceStop = $true
+        ReportGroup = $group; NoForceStop = $true
     }
     & (Join-Path $repository 'test-windows.ps1') @arguments *> $log
     [ordered]@{ ExitCode = 0; ReportGroup = $group; SourceCommit = $request.SourceCommit }

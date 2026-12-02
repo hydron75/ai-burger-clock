@@ -28,6 +28,13 @@ if ($WhatIfPreference) {
     return
 }
 
+if ($Operation -eq 'Register') {
+    & {
+        . (Join-Path $PSScriptRoot 'WindowsInteractiveTask.ps1')
+        Assert-InteractiveRepository $repo
+    }
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 try { $userId = $identity.User.Value; $userName = $identity.Name }
 finally { $identity.Dispose() }
