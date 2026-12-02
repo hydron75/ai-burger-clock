@@ -127,7 +127,9 @@ A만 먼저 main에 넣지 않습니다. 공통 원본이 바뀐 A만 main에 �
 
 **운영 앱 정상 종료·재실행(2026-12-02 사용자 요청):** 테스트·배포 때 Codex는 `AI Burger Clock Quit`과 `AI Burger Clock Run` 대화형 예약 작업으로만 운영 앱을 종료·재실행합니다. 각각 `dist/win-x64/AI Burger Clock.exe`의 `--quit-running`, `--autostart`를 현재 사용자의 로그인 세션에서 낮은 권한으로 실행합니다. [등록·삭제 스크립트](tools/Manage-WindowsRuntimeTasks.ps1)는 별도 지시 후에 적용합니다. `schtasks /run`의 성공은 시작 요청이 접수됐다는 뜻입니다. 종료 작업의 결과가 `0` 또는 `3`이고 실제 운영 프로세스가 없는지 확인한 뒤 다음 단계로 넘어갑니다. 시간 초과나 세션 불일치는 중단 사유이며 강제 종료하지 않습니다. 동일 빌드 재실행 뒤에는 운영 경로의 프로세스가 하나인지, 이전과 같은 대화형 세션 ID·FileVersion·SHA-256인지 확인해 보고합니다. 승인된 교체 뒤 첫 실행은 후보 영수증의 신원과 대조합니다.
 
-**목적별 대화형 작업(2026-12-02 사용자 요청):** 사용자에게 별도 PowerShell 실행을 요청하지 않습니다. 샌드박스 밖 Windows 작업은 검토된 고정 작업 `AI Burger Clock Quit`, `AI Burger Clock Run`, `AI Burger Clock Smoke`, `AI Burger Clock Deploy`로만 수행합니다. Claude와 ChatGPT(Codex) 데스크톱 앱을 종료하거나 사용자에게 종료를 요청하지 않습니다. 운영 앱의 종료는 `--quit-running`만 사용합니다. 작업이 설치되지 않았으면 중단하고 보고합니다. 등록·삭제는 PR 병합 후 별도 지시가 있을 때만 수행합니다.
+**목적별 대화형 작업(2026-12-02 사용자 요청):** 사용자에게 별도 PowerShell 실행을 요청하지 않습니다. 샌드박스 밖 Windows 작업은 검토된 고정 작업 `AI Burger Clock Quit`, `AI Burger Clock Run`, `AI Burger Clock Smoke`, `AI Burger Clock Deploy`로만 수행합니다. 운영 앱의 종료는 `--quit-running`만 사용합니다. 작업이 설치되지 않았으면 중단하고 보고합니다. 등록·삭제는 PR 병합 후 별도 지시가 있을 때만 수행합니다.
+
+**Windows 데스크톱 앱 상시 실행:** Windows의 Claude와 ChatGPT(Codex) 데스크톱 앱은 사용자가 항상 켜 둡니다. 테스트·배포·메인 연계를 포함한 어떤 절차에서도 이 앱들을 종료하거나 사용자에게 종료를 요구하지 않습니다. 자동 종료·재실행의 대상은 AI Burger Clock 운영 앱으로 한정합니다.
 
 1. **준비:** 승인된 범위에서 후보와 영수증을 준비합니다. 배포 준비만 승인된 경우 Deploy를 실행하지 않습니다.
 2. **정상 종료:** 실제 운영 EXE의 프로세스·세션 ID·버전·해시를 기록한 뒤 Quit을 요청하고, 예약 작업 완료와 실제 운영 프로세스 부재를 확인합니다. 정상 종료를 확인하지 못했으면 중단합니다.
