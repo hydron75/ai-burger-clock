@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.16.1 기준**으로 [WindowsRunningInstance.cs](WindowsRunningInstance.cs)가 같은 세션의 운영 앱에 정상 종료 신호를 보냅니다. [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1)은 대화형 Smoke·Deploy 작업에서 저장소가 `main`이고 실행할 스크립트에 로컬 변경이 없는지 확인한 뒤 요청과 결과를 처리합니다. [2.16.1 배포 기록](MAINTENANCE_2_16_1.md)
+
 **Windows 2.16.0 기준**으로 [AiStudioStatusPage.cs](AiStudioStatusPage.cs)가 공개 상태 화면에서 읽은 문구를 판정하고, [StatusMonitor.cs](StatusMonitor.cs)가 15분마다 별도 조회해 Workspace와 상태를 합칩니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 조회 동안만 별도 WebView2를 만들고 해제합니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 앱에서 시작한 agy에 자동 업데이트 비활성화 환경 변수를 전달합니다. [2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
 
 **Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
@@ -402,7 +404,14 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.16.0 소스 커밋의 추적 C#은 루트·Properties 162개, Mac 35개, 공통 검사 입구 1개로 총 198개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.16.1 소스 커밋의 추적 C#은 루트·Properties 164개, Mac 35개, 공통 검사 입구 1개로 총 200개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [Program.cs](Program.cs), [WindowsRunningInstance.cs](WindowsRunningInstance.cs), [WindowsRunningInstanceChecks.cs](WindowsRunningInstanceChecks.cs) | 정상 종료 명령 연결과 신호·종료 코드 검사 |
+| [Manage-WindowsRuntimeTasks.ps1](tools/Manage-WindowsRuntimeTasks.ps1), [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1) | 작업 등록·삭제, 현재 사용자의 세션에서 저장소·요청 확인 |
+| [Invoke-WindowsSmokeTask.ps1](tools/Invoke-WindowsSmokeTask.ps1), [test-windows.ps1](test-windows.ps1) | 고정 after 슬롯 Smoke, 보고서 그룹·최대 경로 확인 |
+| [Invoke-WindowsDeployTask.ps1](tools/Invoke-WindowsDeployTask.ps1), [WindowsDeployment.ps1](tools/WindowsDeployment.ps1) | 영수증 검증, 배포와 Run 요청, 운영 세션·프로세스·EXE 신원 대조 |
 
 | P6 Google AI 상태에서 찾을 파일 | 맡은 일 |
 |---|---|
