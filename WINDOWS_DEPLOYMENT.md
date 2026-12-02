@@ -13,6 +13,7 @@
 
 [등록·삭제 스크립트](tools/Manage-WindowsRuntimeTasks.ps1)는 현재 사용자, `Interactive` 로그온 토큰(`/IT`에 해당), `Limited` 실행 수준을 사용합니다. 자동 실행 트리거가 없으며 등록은 병합 후 별도 지시에 따릅니다. 미리보기는 `-Operation Register -WhatIf` 또는 `-Operation Unregister -WhatIf`로 합니다. [Microsoft 예약 작업 주체 문서](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal)
 
+- Smoke·Deploy는 요청을 읽기 전에, 실제 Register는 등록 전에 작업 저장소가 `main`이며 `tools/`·`test-windows.ps1`·`deploy-windows.ps1`·`build.ps1`에 미추적 파일을 포함한 변경이 없는지 확인합니다. 절대 경로의 Git을 찾지 못하면 중단하고, 요청 전 검사 실패는 `result.json`의 `Failure`로 기록합니다. Smoke는 기본 3회 실행해 첫 실행 이후 트레이 기록 증가를 검사합니다.
 - Smoke와 Deploy는 각각 `artifacts/windows-interactive/smoke/request.json`, `artifacts/windows-interactive/deploy/request.json`만 읽습니다. 모든 요청은 새 32자리 소문자 16진수 `RequestId`를 사용합니다. Smoke 필드는 `RequestId`, `SourceCommit`(40자리), `SourceDirectory`(artifacts 기준 상대 경로), `ExeSha256`(64자리)입니다. Deploy 필드는 `RequestId`, `ReceiptPath`(artifacts 기준 상대 경로)입니다.
 - 요청 대상은 검토한 소스에서 빌드한 산출물과 영수증입니다. 커밋 표기·해시 비교는 서로 다른 산출물을 섞는 일을 방지합니다. 요청은 명령줄이나 스크립트 본문을 받지 않습니다.
 - 각 디렉터리의 `result.json`과 `<RequestId>/runner.log`에 결과를 남깁니다. 요청 ID를 대조해 이전 결과와 구분하고, smoke는 `artifacts/interactive-<RequestId>/windows-tests/after/`의 요약도 읽습니다. Quit/Run의 실행 결과는 Task Scheduler의 완료 상태와 실제 프로세스로 대조합니다.
