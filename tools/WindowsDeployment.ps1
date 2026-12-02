@@ -266,7 +266,7 @@ function Get-WDRegistration([string]$Exe) {
     }
 }
 
-function Invoke-WDDryRun([string]$Exe) {
+function Invoke-WDDryRun([string]$Exe, [switch]$NoForceStop) {
     $info = [Diagnostics.ProcessStartInfo]::new($Exe)
     $info.WorkingDirectory = Split-Path -Parent $Exe
     $info.UseShellExecute = $false
@@ -282,6 +282,7 @@ function Invoke-WDDryRun([string]$Exe) {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(30000)) {
+            if ($NoForceStop) { Stop-WD 'DryRunTimeout' }
             $process.Kill() # Only this helper's own dry-run child, never an operating app.
             $process.WaitForExit()
             Stop-WD 'DryRunTimeout'
@@ -299,7 +300,22 @@ function Start-WDApp([string]$Exe) {
     finally { if ($process) { $process.Dispose() } }
 }
 
-function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath) {
+function Start-WDRuntimeTask([string]$Exe) {
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName 'AI Burger Clock Run' -ErrorAction Stop
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        if ($task.Principal.UserId -notin $identity.User.Value, $identity.Name -or
+            $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
+            $task.State -ne 'Ready' -or @($task.Triggers | Where-Object { $_ }).Count -ne 0 -or
+            $task.Actions.Count -ne 1 -or (Get-WDFullPath $task.Actions[0].Execute) -ne (Get-WDFullPath $Exe) -or
+            $task.Actions[0].Arguments -ne '--autostart') {
+            Stop-WD 'UnexpectedRuntimeTask'
+        }
+    } finally { $identity.Dispose() }
+    Start-ScheduledTask -InputObject $task -ErrorAction Stop | Out-Null
+}
+
+function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath, [switch]$ThroughRuntimeTask) {
     $steps = @('Receipt', 'Preflight', 'Backup', 'Replace', 'Inspect', 'Launch') | ForEach-Object {
         [pscustomobject]@{ Stage = $_; Result = 'NotRun' }
     }
@@ -403,7 +419,7 @@ function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath) {
         $current = $steps[4]
         $beforeDryRun = Get-WDRegistration $dist
         if ($beforeDryRun.Digest -ne $registration.Digest) { Stop-WD 'RegistrationChangedAfterReplace' }
-        $dryExit = Invoke-WDDryRun $dist
+        $dryExit = if ($ThroughRuntimeTask) { Invoke-WDDryRun $dist -NoForceStop } else { Invoke-WDDryRun $dist }
         if ($dryExit -ne 0) { Stop-WD 'DryRunFailed' }
         if ((Get-WDRegistration $dist).Digest -ne $registration.Digest) { Stop-WD 'DryRunChangedRegistration' }
         Assert-WDStopped $db
@@ -417,14 +433,15 @@ function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath) {
 
         $current = $steps[5]
         # All fallible verification/evidence writes precede normal app startup.
-        # A successful Start-Process is a launch handoff, not proof of tray/UI health.
+        # A successful launch request does not prove that the tray or UI is healthy.
         $pending = [pscustomobject]@{ Candidate = $receipt.Candidate; Previous = $receipt.Previous; Stages = $steps; BackupRoot = $backup }
         $pending | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runDirectory 'verified-before-launch.json') -Encoding utf8
         Assert-WDStopped $db
         Assert-WDExe $dist $receipt.Candidate
         Assert-WDManifest $data $manifest
         if ((Get-WDRegistration $dist).Digest -ne $registration.Digest) { Stop-WD 'RegistrationChangedBeforeLaunch' }
-        $result.AppProcessId = Start-WDApp $dist
+        if ($ThroughRuntimeTask) { Start-WDRuntimeTask $dist }
+        else { $result.AppProcessId = Start-WDApp $dist }
         $result.AppLaunchRequested = $true
         $current.Result = 'Passed'
         $result.Succeeded = $true
