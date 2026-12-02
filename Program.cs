@@ -76,7 +76,7 @@ internal static class Program
             using var context = new TrayApplicationContext(HasArgument("--autostart"));
             var quitWait = WindowsRunningInstance.Listen(quitEvent, dispatcher, context.ExitApplication);
             try { Application.Run(context); }
-            finally { quitWait.Unregister(null); }
+            finally { WindowsRunningInstance.StopListening(quitWait); }
             return 0;
         }
         finally { mutex.ReleaseMutex(); }

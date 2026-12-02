@@ -48,11 +48,22 @@ internal static class WindowsRunningInstanceChecks
         }
         finally
         {
-            listener.Unregister(null);
+            WindowsRunningInstance.StopListening(listener);
             mutex.ReleaseMutex();
         }
 
         Check(request.GetAwaiter().GetResult() == 0, "mutex release confirms the exit");
+
+        quitEvent.Reset();
+        bool lateExit = false;
+        var stoppedListener = WindowsRunningInstance.Listen(quitEvent, dispatcher, () => lateExit = true);
+        WindowsRunningInstance.StopListening(stoppedListener);
+        quitEvent.Set();
+        Check(!SpinWait.SpinUntil(() =>
+        {
+            Application.DoEvents();
+            return lateExit;
+        }, TimeSpan.FromMilliseconds(200)), "signal after listener removal does not reach the exit callback");
         return count;
     }
 }
