@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SourceCommit,
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$')][string]$ReportGroup,
     [ValidateRange(1, 20)][int]$Repeat = 3,
-    [switch]$StageOnly
+    [switch]$StageOnly,
+    [switch]$NoForceStop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -198,6 +199,7 @@ try {
             $process = Start-Process -FilePath $slotExe -ArgumentList @('--smoke-test', '--report-directory', ('"' + $images + '"')) -WorkingDirectory $slotDirectory -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
             if (-not $process.WaitForExit(180000)) {
                 $timedOut = $true
+                if ($NoForceStop) { throw 'Smoke timed out after 180 seconds. The test process was left running.' }
                 # Only this synthetic smoke child is ours to stop, never an existing app.
                 if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
                 throw "Smoke timed out after 180 seconds. Only spawned test PID $($process.Id) was terminated."

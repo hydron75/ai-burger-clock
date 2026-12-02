@@ -1,5 +1,25 @@
 # Windows 외부 배포 실행 묶음
 
+## 목적별 대화형 예약 작업 (2026-12-02)
+
+기존에 사용자가 맡던 단계와 사용자 세션이 필요한 이유를 아래에 정리했습니다.
+
+| 단계 | 사용자 세션이 필요한 이유 | 고정 작업 |
+|---|---|---|
+| 운영 앱 정상 종료·재실행 | `Local\` 이름의 Mutex와 종료 이벤트는 같은 로그온 세션에 있습니다. SSH 세션 0에서는 대화형 세션의 객체와 트레이를 사용할 수 없습니다. | Quit / Run |
+| 후보 GUI smoke | WinForms·Explorer의 트레이와 고정 before/after 슬롯 확인에는 대화형 Windows 데스크톱과 해당 사용자의 레지스트리가 필요합니다. | Smoke |
+| 운영 데이터 백업·교체·검사·실행 | 패키지된 Codex 프로세스의 AppData 경로와 HKCU 보기가 실제 사용자의 DB·WAL·SHM, 시작 메뉴·알림 등록과 다를 수 있습니다. 기존 배포 절차는 비패키지 64비트 대화형 PowerShell을 확인합니다. | Deploy / Run |
+| 실행 후 확인 | 작업 시작 요청만으로 상주 여부를 알 수 없습니다. 대화형 세션의 프로세스 수·세션 ID·실제 EXE 해시·버전을 확인합니다. 화면이나 알림을 직접 보지 않았다면 미확인으로 기록합니다. | Run / Deploy 결과 |
+
+[등록·삭제 스크립트](tools/Manage-WindowsRuntimeTasks.ps1)는 현재 사용자, `Interactive` 로그온 토큰(`/IT`에 해당), `Limited` 실행 수준을 사용합니다. 자동 실행 트리거가 없으며 등록은 병합 후 별도 지시에 따릅니다. 미리보기는 `-Operation Register -WhatIf` 또는 `-Operation Unregister -WhatIf`로 합니다. [Microsoft 예약 작업 주체 문서](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal)
+
+- Smoke와 Deploy는 각각 `artifacts/windows-interactive/smoke/request.json`, `artifacts/windows-interactive/deploy/request.json`만 읽습니다. 모든 요청은 새 32자리 소문자 16진수 `RequestId`를 사용합니다. Smoke 필드는 `RequestId`, `SourceCommit`(40자리), `SourceDirectory`(artifacts 기준 상대 경로), `ExeSha256`(64자리)입니다. Deploy 필드는 `RequestId`, `ReceiptPath`(artifacts 기준 상대 경로)입니다.
+- 요청 대상은 검토한 소스에서 빌드한 산출물과 영수증입니다. 커밋 표기·해시 비교는 서로 다른 산출물을 섞는 일을 방지합니다. 요청은 명령줄이나 스크립트 본문을 받지 않습니다.
+- 각 디렉터리의 `result.json`과 `<RequestId>/runner.log`에 결과를 남깁니다. 요청 ID를 대조해 이전 결과와 구분하고, smoke는 `artifacts/interactive-<RequestId>/windows-tests/after/`의 요약도 읽습니다. Quit/Run의 실행 결과는 Task Scheduler의 완료 상태와 실제 프로세스로 대조합니다.
+- 시작 전에 Quit 작업으로 운영 앱이 정상 종료됐는지 확인합니다. Smoke와 Deploy의 시간 초과는 멈춘 상태로 보고하며 프로세스를 강제 종료하지 않습니다. Deploy는 기존 영수증 검사를 마친 뒤 Run 작업을 요청하고 같은 세션의 새 EXE를 대조합니다. Run 요청 뒤에는 화면·상주 검증과 실행 요청 성공을 구분합니다.
+- 아래는 기존 외부 PowerShell 호출의 계약·실행 기록입니다. 현재 절차는 이 절의 목적별 작업을 사용합니다.
+
+
 2026-11-05 [AGENTS.md의 Windows 배포](AGENTS.md#windows-배포) 절을 구현한 Windows 전용 PowerShell 도구입니다. 버전·앱 동작·운영 등록은 바꾸지 않습니다. 다음 배포부터 기존 버전별 `Backup-OutsideCodex` → `Replace-VerifiedExe` → `Inspect-ProductionOutsideCodex` → 실행 대신 저장소의 [deploy-windows.ps1](deploy-windows.ps1)을 재사용합니다. 아래 경로·버전은 **합성 예시**입니다.
 
 ## 준비와 사용자 실행
