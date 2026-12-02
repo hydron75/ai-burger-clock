@@ -11,8 +11,15 @@ internal static class WindowsRunningInstance
         return ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) =>
         {
             try { dispatcher.BeginInvoke(exitApplication); }
-            catch (InvalidOperationException) { /* The UI dispatcher is already shutting down. */ }
+            catch (InvalidOperationException) { /* The UI handle is unavailable or the dispatcher has been disposed. */ }
         }, null, Timeout.Infinite, executeOnlyOnce: true);
+    }
+
+    internal static void StopListening(RegisteredWaitHandle listener)
+    {
+        using var callbacksFinished = new ManualResetEvent(false);
+        // The worker posts asynchronously to the UI, so it can finish after the message loop exits.
+        if (listener.Unregister(callbacksFinished)) callbacksFinished.WaitOne();
     }
 
     internal static int? TryRunQuitCommand(string[] args, string mutexName, string eventName, TimeSpan timeout)
