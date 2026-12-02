@@ -8,6 +8,8 @@ internal static class SelfTest
     {
         try
         {
+            int runningInstance = WindowsRunningInstanceChecks.Run();
+            Console.WriteLine($"PASS Windows quit signal and exit codes: {runningInstance:N0} assertions (isolated named objects)");
             int autoStart = AutoStartTests.Run();
             Console.WriteLine($"PASS autostart paths/Windows approval assessment: {autoStart:N0} assertions (no registry changes)");
             int shared = await SharedTestSuite.RunAllAsync();
@@ -37,7 +39,7 @@ internal static class SelfTest
             Console.WriteLine($"PASS Windows Gemini web settings, refresh and logout: {gemini:N0} assertions (fake reader, temporary files)");
             int quotaP0 = await WindowsQuotaP0Checks.RunAsync().ConfigureAwait(false);
             Console.WriteLine($"PASS Windows quota sources P0 characterization: {quotaP0:N0} assertions (synthetic packets, no site calls)");
-            Console.WriteLine($"PASS ALL: {autoStart + shared + tray + quotaClient + warningLog + quotaNotifications + quotaToast + quotaLayout + detailWrapping + smokePrivacy + notifications + quotaExport + gemini + quotaP0:N0} assertions");
+            Console.WriteLine($"PASS ALL: {runningInstance + autoStart + shared + tray + quotaClient + warningLog + quotaNotifications + quotaToast + quotaLayout + detailWrapping + smokePrivacy + notifications + quotaExport + gemini + quotaP0:N0} assertions");
             return 0;
         }
         catch (Exception error)
