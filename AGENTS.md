@@ -24,7 +24,7 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 - 빌드 뒤 결과 EXE로 `--self-test`를 실행합니다. 출력은 `artifacts\self-test.txt`, 오류는 `artifacts\self-test-errors.txt`에 남고, 종료 코드가 0이 아니면 실패합니다.
 - WinExe는 `$LASTEXITCODE`가 신뢰할 수 없으므로 `Start-Process -Wait -PassThru`로 실제 프로세스의 `ExitCode`를 봅니다.
 - PR 검증에는 `build.ps1`을 `-Publish` 없이 실행합니다. `-Publish`는 `dist\win-x64`의 EXE를 교체할 수 있으므로 승인된 배포 준비에서만 사용합니다.
-- PR 검증 중에는 운영 앱을 종료하거나 재실행하지 않습니다. 운영 앱 때문에 `--smoke-test`가 거부되면 중단하고 사유를 보고합니다.
+- PR 검증 중 운영 앱을 잠시 닫고 재실행할 때는 아래 Windows 배포 절의 대화형 예약 작업만 사용합니다. 해당 작업이 준비되지 않았거나 정상 종료를 확인할 수 없으면 smoke를 중단하고 사유를 보고합니다.
 - `bin/`, `obj/`, `dist/`, `artifacts/`, `*.db`는 `.gitignore` 대상입니다. 커밋하지 않습니다.
 - **Mac 빌드:** 저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다. 같은 bundle(`Mac/bin/Release/…`)로 실행 중인 앱의 디스크 번들이 덮어써집니다. Mac 컴파일·빌드·`--smoke-test` 확인은 임시 사본(`git worktree`·`rsync`)에서 `Mac/build.sh`로 하고, 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `Mac/build.sh`(실행 중이면 `--quit-running`)로 빌드합니다. 자세한 내용은 [Mac/README](Mac/README.md)의 "실행 중인 앱이 있을 때"를 봅니다.
 - **Mac smoke 실행 횟수(2026-10-22):** `--smoke-test`는 상태 항목·팝오버·통계 창을 열어 사용자의 화면에 나타납니다. 전체 화면 앱 위에서 반복하면 메뉴바 표시가 남아 로그아웃으로만 풀린 적이 있습니다([MACOS_PORT 39절](MACOS_PORT.md#39-메뉴바-강제-표시-증상-원인-미확정-재부팅-후-해소)). 한 작업에서 마지막 확인 1~2회만 실행하고, 반복 디버깅은 Shared.Tests·컴파일처럼 앱을 띄우지 않는 검사로 합니다.
@@ -40,6 +40,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 분기는 [Pr
 | `--smoke-test` | 실제 WinForms 메시지 루프에서 트레이·창·버튼·알림 요청·기록·통계·한도 화면 연결 검사 | 테스트 창과 알림이 생길 수 있음. 앱이 실행 중이면 종료 코드 2로 거부 |
 | `--smoke-test --verify-autostart` | 위 검사 + 자동 시작 UI | **실제 HKCU Run·StartupApproved 값을 잠시 바꾼 뒤 복원.** 개발 전용 |
 | `--smoke-test --report-directory 경로` | 검사 중 폼을 PNG로 저장 | 지정 폴더에 이미지 생성 |
+| `--quit-running` | 같은 사용자 로그온 세션의 운영 인스턴스에 트레이 종료를 요청하고 최대 15초 동안 Mutex 해제를 기다림 | 단독 사용. 종료 확인 0, 시간 초과 1, 혼합 인자 2, 실행 중 아님 3 |
 | `--check-providers` | OpenAI·Claude·Gemini·xAI 공식 상태를 지금 조회해 출력 | 실제 인터넷 사용. 사용자 DB에는 기록하지 않음 |
 | `--check-quotas` | 로그인된 Codex·Claude CLI에서 계정 한도만 조회해 출력 | 실제 계정 조회. 모델 요청·리셋권 사용·사용자 DB 저장 없음. 한 Provider라도 실패하면 종료 코드 1 |
 
@@ -122,7 +123,9 @@ A만 먼저 main에 넣지 않습니다. 공통 원본이 바뀐 A만 main에 �
 
 ## Windows 배포
 
-배포 준비와 실제 교체·운영 실행은 사용자가 승인한 범위를 구분합니다. **운영 앱 실행·재실행과 운영 한도 알림 등록·해제는 사용자가 Codex 밖 PowerShell에서 실제 배포 EXE로 수행합니다.** Codex 셸·배포 도우미에서 운영 앱을 직접 시작하거나 운영 등록을 대신 실행하지 않습니다. 테스트 빌드는 기존 고정 before/after 슬롯을 사용하며 운영 등록을 덮어쓰지 않습니다.
+배포 준비와 실제 교체·운영 실행은 사용자가 승인한 범위를 구분합니다. 테스트 빌드는 기존 고정 before/after 슬롯을 사용하며 운영 등록을 덮어쓰지 않습니다. 알림 등록·해제는 별도 승인과 실제 사용자 컨텍스트가 필요합니다.
+
+**운영 앱 정상 종료·재실행(2026-12-02 사용자 요청):** 테스트·배포 때 Codex는 `AI Burger Clock Quit`과 `AI Burger Clock Run` 대화형 예약 작업으로만 운영 앱을 종료·재실행합니다. 각각 `dist/win-x64/AI Burger Clock.exe`의 `--quit-running`, `--autostart`를 현재 사용자의 로그인 세션에서 낮은 권한으로 실행합니다. [등록·삭제 스크립트](tools/Manage-WindowsRuntimeTasks.ps1)는 별도 지시 후에 적용합니다. `schtasks /run`의 성공은 시작 요청이 접수됐다는 뜻입니다. 종료 작업의 결과가 `0` 또는 `3`이고 실제 운영 프로세스가 없는지 확인한 뒤 다음 단계로 넘어갑니다. 시간 초과나 세션 불일치는 중단 사유이며 강제 종료하지 않습니다. 동일 빌드 재실행 뒤에는 운영 경로의 프로세스가 하나인지, 이전과 같은 대화형 세션 ID·FileVersion·SHA-256인지 확인해 보고합니다. 승인된 교체 뒤 첫 실행은 후보 영수증의 신원과 대조합니다.
 
 **외부 실행 묶음(2026-11-05):** 다음 Windows 배포부터 Codex는 아래 2~6단계를 Codex 밖에서 실행할 스크립트 하나로 준비합니다. 사용자는 운영 앱을 트레이에서 종료한 뒤 그 스크립트 하나만 실행합니다. 스크립트는 각 단계의 기존 확인(프로세스 부재, DB·WAL/SHM, 백업 해시, 후보 버전·해시, 알림 등록·자동 시작 대상 불변)을 그대로 수행하고, 하나라도 실패하면 다음 단계로 넘어가지 않습니다. 교체 뒤에 실패하면 이전 EXE를 복원합니다. 마지막에 결과 요약을 출력합니다. 트레이·상태 창·한도 화면 확인은 사용자가 합니다.
 
