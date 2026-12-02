@@ -28,21 +28,17 @@ if ($WhatIfPreference) {
     return
 }
 
-if ($Operation -eq 'Register') {
-    & {
-        . (Join-Path $PSScriptRoot 'WindowsInteractiveTask.ps1')
-        Assert-InteractiveRepository $repo
-    }
-}
+. (Join-Path $PSScriptRoot 'WindowsInteractiveTask.ps1')
+if ($Operation -eq 'Register') { Assert-InteractiveRepository $repo }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-try { $userId = $identity.User.Value; $userName = $identity.Name }
+try { $userSid = $identity.User }
 finally { $identity.Dispose() }
 $existing = @{}
 foreach ($task in (Get-ScheduledTask -TaskPath $taskPath | Where-Object { $_.TaskName -in $definitions.Keys })) {
     $name = $task.TaskName
     $definition = $definitions[$name]
-    if ($task.Principal.UserId -notin $userId, $userName -or
+    if (!(Test-WDTaskOwner $task.Principal.UserId $userSid) -or
         $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
         @($task.Triggers | Where-Object { $_ }).Count -ne 0 -or $task.Actions.Count -ne 1 -or
         $task.Actions[0].Execute -ne $definition.Execute -or $task.Actions[0].Arguments -ne $definition.Arguments) {
@@ -59,7 +55,7 @@ if ($Operation -eq 'Register') {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw 'A required task executable or script is missing.' }
     }
     # Interactive uses the current user's interactive token, equivalent to schtasks /IT.
-    $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+    $principal = New-ScheduledTaskPrincipal -UserId $userSid.Value -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -DisallowHardTerminate -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
     foreach ($name in $definitions.Keys) {
         if ($existing.ContainsKey($name) -or !$PSCmdlet.ShouldProcess($name, 'Register interactive task')) { continue }
