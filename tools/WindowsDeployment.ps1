@@ -300,11 +300,23 @@ function Start-WDApp([string]$Exe) {
     finally { if ($process) { $process.Dispose() } }
 }
 
+function Test-WDTaskOwner([string]$PrincipalUserId, [Security.Principal.SecurityIdentifier]$CurrentUserSid) {
+    if ([string]::IsNullOrWhiteSpace($PrincipalUserId) -or $null -eq $CurrentUserSid) { return $false }
+    try {
+        $ownerSid = [Security.Principal.SecurityIdentifier]::new($PrincipalUserId)
+    } catch [ArgumentException] {
+        try {
+            $ownerSid = ([Security.Principal.NTAccount]::new($PrincipalUserId)).Translate([Security.Principal.SecurityIdentifier])
+        } catch { return $false }
+    }
+    $CurrentUserSid.Equals($ownerSid)
+}
+
 function Start-WDRuntimeTask([string]$Exe) {
     $task = Get-ScheduledTask -TaskPath '\' -TaskName 'AI Burger Clock Run' -ErrorAction Stop
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     try {
-        if ($task.Principal.UserId -notin $identity.User.Value, $identity.Name -or
+        if (!(Test-WDTaskOwner $task.Principal.UserId $identity.User) -or
             $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
             $task.State -ne 'Ready' -or @($task.Triggers | Where-Object { $_ }).Count -ne 0 -or
             $task.Actions.Count -ne 1 -or (Get-WDFullPath $task.Actions[0].Execute) -ne (Get-WDFullPath $Exe) -or
