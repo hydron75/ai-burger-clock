@@ -10,7 +10,9 @@ exit (Invoke-InteractiveTaskRequest 'smoke' @('SourceCommit', 'SourceDirectory',
     $source = Resolve-InteractiveArtifact $artifacts $request.SourceDirectory
     $exe = Join-Path $source 'AI Burger Clock.exe'
     if ((Get-WDHash $exe) -ne $request.ExeSha256) { Stop-WD 'ExeIdentityMismatch' }
-    $group = 'interactive-' + $request.RequestId
+    $group = 'is-' + $request.RequestId.Substring(0, 8)
+    $groupPath = Assert-WDChildPath (Join-Path $artifacts $group) $artifacts
+    if (Test-Path -LiteralPath $groupPath) { Stop-WD 'SmokeReportGroupExists' }
     $arguments = @{
         Slot = 'after'; SourceDirectory = $source; SourceCommit = $request.SourceCommit
         ReportGroup = $group; NoForceStop = $true

@@ -16,7 +16,7 @@
 - Smoke·Deploy는 요청을 읽기 전에, 실제 Register는 등록 전에 작업 저장소가 `main`이며 `tools/`·`test-windows.ps1`·`deploy-windows.ps1`·`build.ps1`에 미추적 파일을 포함한 변경이 없는지 확인합니다. 절대 경로의 Git을 찾지 못하면 중단하고, 요청 전 검사 실패는 `result.json`의 `Failure`로 기록합니다. Smoke는 기본 3회 실행해 첫 실행 이후 트레이 기록 증가를 검사합니다.
 - Smoke와 Deploy는 각각 `artifacts/windows-interactive/smoke/request.json`, `artifacts/windows-interactive/deploy/request.json`만 읽습니다. 모든 요청은 새 32자리 소문자 16진수 `RequestId`를 사용합니다. Smoke 필드는 `RequestId`, `SourceCommit`(40자리), `SourceDirectory`(artifacts 기준 상대 경로), `ExeSha256`(64자리)입니다. Deploy 필드는 `RequestId`, `ReceiptPath`(artifacts 기준 상대 경로)입니다.
 - 요청 대상은 검토한 소스에서 빌드한 산출물과 영수증입니다. 커밋 표기·해시 비교는 서로 다른 산출물을 섞는 일을 방지합니다. 요청은 명령줄이나 스크립트 본문을 받지 않습니다.
-- 각 디렉터리의 `result.json`과 `<RequestId>/runner.log`에 결과를 남깁니다. 요청 ID를 대조해 이전 결과와 구분하고, smoke는 `artifacts/interactive-<RequestId>/windows-tests/after/`의 요약도 읽습니다. Quit/Run의 실행 결과는 Task Scheduler의 완료 상태와 실제 프로세스로 대조합니다.
+- 각 디렉터리의 `result.json`과 `<RequestId>/runner.log`에 결과를 남깁니다. 요청 ID를 대조해 이전 결과와 구분하고, smoke는 `artifacts/is-<RequestId 앞 8자리>/windows-tests/after/`의 요약도 읽습니다. 같은 보고서 그룹이 이미 있으면 `SmokeReportGroupExists`, 예상 캡처 경로가 248자를 넘으면 `ReportPathTooLong`으로 중단합니다. Quit/Run의 실행 결과는 Task Scheduler의 완료 상태와 실제 프로세스로 대조합니다.
 - 시작 전에 Quit 작업으로 운영 앱이 정상 종료됐는지 확인합니다. Smoke와 Deploy의 시간 초과는 멈춘 상태로 보고하며 프로세스를 강제 종료하지 않습니다. Deploy는 기존 영수증 검사를 마친 뒤 Run 작업을 요청하고 같은 세션의 새 EXE를 대조합니다. Run 요청 뒤에는 화면·상주 검증과 실행 요청 성공을 구분합니다.
 - 아래는 기존 외부 PowerShell 호출의 계약·실행 기록입니다. 현재 절차는 이 절의 목적별 작업을 사용합니다.
 

@@ -64,6 +64,15 @@ function Save-Json([string]$Path, $Value) {
     [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 12), [Text.UTF8Encoding]::new($false))
 }
 
+function Assert-SmokeReportPathLength([string]$ImageDirectory) {
+    # AccountQuotaUiChecks writes the longest capture name and its layout sidecar.
+    $longest = Join-Path $ImageDirectory 'viewport-192dpi-large-quota-reopen-small-expected.png.layout.json'
+    if ($longest.Length -gt 248) {
+        Write-Warning "Smoke report path requires $($longest.Length) characters (limit 248). Shorten ReportGroup or the checkout path."
+        throw 'DEPLOY:ReportPathTooLong'
+    }
+}
+
 function Assert-AppStopped {
     $running = @(Get-CimInstance Win32_Process -Filter "Name = 'AI Burger Clock.exe'" -ErrorAction Stop)
     if ($running.Count) { throw 'AI Burger Clock is running. Exit it normally before staging or running smoke; no process was stopped.' }
@@ -116,6 +125,12 @@ if ((Test-Within $sourceDirectoryPath $fixedRoot) -or (Test-Within $fixedRoot $s
     (Test-Within $reportBase $sourceDirectoryPath) -or (Test-Within $sourceDirectoryPath $reportBase)) {
     throw 'Source, fixed slots, and reports must not overlap.'
 }
+$kst = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time')
+$session = Join-Path $reportBase ($kst.ToString('yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+if (-not $StageOnly) {
+    # Every supported run number uses two digits.
+    Assert-SmokeReportPathLength (Join-Path $session 'run-01\images')
+}
 $version = (Get-Item -LiteralPath $sourceExe).VersionInfo.ProductVersion
 if (-not $version.EndsWith('+' + $SourceCommit, [StringComparison]::OrdinalIgnoreCase)) {
     throw "Source executable commit does not match -SourceCommit. ProductVersion: $version"
@@ -167,8 +182,6 @@ try {
     Assert-Payload $files
     $manifest = [pscustomobject]@{ Format = $ownerFormat; Slot = $Slot; Directory = $slotDirectory; SourceCommit = $SourceCommit; ProductVersion = $version; Files = $files }
     Save-Json $markerPath $manifest
-    $kst = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time')
-    $session = Join-Path $reportBase ($kst.ToString('yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
     Assert-NoReparse $session
     [IO.Directory]::CreateDirectory($session) | Out-Null
     Save-Json (Join-Path $session 'payload-manifest.json') $manifest
