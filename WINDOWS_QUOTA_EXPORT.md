@@ -17,6 +17,7 @@
 | `ok` | 검증된 행과 성공·다음 조회 시각. 오래된 값은 기존 이전 값 표시 규칙 적용 |
 
 - Antigravity는 `antigravity-web:five-hour`와 `antigravity-web:weekly` 순서입니다. 리셋 시각이 없는 행은 사용률 0%일 때만 허용합니다. 추정 리셋의 원본 정밀도를 알면 그 행에만 `resetPrecisionMinutes`(분 단위 양의 정수)를 씁니다. 리셋이 없거나 예전 캐시에 정밀도가 없으면 필드를 생략합니다. 사이트는 이 필드가 있을 때 추정 리셋에 "약"을 붙입니다.
+- Antigravity 행의 사용률은 0~100 범위의 유한한 수이며 소수를 허용합니다.
 - 켜진 Antigravity는 공유 세션의 Gemini 앱이 로그인 필요가 되면 사이트에도 `loginRequired`와 빈 행으로 보냅니다. Gemini 앱이 다시 로그인되면 Antigravity 자체 조회 상태를 따릅니다.
 - 실패 종류·진단 코드·인증 상태·계정 정보는 송신 허용 목록에 포함되지 않습니다.
 - 사이트는 v2(기존 네 Provider)와 v3(다섯 Provider)를 각각 검증해 모두 수신해야 합니다. 별도 Antigravity 박스와 추정 리셋 표시를 지원하는 사이트를 **먼저 배포**한 뒤 v3 Windows 앱을 배포합니다.
