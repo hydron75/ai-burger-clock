@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.16.2 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 검증된 RSS·JSON 해결 표시를 같은 공개 ID의 미해결 추적에 반영합니다. 사건의 제품 경로가 새로워도 적용합니다. 합성 RSS·JSON과 재시작 복원 검사는 [XaiStatusTests.cs](XaiStatusTests.cs)에 있습니다. [2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
+
 **Windows 2.16.1 기준**으로 [WindowsRunningInstance.cs](WindowsRunningInstance.cs)가 같은 세션의 운영 앱에 정상 종료 신호를 보냅니다. [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1)은 대화형 Smoke·Deploy 작업에서 저장소가 `main`이고 실행할 스크립트에 로컬 변경이 없는지 확인한 뒤 요청과 결과를 처리합니다. [2.16.1 배포 기록](MAINTENANCE_2_16_1.md)
 
 **Windows 2.16.0 기준**으로 [AiStudioStatusPage.cs](AiStudioStatusPage.cs)가 공개 상태 화면에서 읽은 문구를 판정하고, [StatusMonitor.cs](StatusMonitor.cs)가 15분마다 별도 조회해 Workspace와 상태를 합칩니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 조회 동안만 별도 WebView2를 만들고 해제합니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 앱에서 시작한 agy에 자동 업데이트 비활성화 환경 변수를 전달합니다. [2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
@@ -404,7 +406,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.16.1 소스 커밋의 추적 C#은 루트·Properties 164개, Mac 35개, 공통 검사 입구 1개로 총 200개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.16.2 소스 커밋의 추적 C#은 루트·Properties 164개, Mac 35개, 공통 검사 입구 1개로 총 200개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -475,7 +477,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [WindowsQuotaToastIntegration.cs](WindowsQuotaToastIntegration.cs) | 고정 TEST AUMID·CLSID만 쓰는 별도 통합 검사 명령. 정상 실행과 기본 smoke에서는 시험 알림/등록을 만들지 않음 |
 | [StatusWindow.cs](StatusWindow.cs) | 작은 상태 창, 클릭과 설정 변경 전달, 저장 오류 안내 |
 | [StatusDetailController.cs](StatusDetailController.cs) | 상태 카드의 고정 폭 상세 호버·25초 수명·이탈 유예·입력 통과·스크롤/숨김/종료 정리 |
-| [XaiStatusFeed.cs](XaiStatusFeed.cs) | xAI RSS·Cursor 호환 JSON의 제품 대응·중복/최악 상태·부분 실패·소실 사건 24시간 해제/캐시 복원 판정 |
+| [XaiStatusFeed.cs](XaiStatusFeed.cs) | xAI RSS·data.x.ai JSON의 제품 대응·최악 상태·부분 실패·공식 해결 반영·소실 사건 24시간 해제·캐시 복원 판정 |
 | [MeasurementDialog.cs](MeasurementDialog.cs) | 기록 종류와 선택 메모 입력 |
 | [StatisticsWindow.cs](StatisticsWindow.cs) | Windows 통계 창 |
 | [StatisticsAnalysis.cs](StatisticsAnalysis.cs) | 두 OS가 함께 쓰는 통계 계산, 표본수와 No data |
