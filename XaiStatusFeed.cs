@@ -239,12 +239,13 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             { reading.Issues.Add("RSS 사건 필수 필드/상태 형식 이상"); continue; }
             if (!trustedLink)
             { Uncertain(reading, id, title, "RSS 사건의 제품 경로를 확인할 수 없음"); continue; }
+            // An explicit resolution for the same public ID releases tracking even if the product path is new.
+            if (identifiedPath && state == "resolved") { reading.Resolved.Add(id); continue; }
             if (!identifiedPath || !Services.TryGetValue(segments[0], out var service))
             {
                 if (state != "resolved") Uncertain(reading, id, title, "RSS 진행 사건의 제품 범위를 확인할 수 없음");
                 continue;
             }
-            if (state == "resolved") { reading.Resolved.Add(id); continue; }
             if (state is not ("investigating" or "identified" or "monitoring" or "ongoing" or "active"))
             { Uncertain(reading, id, title, "RSS 진행 상태 형식 이상"); continue; }
             var status = severity switch
@@ -332,7 +333,7 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             };
             if (status == OfficialStatus.Unknown) { Uncertain(reading, id, title, "진행 사건 심각도 형식 이상"); continue; }
             // Current top-level status/scope wins over old update text and affected_components.
-            if (state == "resolved") { if (services.Count > 0) reading.Resolved.Add(id); continue; }
+            if (state == "resolved") { reading.Resolved.Add(id); continue; }
             if (title.Length == 0) { Uncertain(reading, id, title, "xAI 진행 사건 제목 없음"); continue; }
             if (unknownScope) Uncertain(reading, id, title, "xAI 진행 사건의 제품 범위를 확인할 수 없음");
             foreach (string service in services) Add(reading, status, service, id, title);
