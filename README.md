@@ -1,6 +1,6 @@
-# AI Burger Clock 2.16.1
+# AI Burger Clock 2.16.2
 
-**Windows 2.16.1(2026-12-02 KST)**은 AI Burger Clock의 정상 종료 명령과 대화형 예약 작업을 통한 Windows 배포 절차를 포함합니다. 사용자 화면은 그대로입니다. [최신 변경·검사·배포](MAINTENANCE_2_16_1.md)
+**Windows 2.16.2(2026-12-04 KST)**는 xAI 사건의 제품 경로가 바뀌어도 같은 공개 ID의 공식 해결을 반영해 오래 남는 CHECK 상태를 해제합니다. [최신 변경·검사·배포](MAINTENANCE_2_16_2.md)
 
 **Windows 2.16.0(2026-12-01 KST)**은 Google AI 상태 카드에 Gemini 앱과 Gemini API·AI Studio의 공식 상태를 함께 표시합니다. AI Studio는 15분마다 확인합니다. 앱에서 실행하는 Antigravity CLI의 자동 업데이트도 끕니다. [2.16.0 변경·검사·외부 배포](MAINTENANCE_2_16_0.md)
 
@@ -401,6 +401,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)는 xAI 미해결 추적 수정과 Quit·Smoke·Deploy·Run을 이용한 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_1.md](MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_0.md](MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
 - [MAINTENANCE_2_15_0.md](MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
