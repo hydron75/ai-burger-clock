@@ -236,6 +236,7 @@ internal static class XaiStatusTests
         Check(longRestart.Parse(Rss(longIds.Select(id => Item(id: id, state: "resolved")).ToArray()), SummaryJson,             IncidentsJson, Now.AddMinutes(10)).Status == OfficialStatus.Operational,
             "truncated display ID never creates a phantom event after restart and explicit resolution");
         CheckMissingIncidentRelease(Check);
+        CheckResolutionAfterScopeChange(Check);
         CheckMissingIncidentExpiry(Check);
         var detail = StatusPanelModel.Card(baseline, AgentState.FullThrottle);
         Check(detail.Detail.Contains("공식 사건 피드 기준", StringComparison.Ordinal) &&
@@ -638,6 +639,61 @@ internal static class XaiStatusTests
         var receivedResolution = partial.Parse(Rss(Item(state: "resolved")), null, IncidentsJson, Now.AddMinutes(5));
         check(receivedResolution.Status == OfficialStatus.Unknown && receivedResolution.PendingXaiIncidentIds.Length == 0 && receivedResolution.AssessmentIssue.Contains("수신 실패", StringComparison.Ordinal), "matching resolution clears the incident but a separate source failure still requires CHECK");
         check(partial.Parse(EmptyRss, SummaryJson, IncidentsJson, Now.AddMinutes(10)).Status == OfficialStatus.Operational, "healthy receipt clears the remaining source failure without reviving a resolved incident");
+    }
+
+    private static void CheckResolutionAfterScopeChange(Action<bool, string> check)
+    {
+        const string newProduct = "grok-bot-imagine";
+        string resolvedRss = Rss(Item(newProduct, state: "resolved"));
+        string resolvedJson = History(Incident(state: "resolved", components: [newProduct]));
+        foreach (var (source, rss, json) in new[]
+        {
+            ("RSS", resolvedRss, IncidentsJson),
+            ("JSON", EmptyRss, resolvedJson),
+            ("RSS and JSON", resolvedRss, resolvedJson)
+        })
+        foreach (bool restart in new[] { false, true })
+        {
+            var tracker = new XaiStatusFeed();
+            var open = tracker.Parse(Rss(Item("grok-bot")), SummaryJson, IncidentsJson, Now);
+            check(open.Status == OfficialStatus.PartialOutage && open.PendingXaiIncidentIds == "synthetic-incident",
+                "original Grok Bot incident is tracked");
+            if (restart) { tracker = new XaiStatusFeed(); tracker.Restore(open); }
+            var closed = tracker.Parse(rss, SummaryJson, json, Now.AddMinutes(5));
+            check(closed.Status == OfficialStatus.Operational && closed.PendingXaiIncidentIds.Length == 0 &&
+                closed.AssessmentIssue.Length == 0, $"{source}, restart={restart}: matching resolution releases a newly scoped incident");
+        }
+
+        var mismatched = Item(newProduct, state: "resolved");
+        mismatched.Element("link")!.Value = "https://status.x.ai/grok-bot-imagine/synthetic-other";
+        var untrusted = Item(newProduct, state: "resolved");
+        untrusted.Element("link")!.Value = "https://example.invalid/grok-bot-imagine/synthetic-incident";
+        foreach (var (label, rss, json) in new[]
+        {
+            ("mismatched path ID", Rss(mismatched), IncidentsJson),
+            ("untrusted link", Rss(untrusted), IncidentsJson),
+            ("excluded RSS product", Rss(Item("imagine", state: "resolved")), IncidentsJson),
+            ("excluded JSON product", EmptyRss, History(Incident(state: "resolved", components: ["imagine"])))
+        })
+        {
+            var tracker = new XaiStatusFeed();
+            _ = tracker.Parse(Rss(Item("grok-bot")), SummaryJson, IncidentsJson, Now);
+            var stillPending = tracker.Parse(rss, SummaryJson, json, Now.AddMinutes(5));
+            check(stillPending.Status == OfficialStatus.Unknown && stillPending.PendingXaiIncidentIds == "synthetic-incident",
+                $"{label}: tracking cannot be released");
+        }
+
+        foreach (var (rss, json) in new[]
+        {
+            (Rss(Item(newProduct)), IncidentsJson),
+            (EmptyRss, History(Incident(components: [newProduct])))
+        })
+        {
+            var active = new XaiStatusFeed().Parse(rss, SummaryJson, json, Now);
+            check(active.Status == OfficialStatus.Unknown && active.UncertainIncidentId == "synthetic-incident" &&
+                active.AssessmentIssue.Contains("제품 범위를 확인할 수 없음", StringComparison.Ordinal),
+                "active incident on a new product still requires a scope check");
+        }
     }
 
     private const string ExpiryNote = "해결 표시 없이 피드에서 사라짐(24시간 경과로 해제)";
