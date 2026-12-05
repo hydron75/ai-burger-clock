@@ -14,6 +14,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../UsageStore.QuotaHistory.cs" Link="Shared/UsageStore.QuotaHistory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaHistory.cs" Link="Shared/QuotaHistory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaJsonContext.cs" Link="Shared/QuotaJsonContext.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../DiagnosticLogFile.cs" Link="Shared/DiagnosticLogFile.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaPollingDiagnostics.cs" Link="Shared/QuotaPollingDiagnostics.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaEarlyResetDiagnostics.cs" Link="Shared/QuotaEarlyResetDiagnostics.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../AccountQuotaModels.cs" Link="Shared/AccountQuotaModels.cs" />

@@ -1,4 +1,3 @@
-using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,15 +24,14 @@ internal sealed class QuotaEarlyResetDiagnosticLog
     internal const int MaximumBytes = 128 * 1024;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly object gate = new();
-    private readonly string directory;
+    private readonly DiagnosticLogFile file;
 
     internal QuotaEarlyResetDiagnosticLog(string directory)
     {
-        this.directory = directory;
-        LogPath = Path.Combine(directory, "quota-early-reset-decisions-v2.jsonl");
+        file = new DiagnosticLogFile(directory, "quota-early-reset-decisions-v2.jsonl", MaximumBytes);
     }
 
-    internal string LogPath { get; }
+    internal string LogPath => file.LogPath;
 
     // The completion row is appended once. UI evaluation updates that row, so
     // polling and host callbacks never create two decisions for one read.
@@ -74,7 +72,6 @@ internal sealed class QuotaEarlyResetDiagnosticLog
 
     private bool TryReplace(List<QuotaEarlyResetDiagnosticEntry> entries)
     {
-        string? temporaryPath = null;
         try
         {
             if (entries.Count > MaximumEntries)
@@ -87,50 +84,17 @@ internal sealed class QuotaEarlyResetDiagnosticLog
             }
             if (bytes.Length > MaximumBytes) return false;
 
-            CheckDirectory();
-            Directory.CreateDirectory(directory);
-            CheckDirectory();
-            CheckTarget();
-            temporaryPath = LogPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (FileStream temporary = new(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                temporary.Write(bytes);
-                temporary.Flush(flushToDisk: true);
-            }
-            // Only a complete sibling file is renamed over the previous log.
-            // Recheck reparse/read-only targets before the atomic replacement.
-            CheckTarget();
-            File.Move(temporaryPath, LogPath, overwrite: true);
-            temporaryPath = null;
+            file.WriteAtomic(bytes);
             return true;
         }
         catch (Exception exception) when (IsDiagnosticFailure(exception)) { return false; }
-        finally
-        {
-            if (temporaryPath is not null)
-            {
-                try { File.Delete(temporaryPath); }
-                catch (Exception exception) when (IsDiagnosticFailure(exception)) { }
-            }
-        }
     }
 
     private List<QuotaEarlyResetDiagnosticEntry> ReadExisting()
     {
-        CheckDirectory();
-        if (!CheckTarget()) return [];
-        using FileStream stream = new(LogPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > MaximumBytes) throw new InvalidDataException("Diagnostic history is oversized.");
-        byte[] bytes = new byte[MaximumBytes + 1];
-        int count = 0;
-        while (count < bytes.Length)
-        {
-            int read = stream.Read(bytes, count, bytes.Length - count);
-            if (read == 0) break;
-            count += read;
-        }
-        if (count > MaximumBytes) throw new InvalidDataException("Diagnostic history is oversized.");
-        string text = StrictUtf8.GetString(bytes, 0, count);
+        byte[]? bytes = file.ReadExistingBytes();
+        if (bytes is null) return [];
+        string text = StrictUtf8.GetString(bytes);
         string[] lines = text.Split('\n');
         int lineCount = lines.Length;
         if (lineCount > 0 && lines[^1].Length == 0) lineCount--;
@@ -155,27 +119,6 @@ internal sealed class QuotaEarlyResetDiagnosticLog
             entries.Add(entry);
         }
         return entries;
-    }
-
-    private void CheckDirectory()
-    {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(directory); }
-        catch (FileNotFoundException) { return; }
-        catch (DirectoryNotFoundException) { return; }
-        if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Unrecognized diagnostic directory.");
-    }
-
-    private bool CheckTarget()
-    {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(LogPath); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0)
-            throw new InvalidDataException("Unrecognized diagnostic target.");
-        return true;
     }
 
     private static byte[] Serialize(IEnumerable<QuotaEarlyResetDiagnosticEntry> entries)
@@ -219,6 +162,6 @@ internal sealed class QuotaEarlyResetDiagnosticLog
 
     private static bool SameAttempt(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     private static bool IsUtc(DateTimeOffset value) => value != default && value.Offset == TimeSpan.Zero;
-    private static bool IsDiagnosticFailure(Exception exception) => exception is IOException or InvalidDataException
-        or UnauthorizedAccessException or SecurityException or JsonException or NotSupportedException or ArgumentException;
+    private static bool IsDiagnosticFailure(Exception exception) =>
+        DiagnosticLogFile.IsFileFailure(exception) || exception is JsonException;
 }

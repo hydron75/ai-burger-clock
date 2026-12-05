@@ -1,4 +1,3 @@
-using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -29,15 +28,14 @@ internal sealed class QuotaPollingDiagnosticLog
     internal const int MaximumBytes = 128 * 1024;
     private const int CurrentVersion = 2;
     private readonly object gate = new();
-    private readonly string directory;
+    private readonly DiagnosticLogFile file;
 
     internal QuotaPollingDiagnosticLog(string directory)
     {
-        this.directory = directory;
-        LogPath = Path.Combine(directory, "quota-polling-diagnostics-v2.json");
+        file = new DiagnosticLogFile(directory, "quota-polling-diagnostics-v2.json", MaximumBytes);
     }
 
-    internal string LogPath { get; }
+    internal string LogPath => file.LogPath;
 
     // A diagnostic failure must not turn an otherwise successful quota read into
     // a failed read or interrupt recovery notification delivery. Unknown/corrupt
@@ -46,7 +44,6 @@ internal sealed class QuotaPollingDiagnosticLog
     {
         lock (gate)
         {
-            string? temporaryPath = null;
             try
             {
                 if (!IsValid(entry)) return false;
@@ -63,65 +60,26 @@ internal sealed class QuotaPollingDiagnosticLog
                 }
                 if (bytes.Length > MaximumBytes) return false;
 
-                Directory.CreateDirectory(directory);
-                temporaryPath = LogPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                using (FileStream temporary = new(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    temporary.Write(bytes);
-                    temporary.Flush(flushToDisk: true);
-                }
-                // The sibling temporary file keeps the replacement on the same
-                // volume. Readers see a complete old or new JSON document.
-                File.Move(temporaryPath, LogPath, overwrite: true);
-                temporaryPath = null;
+                file.WriteAtomic(bytes);
                 return true;
             }
             catch (Exception exception) when (IsDiagnosticFailure(exception))
             {
                 return false;
             }
-            finally
-            {
-                if (temporaryPath is not null)
-                {
-                    // Only this call's uniquely named temporary file is owned.
-                    try { File.Delete(temporaryPath); }
-                    catch (Exception exception) when (IsDiagnosticFailure(exception)) { }
-                }
-            }
         }
     }
 
     private List<QuotaPollingDiagnostic> ReadExisting()
     {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(LogPath); }
-        catch (FileNotFoundException) { return []; }
-        catch (DirectoryNotFoundException) { return []; }
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-            throw new InvalidDataException("Unrecognized diagnostic target.");
-
-        using FileStream stream = new(LogPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > MaximumBytes)
-            throw new InvalidDataException("Diagnostic history exceeds its size limit.");
-        // Bound the read itself too, even if another process can modify the file
-        // despite sharing rules on a particular filesystem.
-        byte[] bytes = new byte[MaximumBytes + 1];
-        int count = 0;
-        while (count < bytes.Length)
-        {
-            int read = stream.Read(bytes, count, bytes.Length - count);
-            if (read == 0) break;
-            count += read;
-        }
-        if (count > MaximumBytes)
-            throw new InvalidDataException("Diagnostic history exceeds its size limit.");
-        QuotaPollingDiagnosticFile? file = JsonSerializer.Deserialize(
-            bytes.AsSpan(0, count), QuotaJsonContext.Default.QuotaPollingDiagnosticFile);
-        if (file is null || file.Version != CurrentVersion || file.Entries is null
-            || file.Entries.Count > MaximumEntries || file.Entries.Any(entry => !IsValid(entry)))
+        byte[]? bytes = file.ReadExistingBytes();
+        if (bytes is null) return [];
+        QuotaPollingDiagnosticFile? document = JsonSerializer.Deserialize(
+            bytes, QuotaJsonContext.Default.QuotaPollingDiagnosticFile);
+        if (document is null || document.Version != CurrentVersion || document.Entries is null
+            || document.Entries.Count > MaximumEntries || document.Entries.Any(entry => !IsValid(entry)))
             throw new InvalidDataException("Unrecognized diagnostic history.");
-        return [.. file.Entries];
+        return [.. document.Entries];
     }
 
     private static byte[] Serialize(List<QuotaPollingDiagnostic> entries) =>
@@ -138,7 +96,6 @@ internal sealed class QuotaPollingDiagnosticLog
 
     private static bool IsUtc(DateTimeOffset value) => value != default && value.Offset == TimeSpan.Zero;
 
-    private static bool IsDiagnosticFailure(Exception exception) => exception is IOException
-        or InvalidDataException or UnauthorizedAccessException or SecurityException or JsonException
-        or NotSupportedException or ArgumentException;
+    private static bool IsDiagnosticFailure(Exception exception) =>
+        DiagnosticLogFile.IsFileFailure(exception) || exception is JsonException;
 }

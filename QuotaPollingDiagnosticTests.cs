@@ -176,6 +176,70 @@ internal static class QuotaPollingDiagnosticTests
             "lock failure preserves the existing complete history");
         Check(locked.TryWrite(Entry(1)), "a later reservation can recover after the lock is released");
 
+        byte[] beforeReadOnly = File.ReadAllBytes(locked.LogPath);
+        FileAttributes originalAttributes = File.GetAttributes(locked.LogPath);
+        try
+        {
+            File.SetAttributes(locked.LogPath, originalAttributes | FileAttributes.ReadOnly);
+            Check(!locked.TryWrite(Entry(2)),
+                "read-only history is preserved even on filesystems allowing replacement of read-only files");
+        }
+        finally { File.SetAttributes(locked.LogPath, originalAttributes); }
+        Check(File.ReadAllBytes(locked.LogPath).SequenceEqual(beforeReadOnly),
+            "read-only rejection preserves bytes");
+        Check(locked.TryWrite(Entry(2)), "logging recovers after read-only attribute is cleared");
+
+        string backing = Path.Combine(root, "synthetic-link-backing.json");
+        File.WriteAllBytes(backing, Bytes(new QuotaPollingDiagnosticFile(2, [Entry(0)])));
+        byte[] backingBytes = File.ReadAllBytes(backing);
+        string reparseDirectory = Path.Combine(root, "reparse");
+        Directory.CreateDirectory(reparseDirectory);
+        var reparse = new QuotaPollingDiagnosticLog(reparseDirectory);
+        bool linkCreated = false;
+        bool linkUnavailable = false;
+        try
+        {
+            try
+            {
+                File.CreateSymbolicLink(reparse.LogPath, backing);
+                linkCreated = true;
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                linkUnavailable = true;
+                Console.WriteLine("SKIP polling diagnostic symlink fixture: the temporary filesystem disallows link creation.");
+            }
+            Check(linkCreated || linkUnavailable, "the link fixture either exists or is explicitly unavailable on this filesystem");
+            Check(!linkCreated || !reparse.TryWrite(Entry(1)), "an existing reparse history refuses write when links are supported");
+            Check(File.ReadAllBytes(backing).SequenceEqual(backingBytes), "the unrelated symlink target remains unchanged");
+        }
+        finally { if (linkCreated) File.Delete(reparse.LogPath); }
+
+        string backingDirectory = Path.Combine(root, "synthetic-dir-backing");
+        Directory.CreateDirectory(backingDirectory);
+        string linkDirectory = Path.Combine(root, "reparse-dir");
+        bool dirLinkCreated = false;
+        bool dirLinkUnavailable = false;
+        try
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(linkDirectory, backingDirectory);
+                dirLinkCreated = true;
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                dirLinkUnavailable = true;
+                Console.WriteLine("SKIP polling diagnostic directory-symlink fixture: the temporary filesystem disallows link creation.");
+            }
+            Check(dirLinkCreated || dirLinkUnavailable, "the directory-link fixture either exists or is explicitly unavailable on this filesystem");
+            Check(!dirLinkCreated || !new QuotaPollingDiagnosticLog(linkDirectory).TryWrite(Entry(1)),
+                "a symlinked parent directory refuses write when links are supported");
+            Check(Directory.GetFiles(backingDirectory).Length == 0,
+                "a symlinked parent directory never writes into the backing directory");
+        }
+        finally { if (dirLinkCreated) Directory.Delete(linkDirectory); }
+
         string foreignTemporary = Path.Combine(ringDirectory, "quota-polling-diagnostics-v2.json.foreign.tmp");
         File.WriteAllText(foreignTemporary, "synthetic unrelated temporary file");
         Check(log.TryWrite(Entry(262)), "a normal append succeeds beside an unrelated temporary file");
