@@ -6,6 +6,8 @@
 
 ## P4 계약 — schemaVersion 3
 
+계약을 바꿀 때는 [공용 합성 데이터](testdata/quota-export-v3/cases.json)를 먼저 갱신하고, 같은 파일로 Windows `--self-test`와 사이트 수신 검사를 함께 통과시킵니다.
+
 - `PUT /api/quota`의 봉투, 인증, 크기 제한, 재시도 및 15분 하트비트는 기존과 같습니다. `schemaVersion`은 3이며, `providers`는 `Codex` → `Claude` → `Gemini` → `Xai` → `Antigravity` 순으로 중복 없이 정확히 다섯 항목입니다. 다른 버전의 필수 목록과 서로 바꿔 쓸 수 없습니다.
 - 브리지는 조회원의 `Traits.Export`를 따릅니다. CLI 세 곳은 완료마다, Gemini 앱과 Antigravity는 `webState`·`reading`·행이 바뀔 때 보냅니다. 조회 시작, 캐시 복원, 조회 시각만의 변경은 단독 송신을 만들지 않습니다. CLI 완료와 웹 변경이 겹치면 완료 스냅샷에 함께 들어갑니다.
 
