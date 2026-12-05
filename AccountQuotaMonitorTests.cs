@@ -529,7 +529,7 @@ internal static class AccountQuotaMonitorTests
     private static async Task CacheContinuityTestsAsync(string directory, Action<bool, string> check)
     {
         var store = new UsageStore(Path.Combine(directory, "continuity-cache.db"));
-        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
+        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Gemini))
             await store.SaveQuotaAsync(new(1, Reading(provider, 80), Now.AddMinutes(-10), []));
         var release = Signal();
         var client = new FakeClient(async (provider, token) =>
@@ -547,7 +547,7 @@ internal static class AccountQuotaMonitorTests
                 && state.LastSuccessfulCheckUtc == Now.AddMinutes(-10)) && observations.IsEmpty,
                 "Loading a cache preserves the new monitor's positive generation but never establishes live continuity");
             release.TrySetResult();
-            await WaitAsync(() => observations.Count == 3 && monitor.Snapshot().All(state => !state.IsRefreshing));
+            await WaitAsync(() => observations.Count == 4 && monitor.Snapshot().All(state => !state.IsRefreshing));
             check(observations.All(item => item is { ContinuityId: 1, Sequence: 1 })
                 && monitor.Snapshot().All(state => state.ContinuityId == 1),
                 "First live successes after cache loading seed sequence one without a false continuity break");
@@ -561,7 +561,7 @@ internal static class AccountQuotaMonitorTests
         var restartObservations = new System.Collections.Concurrent.ConcurrentQueue<QuotaObservation>();
         restarted.Succeeded += restartObservations.Enqueue;
         restarted.Start();
-        await WaitAsync(() => restartObservations.Count == 3 && restarted.Snapshot().All(state => !state.IsRefreshing));
+        await WaitAsync(() => restartObservations.Count == 4 && restarted.Snapshot().All(state => !state.IsRefreshing));
         check(restartObservations.All(item => item is { Sequence: 1, ContinuityId: 1 }),
             "Restart creates a fresh live baseline rather than restoring sequence or continuity from the cache");
         await restarted.StopAsync();
@@ -690,12 +690,12 @@ internal static class AccountQuotaMonitorTests
         check(client.Calls(QuotaProvider.Gemini) == 0, "Gemini automatic quota query is disabled before client invocation");
         check(State(monitor, QuotaProvider.Gemini) is { Reading: null, CheckedAtUtc: null, LastSuccessfulCheckUtc: null,
             NextCheckUtc: null, IsRefreshing: false }, "Disabled Gemini has no reading, attempt, success or deadline");
-        check(successes == 3, "Only enabled providers emit successful quota observations");
+        check(successes == 4, "Only enabled providers emit successful quota observations");
         check(State(monitor, QuotaProvider.Codex).NextCheckUtc == Now.AddMinutes(15) &&
             State(monitor, QuotaProvider.Claude).NextCheckUtc == Now.AddMinutes(15),
             "Enabled exhausted providers retain their polling cadence");
         await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
-        check(client.Calls(QuotaProvider.Gemini) == 0 && successes == 3,
+        check(client.Calls(QuotaProvider.Gemini) == 0 && successes == 4,
             "Explicit Gemini refresh remains a no-op without a success event");
         await monitor.StopAsync();
     }
@@ -729,8 +729,9 @@ internal static class AccountQuotaMonitorTests
             monitor.RequestRefresh();
             await WaitAsync(() => new[] { QuotaProvider.Codex, QuotaProvider.Claude, QuotaProvider.Xai }.All(provider => client.Calls(provider) == 3)
                 && monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state => !state.IsRefreshing));
+            // Antigravity does not take recovery refreshes (RefreshOnRecovery: false); it keeps its fixed 30-minute deadline.
             check(monitor.Snapshot().Where(state => monitor.EmitsObservations(state.Provider)).All(state =>
-                state.NextCheckUtc == Now.AddMinutes(state.Provider == QuotaProvider.Xai ? 30 : 60)),
+                state.NextCheckUtc == Now.AddMinutes(state.Provider is QuotaProvider.Xai or QuotaProvider.Antigravity ? 30 : 60)),
                 "Manual refresh re-arms the next scheduled check");
             await monitor.StopAsync();
             monitor.RequestRefresh(queueWhileRefreshing: true);
@@ -777,7 +778,7 @@ internal static class AccountQuotaMonitorTests
         check(codex is { Version: 1 } && codex.SuccessfulAtUtc == Now && codex.Reading.Windows[0].UsedPercent == 25,
             "Reopened DB returns exact normalized quota and successful time");
         check(claude?.Reading.Windows[0].UsedPercent == 75, "Provider caches persist independently");
-        check(Scalar(path, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count(provider => provider != QuotaProvider.Antigravity),
+        check(Scalar(path, "SELECT COUNT(*) FROM AppMetadata WHERE Key LIKE 'AccountQuota.v1.%';") == QuotaProviders.Boxes.Count,
             "Repeated polling overwrites one bounded metadata cache entry per Provider");
         QuotaCache? geminiCache = await reopened.ReadQuotaAsync(QuotaProvider.Gemini);
         check(geminiCache?.Reading.Provider == QuotaProvider.Gemini && geminiCache.Reading.Windows[0].UsedPercent == 75,
@@ -922,8 +923,12 @@ internal static class AccountQuotaMonitorTests
         expected.ResetAnchors.SequenceEqual(actual.ResetAnchors);
     private static QuotaState State(AccountQuotaMonitor monitor, QuotaProvider provider) =>
         monitor.Snapshot().Single(state => state.Provider == provider);
+    // Antigravity accepts only its fixed five-hour + weekly shape, so its synthetic reading carries both windows.
     private static QuotaReading Reading(QuotaProvider provider, double used, DateTimeOffset? reset = null) =>
-        new(provider, [new("account:5h", "5시간", used, reset, 300)]);
+        provider == QuotaProvider.Antigravity
+            ? new(provider, [new(AntigravityUsageCli.FiveHourId, "5시간", used, reset ?? Now.AddHours(4), 300),
+                new(AntigravityUsageCli.WeeklyId, "주간", used, Now.AddDays(6), 10080)])
+            : new(provider, [new("account:5h", "5시간", used, reset, 300)]);
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static Task WaitAsync(Func<bool> predicate) => MonitorTests.WaitUntilAsync(predicate, milliseconds: 5000);
 

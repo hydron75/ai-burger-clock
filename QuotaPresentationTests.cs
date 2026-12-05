@@ -251,6 +251,30 @@ internal static class QuotaPresentationTests
             Check(routed.Single().Detail == detailed.Detail && state.NextCheckUtc == now.AddHours(1) && state.LastSuccessfulCheckUtc == now,
                 provider + " host history routing is pure and changes no quota query state");
         }
+        {
+            // Antigravity accepts only its fixed five-hour + weekly shape; its detail shows the record like the other CLI sources.
+            QuotaReading reading = AntigravityUsageTests.Reading(now);
+            var engine = new QuotaEarlyResetNotifications();
+            QuotaObservation Observe(long sequence, DateTimeOffset at, double weekly, DateTimeOffset reset) =>
+                new(QuotaProvider.Antigravity, sequence, at, reading with
+                {
+                    Windows = [reading.Windows[0], reading.Windows[1] with { UsedPercent = weekly, ResetsAtUtc = reset }]
+                }, 1);
+            _ = engine.Observe(Observe(1, now.AddHours(-1), 60, now.AddDays(2)), true, QuotaEarlyResetNotificationTests.IsEligible(QuotaProvider.Antigravity));
+            var observation = Observe(2, now, 5, now.AddDays(6));
+            var recent = engine.Observe(observation, true, QuotaEarlyResetNotificationTests.IsEligible(QuotaProvider.Antigravity));
+            var state = new QuotaState(QuotaProvider.Antigravity, observation.Reading, now, now, now.AddMinutes(30),
+                Presentation: QuotaPresentationPolicy.AntigravityCli);
+            var original = QuotaPanelModel.Section(state, now);
+            var detailed = QuotaPanelModel.Section(state, now, recent);
+            Check(QuotaPresentationPolicy.AntigravityCli.ShowEarlyResetDetail && recent is not null &&
+                !original.Detail.Contains("최근 조기 초기화", StringComparison.Ordinal) &&
+                detailed.Detail.Contains(QuotaEarlyResetText.Detail(recent, now), StringComparison.Ordinal) &&
+                detailed.Detail.Contains("주간: 사용 60% → 5%", StringComparison.Ordinal),
+                "Antigravity detail appends its session-only weekly early-reset record");
+            Check(detailed.Rows.Select(row => row with { Detail = "" }).SequenceEqual(original.Rows.Select(row => row with { Detail = "" })),
+                "Antigravity record changes no visible row, bar value, tone or comparison");
+        }
         var culture = CultureInfo.CurrentCulture;
         try
         {

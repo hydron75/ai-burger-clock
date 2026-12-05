@@ -3,9 +3,10 @@ namespace AiBurgerClock;
 // Every identity, label, percentage and timestamp here is synthetic, never account output.
 internal static class QuotaEarlyResetNotificationTests
 {
-    // Eligibility is deliberately independent of whether a source uses a CLI.
+    // Eligibility is deliberately independent of whether a source uses a CLI. It mirrors the
+    // monitor's EmitsObservations trait: every Provider except the Gemini web source.
     internal static bool IsEligible(QuotaProvider provider) =>
-        provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai;
+        provider is QuotaProvider.Codex or QuotaProvider.Claude or QuotaProvider.Xai or QuotaProvider.Antigravity;
 
     internal static int Run()
     {
@@ -121,6 +122,7 @@ internal static class QuotaEarlyResetNotificationTests
                 QuotaProvider.Codex => "ChatGPT (Work/Codex)",
                 QuotaProvider.Gemini => "Gemini (Antigravity)",
                 QuotaProvider.Xai => "xAI",
+                QuotaProvider.Antigravity => "Antigravity",
                 _ => "Claude"
             };
             Check(QuotaEarlyResetText.Title(provider) == scope + " 한도 조기 초기화 가능성", name + " explicit quota service scope");

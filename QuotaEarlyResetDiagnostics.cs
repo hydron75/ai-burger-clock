@@ -194,7 +194,7 @@ internal sealed class QuotaEarlyResetDiagnosticLog
 
     private static bool IsValid(QuotaEarlyResetDiagnosticEntry? entry) => entry is not null
         && IsAttemptId(entry.AttemptId)
-        && entry.Provider is "Codex" or "Claude" or "Gemini" or "Xai"
+        && entry.Provider is "Codex" or "Claude" or "Gemini" or "Xai" or "Antigravity"
         && IsUtc(entry.AttemptedAtUtc) && IsUtc(entry.RecordedAtUtc)
         && (entry.Sequence is null || entry.Sequence > 0)
         && entry.ContinuityId > 0
