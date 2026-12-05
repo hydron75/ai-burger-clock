@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.16.3 기준**으로 [QuotaSources.cs](QuotaSources.cs)가 Antigravity CLI의 조회 결과를 조기 초기화·회복 판정에 연결하고 상세의 최근 조기 초기화 기록을 켭니다. [QuotaEarlyResetDiagnostics.cs](QuotaEarlyResetDiagnostics.cs)와 [QuotaPollingDiagnostics.cs](QuotaPollingDiagnostics.cs)는 Antigravity 기록을 수용합니다. [2.16.3 배포 기록](MAINTENANCE_2_16_3.md)
+
 **Windows 2.16.2 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 검증된 RSS·JSON 해결 표시를 같은 공개 ID의 미해결 추적에 반영합니다. 사건의 제품 경로가 새로워도 적용합니다. 합성 RSS·JSON과 재시작 복원 검사는 [XaiStatusTests.cs](XaiStatusTests.cs)에 있습니다. [2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
 
 **Windows 2.16.1 기준**으로 [WindowsRunningInstance.cs](WindowsRunningInstance.cs)가 같은 세션의 운영 앱에 정상 종료 신호를 보냅니다. [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1)은 대화형 Smoke·Deploy 작업에서 저장소가 `main`이고 실행할 스크립트에 로컬 변경이 없는지 확인한 뒤 요청과 결과를 처리합니다. [2.16.1 배포 기록](MAINTENANCE_2_16_1.md)
@@ -406,7 +408,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.16.2 소스 커밋의 추적 C#은 루트·Properties 164개, Mac 35개, 공통 검사 입구 1개로 총 200개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.16.3 소스 커밋의 추적 C#은 루트·Properties 165개, Mac 35개, 공통 검사 입구 1개로 총 201개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
 |---|---|
