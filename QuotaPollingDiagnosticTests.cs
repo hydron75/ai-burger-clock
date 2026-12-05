@@ -53,7 +53,7 @@ internal static class QuotaPollingDiagnosticTests
             "restart appends without clearing existing reservations");
 
         string[] reasons = ["Regular", "LowRemaining", "Exhausted", "ResetPeriod", "ResetEntry", "FailureRetry", "Overdue"];
-        string[] providers = ["Codex", "Claude", "Gemini", "Xai"];
+        string[] providers = ["Codex", "Claude", "Gemini", "Xai", "Antigravity"];
         var reasonsLog = new QuotaPollingDiagnosticLog(Path.Combine(root, "reasons"));
         foreach (string provider in providers)
         foreach (string reason in reasons)

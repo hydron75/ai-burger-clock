@@ -129,7 +129,7 @@ internal sealed class QuotaPollingDiagnosticLog
             QuotaJsonContext.Default.QuotaPollingDiagnosticFile);
 
     private static bool IsValid(QuotaPollingDiagnostic? entry) => entry is not null
-        && entry.Provider is "Codex" or "Claude" or "Gemini" or "Xai"
+        && entry.Provider is "Codex" or "Claude" or "Gemini" or "Xai" or "Antigravity"
         && entry.Reason is "Regular" or "LowRemaining" or "Exhausted" or "ResetPeriod"
             or "ResetEntry" or "FailureRetry" or "Overdue"
         && IsUtc(entry.AttemptedAtUtc) && IsUtc(entry.RecordedAtUtc) && IsUtc(entry.NextCheckUtc)
