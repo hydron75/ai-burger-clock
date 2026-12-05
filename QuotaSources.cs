@@ -16,7 +16,9 @@ internal sealed record QuotaPresentationPolicy(
         new HashSet<QuotaFailureKind> { QuotaFailureKind.LoginRequired }, true, GeminiUsagePage.IsWebReading, false);
     internal static readonly QuotaPresentationPolicy AntigravityCli = GeminiWeb with
     {
-        AcceptForDisplay = AntigravityUsageCli.IsReading
+        AcceptForDisplay = AntigravityUsageCli.IsReading,
+        // Antigravity emits early-reset observations like the other CLI sources, so its detail shows the latest record.
+        ShowEarlyResetDetail = true
     };
 }
 
