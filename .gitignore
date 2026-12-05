@@ -22,7 +22,9 @@ artifacts/
 !.env.example
 auth.json
 .credentials.json
-/.claude/
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
 /.codex/
 
 # macOS Finder metadata.

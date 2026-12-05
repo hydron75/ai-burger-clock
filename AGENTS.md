@@ -26,7 +26,7 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 - PR 검증에는 `build.ps1`을 `-Publish` 없이 실행합니다. `-Publish`는 `dist\win-x64`의 EXE를 교체할 수 있으므로 승인된 배포 준비에서만 사용합니다.
 - PR 검증 중 운영 앱을 잠시 닫고 재실행할 때는 아래 Windows 배포 절의 대화형 예약 작업만 사용합니다. 해당 작업이 준비되지 않았거나 정상 종료를 확인할 수 없으면 smoke를 중단하고 사유를 보고합니다.
 - `bin/`, `obj/`, `dist/`, `artifacts/`, `*.db`는 `.gitignore` 대상입니다. 커밋하지 않습니다.
-- **Mac 빌드:** 저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다. 같은 bundle(`Mac/bin/Release/…`)로 실행 중인 앱의 디스크 번들이 덮어써집니다. Mac 컴파일·빌드·`--smoke-test` 확인은 임시 사본(`git worktree`·`rsync`)에서 `Mac/build.sh`로 하고, 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `Mac/build.sh`(실행 중이면 `--quit-running`)로 빌드합니다. 자세한 내용은 [Mac/README](Mac/README.md)의 "실행 중인 앱이 있을 때"를 봅니다.
+- **Mac 빌드:** 저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다. 같은 bundle(`Mac/bin/Release/…`)로 실행 중인 앱의 디스크 번들이 덮어써집니다. Claude Code에서는 저장소 훅([.claude/hooks/guard_mac_repo_build.py](.claude/hooks/guard_mac_repo_build.py))이 메인 작업 트리의 Mac 프로젝트 `dotnet` 빌드를 막습니다. Mac 컴파일·빌드·`--smoke-test` 확인은 임시 사본(`git worktree`·`rsync`)에서 `Mac/build.sh`로 하고, 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `Mac/build.sh`(실행 중이면 `--quit-running`)로 빌드합니다. 자세한 내용은 [Mac/README](Mac/README.md)의 "실행 중인 앱이 있을 때"를 봅니다.
 - **Mac smoke 실행 횟수(2026-10-22):** `--smoke-test`는 상태 항목·팝오버·통계 창을 열어 사용자의 화면에 나타납니다. 전체 화면 앱 위에서 반복하면 메뉴바 표시가 남아 로그아웃으로만 풀린 적이 있습니다([MACOS_PORT 39절](MACOS_PORT.md#39-메뉴바-강제-표시-증상-원인-미확정-재부팅-후-해소)). 한 작업에서 마지막 확인 1~2회만 실행하고, 반복 디버깅은 Shared.Tests·컴파일처럼 앱을 띄우지 않는 검사로 합니다.
 - **임시 사본 LaunchServices 등록(2026-10-26 측정):** `Mac/build.sh` 빌드만으로는 같은 번들 ID(`com.hydron75.aiburgerclock`) 등록이 늘지 않고, 임시 사본의 앱을 실행(`--smoke-test`)하면 그 사본 경로가 등록됩니다(측정: 빌드만 1→1, smoke 뒤 1→2). 등록이 쌓이면 알림 왼쪽 아이콘이 옛 것으로 남을 수 있으므로, 임시 사본은 지우기 전에 `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "<사본>/Mac/bin/Release/net10.0-macos27.2/osx-arm64/AI Burger Clock.app"`로 해제합니다. 등록 수는 `lsregister -dump | grep -c 'identifier:.*com.hydron75.aiburgerclock'`로 세며 정상은 1입니다.
 
@@ -158,21 +158,4 @@ A만 먼저 main에 넣지 않습니다. 공통 원본이 바뀐 A만 main에 �
 
 ## 작업을 마칠 때: 버전 기록
 
-Windows 버전 작업은 다음 방식으로 기록합니다. 최근 예: [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)(2.16.2).
-
-1. **버전 올리기:** [AiBurgerClock.csproj](AiBurgerClock.csproj)의 `Version`, `AssemblyVersion`, `FileVersion`을 함께 바꿉니다. 버전은 이 파일에서만 관리합니다.
-2. **작업 기록 문서 만들기:** 루트에 작업별 Markdown을 새로 만듭니다. 제목에 버전을 적고 다음을 담습니다.
-   - 동작 또는 수정 범위, 원인.
-   - 변경 파일: 기존 수정 / 신규로 나눈 목록.
-   - 검증 결과: SDK 버전, 경고·오류 수, 자체 검사 assertion 수와 종료 코드, smoke 결과, 로그 위치(`artifacts/<작업명>/`).
-   - 수행하지 않은 검증: 실제 재부팅·절전 복귀·알림 노출 등 확인하지 못한 것을 명시합니다.
-   - 기준점과 복원: “Git 기준점과 백업” 절에 다음을 적습니다.
-     - Git 기준점 표: 작업 전 main, 검증한 PR HEAD, PR 병합, 버전 변경(별도 커밋이면), 최종 EXE의 소스 커밋. 전체 커밋 해시로 적습니다.
-     - 로컬 백업: 앱 종료와 DB의 활성 WAL 없음을 확인한 뒤 `../backups/release-<버전>-<날짜>/`에 이전 dist ZIP, DB, 소스 ZIP, 교체된 EXE를 두고 경로와 SHA-256을 적습니다. 백업은 GitHub에 올리지 않습니다.
-     - 이전 버전으로 되돌리는 방법.
-   - 최종 EXE: 경로, FileVersion, ProductVersion(`+커밋 해시` 포함), 크기, SHA-256.
-3. **README 갱신:** 제목의 버전, 상단의 “최신 변경과 검사 결과” 링크, 사용법 변경, 끝의 “더 자세히 보기” 목록에 새 문서를 반영합니다.
-4. **CODE_GUIDE 갱신:** 상단의 “N.N.N 기준” 표기와 소스 파일 지도(파일 수 포함)를 맞춥니다.
-5. **BACKLOG 갱신:** 반영한 항목의 상태를 “N.N.N에 반영”으로 바꾸고 기록 문서를 가리킵니다. 보류한 항목은 이유와 함께 남깁니다.
-
-2.1.0까지의 기록은 Git 도입 전이라 백업 ZIP(`../backups/…`)만으로 기준점을 남겼습니다. 2.1.1부터는 위와 같이 Git 커밋을 기준점으로 적고 로컬 백업을 함께 남깁니다. 예: [RELIABILITY_FIX.md](RELIABILITY_FIX.md)(2.1.1), [MAINTENANCE_2_1_2.md](MAINTENANCE_2_1_2.md)(2.1.2)의 “Git 기준점과 백업” 절.
+Windows 버전 작업을 마칠 때는 [VERSION_RECORDS.md](VERSION_RECORDS.md)의 절차(버전 세 필드, 작업 기록 문서, README·CODE_GUIDE·BACKLOG 갱신)를 따릅니다.
