@@ -84,6 +84,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 분기는 [Pr
 
 ## 모바일 조회 사이트 (2026-11-02)
 
+- Windows와 사이트가 함께 쓰는 v3 합성 데이터는 [testdata/quota-export-v3/cases.json](testdata/quota-export-v3/cases.json)에 있습니다.
 - 아이폰 Safari에서 보는 조회 전용 사이트를 ChatGPT Sites의 개인 비공개 사이트로 운영합니다. 사이트 제작과 수정은 Windows(ChatGPT) 채팅이 맡고, 사이트 소스는 Sites에 있으며 이 저장소에는 없습니다. 사이트 주소는 공개 저장소에 적지 않습니다.
 - 사이트는 시간표·공식 상태 판정과 한도 표시 규칙을 TypeScript로 옮겨 쓰며, 화면 하단에 옮긴 기준 커밋을 표시합니다.
 - 다음 파일의 판정·문구를 바꾸는 PR은 본문에 **"모바일 사이트 반영 필요"** 항목과 바뀐 규칙을 적습니다: AgentSchedule.cs, UsFederalHolidays.cs, ProviderStatusClient.cs, XaiStatusFeed.cs, Phase2Models.cs(권고 규칙), StatusPanelModel.cs, QuotaPanelModel.cs, QuotaPacing.cs, DisplayFormatting.cs. Provider를 추가·삭제할 때도 같습니다.

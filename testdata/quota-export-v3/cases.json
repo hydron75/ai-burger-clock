@@ -1,0 +1,848 @@
+{
+  "description": "Synthetic only. All account-independent IDs, timestamps and quota values are invented for tests.",
+  "cases": [
+    {
+      "id": "normal-five",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 25, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": "normal-five",
+      "expectedSite": {
+        "httpStatus": 200,
+        "providers": {
+          "Codex": [
+            "weekly"
+          ],
+          "Claude": [
+            "session",
+            "weekly"
+          ],
+          "Gemini": [
+            "gemini-web:five-hour",
+            "gemini-web:weekly"
+          ],
+          "Xai": [
+            "grok:weekly-credits"
+          ],
+          "Antigravity": [
+            "antigravity-web:five-hour",
+            "antigravity-web:weekly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "antigravity-fraction",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 12.5, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": "antigravity-fraction",
+      "expectedSite": {
+        "httpStatus": 200,
+        "providers": {
+          "Codex": [
+            "weekly"
+          ],
+          "Claude": [
+            "session",
+            "weekly"
+          ],
+          "Gemini": [
+            "gemini-web:five-hour",
+            "gemini-web:weekly"
+          ],
+          "Xai": [
+            "grok:weekly-credits"
+          ],
+          "Antigravity": [
+            "antigravity-web:five-hour",
+            "antigravity-web:weekly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "antigravity-boundaries",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 0, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 100, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": "antigravity-boundaries",
+      "expectedSite": {
+        "httpStatus": 200,
+        "providers": {
+          "Codex": [
+            "weekly"
+          ],
+          "Claude": [
+            "session",
+            "weekly"
+          ],
+          "Gemini": [
+            "gemini-web:five-hour",
+            "gemini-web:weekly"
+          ],
+          "Xai": [
+            "grok:weekly-credits"
+          ],
+          "Antigravity": [
+            "antigravity-web:five-hour",
+            "antigravity-web:weekly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "gemini-fraction",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 12.5, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 25, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": "gemini-rows-omitted",
+      "expectedSite": {
+        "httpStatus": 200,
+        "providers": {
+          "Codex": [
+            "weekly"
+          ],
+          "Claude": [
+            "session",
+            "weekly"
+          ],
+          "Gemini": [],
+          "Xai": [
+            "grok:weekly-credits"
+          ],
+          "Antigravity": [
+            "antigravity-web:five-hour",
+            "antigravity-web:weekly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "gemini-rows-omitted",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "none",
+            "lastSuccessUtc": null,
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 25, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": "gemini-rows-omitted",
+      "expectedSite": {
+        "httpStatus": 200,
+        "providers": {
+          "Codex": [
+            "weekly"
+          ],
+          "Claude": [
+            "session",
+            "weekly"
+          ],
+          "Gemini": [],
+          "Xai": [
+            "grok:weekly-credits"
+          ],
+          "Antigravity": [
+            "antigravity-web:five-hour",
+            "antigravity-web:weekly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "provider-order",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 25, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          }
+        ]
+      },
+      "expectedSenderBody": "normal-five",
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    },
+    {
+      "id": "provider-missing",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          }
+        ]
+      },
+      "expectedSenderBody": null,
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    },
+    {
+      "id": "provider-duplicate",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          }
+        ]
+      },
+      "expectedSenderBody": null,
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    },
+    {
+      "id": "antigravity-below-zero",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": -0.1, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": null,
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    },
+    {
+      "id": "antigravity-above-100",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 30, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 100.1, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": null,
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    },
+    {
+      "id": "codex-above-100",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "quota",
+        "sourceId": "50000000-0000-4000-8000-000000000001",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2032-03-04T00:00:00+00:00",
+        "heartbeatSeconds": 900,
+        "providers": [
+          {
+            "provider": "Codex",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "weekly", "label": "주간", "usedPercent": 100.1, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Claude",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T01:00:00+00:00",
+            "rows": [
+              {"id": "session", "label": "세션 (5시간)", "usedPercent": 40, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "weekly", "label": "주간 전체", "usedPercent": 45, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Gemini",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "gemini-web:five-hour", "label": "5시간", "usedPercent": 20, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "gemini-web:weekly", "label": "주간", "usedPercent": 35, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          },
+          {
+            "provider": "Xai",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "grok:weekly-credits", "label": "주간 크레딧", "usedPercent": 55, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ]
+          },
+          {
+            "provider": "Antigravity",
+            "reading": "ok",
+            "lastSuccessUtc": "2032-03-04T00:00:00+00:00",
+            "nextCheckUtc": "2032-03-04T00:30:00+00:00",
+            "rows": [
+              {"id": "antigravity-web:five-hour", "label": "5시간", "usedPercent": 25, "resetsAtUtc": "2032-03-04T03:00:00+00:00", "windowMinutes": 300, "isPrevious": false},
+              {"id": "antigravity-web:weekly", "label": "주간", "usedPercent": 50, "resetsAtUtc": "2032-03-07T00:00:00+00:00", "windowMinutes": 10080, "isPrevious": false}
+            ],
+            "webState": "ok"
+          }
+        ]
+      },
+      "expectedSenderBody": null,
+      "expectedSite": {
+        "httpStatus": 400,
+        "providers": {}
+      }
+    }
+  ]
+}

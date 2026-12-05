@@ -1,5 +1,7 @@
 # AI Burger Clock 2.16.2
 
+[v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
+
 **Windows 2.16.2(2026-12-04 KST)**는 xAI 사건의 제품 경로가 바뀌어도 같은 공개 ID의 공식 해결을 반영해 오래 남는 CHECK 상태를 해제합니다. [최신 변경·검사·배포](MAINTENANCE_2_16_2.md)
 
 **Windows 2.16.0(2026-12-01 KST)**은 Google AI 상태 카드에 Gemini 앱과 Gemini API·AI Studio의 공식 상태를 함께 표시합니다. AI Studio는 15분마다 확인합니다. 앱에서 실행하는 Antigravity CLI의 자동 업데이트도 끕니다. [2.16.0 변경·검사·외부 배포](MAINTENANCE_2_16_0.md)

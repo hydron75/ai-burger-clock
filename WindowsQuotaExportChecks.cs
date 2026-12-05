@@ -148,6 +148,7 @@ internal static class WindowsQuotaExportChecks
         }
 
         var wireTime = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        WindowsQuotaExportFixtureChecks.Run(Check);
         var wireSettings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
             "00000000-0000-0000-0000-000000000001", 1);
         var displayOrdered = Readings(wireTime);
