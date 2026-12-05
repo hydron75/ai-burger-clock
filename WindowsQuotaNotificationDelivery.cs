@@ -1,4 +1,3 @@
-using System.Security;
 using System.Text;
 using System.Text.Json;
 
@@ -141,22 +140,21 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
     internal const int MaximumBytes = 128 * 1024;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly object gate = new();
-    private readonly string directory;
+    private readonly DiagnosticLogFile file;
 
     internal WindowsQuotaNotificationDeliveryLog(string? directory = null)
     {
-        this.directory = directory ?? Path.Combine(AppPaths.DataDirectory, "logs");
-        LogPath = Path.Combine(this.directory, "notification-delivery-v3.jsonl");
+        string targetDirectory = directory ?? Path.Combine(AppPaths.DataDirectory, "logs");
+        file = new DiagnosticLogFile(targetDirectory, "notification-delivery-v3.jsonl", MaximumBytes);
     }
 
-    internal string LogPath { get; }
+    internal string LogPath => file.LogPath;
     internal void Write(WindowsQuotaNotificationDeliveryEntry entry) => TryWrite(entry);
 
     internal bool TryWrite(WindowsQuotaNotificationDeliveryEntry entry)
     {
         lock (gate)
         {
-            string? temporaryPath = null;
             try
             {
                 if (!Valid(entry)) return false;
@@ -171,49 +169,18 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
                 }
                 if (bytes.Length > MaximumBytes) return false;
 
-                CheckDirectory();
-                Directory.CreateDirectory(directory);
-                CheckDirectory();
-                CheckTarget();
-                temporaryPath = LogPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                using (FileStream temporary = new(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    temporary.Write(bytes);
-                    temporary.Flush(flushToDisk: true);
-                }
-                CheckTarget();
-                File.Move(temporaryPath, LogPath, overwrite: true);
-                temporaryPath = null;
+                file.WriteAtomic(bytes);
                 return true;
             }
             catch (Exception error) when (IsLogFailure(error)) { return false; }
-            finally
-            {
-                if (temporaryPath is not null)
-                {
-                    try { File.Delete(temporaryPath); }
-                    catch (Exception error) when (IsLogFailure(error)) { }
-                }
-            }
         }
     }
 
     private List<WindowsQuotaNotificationDeliveryEntry> ReadExisting()
     {
-        CheckDirectory();
-        if (!CheckTarget()) return [];
-        using FileStream stream = new(LogPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > MaximumBytes) throw new InvalidDataException("Oversized notification delivery log.");
-        byte[] buffer = new byte[MaximumBytes + 1];
-        int count = 0;
-        while (count < buffer.Length)
-        {
-            int read = stream.Read(buffer, count, buffer.Length - count);
-            if (read == 0) break;
-            count += read;
-        }
-        if (count > MaximumBytes) throw new InvalidDataException("Oversized notification delivery log.");
-        string text = StrictUtf8.GetString(buffer, 0, count);
+        byte[]? buffer = file.ReadExistingBytes();
+        if (buffer is null) return [];
+        string text = StrictUtf8.GetString(buffer);
         string[] lines = text.Split('\n');
         int length = lines.Length;
         if (length > 0 && lines[^1].Length == 0) length--;
@@ -302,28 +269,6 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
             _ => false
         });
 
-    private void CheckDirectory()
-    {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(directory); }
-        catch (FileNotFoundException) { return; }
-        catch (DirectoryNotFoundException) { return; }
-        if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Unrecognized notification delivery directory.");
-    }
-
-    private bool CheckTarget()
-    {
-        FileAttributes attributes;
-        try { attributes = File.GetAttributes(LogPath); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0)
-            throw new InvalidDataException("Unrecognized notification delivery target.");
-        return true;
-    }
-
-    private static bool IsLogFailure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
-        SecurityException or JsonException or NotSupportedException or ArgumentException or InvalidOperationException or
-        KeyNotFoundException or FormatException or OverflowException;
+    private static bool IsLogFailure(Exception error) => DiagnosticLogFile.IsFileFailure(error) ||
+        error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException;
 }
