@@ -1,5 +1,12 @@
 # Gemini / Antigravity 한도 — #30 구현·2.3.0 배포 기록
 
+## 2026-12-06 — Antigravity 한도 알림 판정 포함
+
+- Antigravity CLI 조회 결과도 Codex·Claude·xAI처럼 **한도 조기 초기화 알림**과 **한도 회복 알림** 판정에 넘긴다. 조회 주기(30분)·명령·캐시·표시·송신은 바꾸지 않았다.
+- 조기 초기화는 주간 행만 본다. 5시간 행이 줄어든 것만으로는 알리지 않는다.
+- Gemini 앱 웹 사용량은 2026-11-21 결정대로 알림 판정에서 계속 제외한다. 웹 경로의 리셋 시각은 화면 문구를 해석한 값이다.
+- 자세한 원인·조건·검사: [QUOTA_EARLY_RESET_NOTIFICATIONS.md](QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
+
 ## 2026-12-01 결정 — Antigravity CLI 조회 재개
 
 - 2026-12-01 확인한 추가 약관 §6은 수정하지 않은 공식 도구의 지원 인터페이스에 CLI headless 모드를 포함한다. §6 위반에 따른 정지는 Antigravity 이용에 한정되며 이의 제기 경로가 있다. 같은 날 FAQ에는 소비자 요금제의 제3자 앱 래핑 제한 문구가 남아 있었다. [추가 약관 §6](https://antigravity.google/terms) · [FAQ](https://antigravity.google/docs/faq.md)

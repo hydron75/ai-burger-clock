@@ -114,7 +114,8 @@ internal static class AntigravityUsageTests
         await monitor.RefreshSourceIfDueAsync(provider);
         Check(State().NextCheckUtc == now.AddMinutes(30) && State().Auth?.Status == QuotaAuthStatus.SignedIn &&
             source.Traits.DependsOn is null && !source.Traits.CanSetMode && !source.Traits.RefreshOnRecovery &&
-            observations == 0, "active independently, 30-minute schedule and no quota alerts");
+            source.Traits.EmitsObservations && monitor.EmitsObservations(provider) && observations == 1,
+            "active independently, 30-minute schedule and a live observation for quota alerts");
         Check(await source.Cache.ReadAsync(default) is { Reading: var cached } && AntigravityUsageCli.IsReading(cached) &&
             await legacy.ReadAsync(default) is { Reading.Windows: var legacyWindows } &&
             legacyWindows.All(window => window.ResetPrecisionMinutes == 60), "exact cache is separate and legacy rows are untouched");
@@ -139,6 +140,69 @@ internal static class AntigravityUsageTests
         await monitor.RefreshSourceIfDueAsync(provider);
         Check(client.Calls == before + 1 && State().Auth?.Status == QuotaAuthStatus.SignedIn &&
             State().NextCheckUtc == now.AddMinutes(30), "manual refresh rechecks CLI login");
+        Check(observations == 2, "timeout and sign-in failures emit no observation; only the two live successes do");
+
+        await AlertTestsAsync(directory, Check);
         return count;
+    }
+
+    // Synthetic values only. The monitor's live observations go through the same shared decisions the hosts use,
+    // with the monitor's source trait as eligibility, exactly as TrayApplicationContext and MacQuotaNotifications do.
+    private static async Task AlertTestsAsync(string directory, Action<bool, string> check)
+    {
+        static QuotaReading Shape(DateTimeOffset at, double fiveHour, DateTimeOffset fiveHourReset, double weekly, DateTimeOffset weeklyReset) =>
+            new(QuotaProvider.Antigravity,
+                [new(AntigravityUsageCli.FiveHourId, "5시간", fiveHour, fiveHourReset, 300),
+                 new(AntigravityUsageCli.WeeklyId, "주간", weekly, weeklyReset, 10080)]);
+
+        async Task<(List<QuotaEarlyResetEvaluation> EarlyReset, List<QuotaRecoveryAlert?> Recovery)> RunAsync(
+            string name, Func<DateTimeOffset, QuotaReading> first, Func<DateTimeOffset, QuotaReading> second)
+        {
+            var store = new UsageStore(Path.Combine(directory, "antigravity-alerts", name + ".db"));
+            var client = new Client();
+            var source = new CliQuotaSource(QuotaProvider.Antigravity, client, store);
+            DateTimeOffset now = Epoch;
+            using var monitor = new AccountQuotaMonitor([(source, QuotaSourceMode.Active)], store, () => now);
+            var earlyReset = new QuotaEarlyResetNotifications();
+            var recovery = new QuotaRecoveryNotifications();
+            var decisions = new List<QuotaEarlyResetEvaluation>();
+            var recoveries = new List<QuotaRecoveryAlert?>();
+            monitor.Succeeded += observation =>
+            {
+                bool eligible = monitor.EmitsObservations(observation.Provider);
+                decisions.Add(earlyReset.Evaluate(observation, enabled: true, eligible));
+                recoveries.Add(recovery.Observe(observation, enabled: true, eligible));
+            };
+            client.Reading = first(now);
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Antigravity);
+            now = now.AddMinutes(AntigravityUsageCli.PollMinutes);
+            client.Reading = second(now);
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Antigravity);
+            await monitor.StopAsync();
+            return (decisions, recoveries);
+        }
+
+        var weekly = await RunAsync("weekly-early",
+            at => Shape(at, 40, at.AddHours(2), 100, at.AddDays(3)),
+            at => Shape(at, 40, at.AddMinutes(90), 0, at.AddDays(7).AddMinutes(-1)));
+        check(weekly.EarlyReset.Count == 2 && weekly.EarlyReset[0] is { Alert: null, Reason: "NoPreviousSuccess" } &&
+            weekly.EarlyReset[1] is { Reason: "Alert", Alert: { Provider: QuotaProvider.Antigravity, Windows: [{ WindowMinutes: 10080 } only] } } &&
+            only.Id == AntigravityUsageCli.WeeklyId && only.PreviousUsedPercent == 100 && only.UsedPercent == 0,
+            "an Antigravity weekly decrease before its scheduled reset is an early-reset alert candidate");
+        check(weekly.Recovery.Count == 2 && weekly.Recovery[0] is null &&
+            weekly.Recovery[1] is { Provider: QuotaProvider.Antigravity, WindowIds: [AntigravityUsageCli.WeeklyId] },
+            "an exhausted Antigravity weekly row that has room again is a recovery alert candidate");
+
+        var fiveHour = await RunAsync("five-hour-only",
+            at => Shape(at, 80, at.AddMinutes(20), 30, at.AddDays(3)),
+            at => Shape(at, 0, at.AddHours(5), 30, at.AddDays(3).AddMinutes(-30)));
+        check(fiveHour.EarlyReset.Count == 2 && fiveHour.EarlyReset[1] is { Alert: null, Reason: "UsageNotDecreased" },
+            "a decrease in only the Antigravity five-hour row is never an early-reset alert");
+
+        var near = await RunAsync("near-scheduled",
+            at => Shape(at, 40, at.AddHours(2), 70, at.AddMinutes(33)),
+            at => Shape(at, 40, at.AddMinutes(90), 0, at.AddDays(7).AddMinutes(-1)));
+        check(near.EarlyReset.Count == 2 && near.EarlyReset[1] is { Alert: null, Reason: "NotBeforeScheduledReset" },
+            "an Antigravity weekly reset within five minutes of its scheduled time is not early");
     }
 }

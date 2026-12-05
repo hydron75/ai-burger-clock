@@ -24,10 +24,16 @@ internal static class WeeklyEarlyResetMonitorTests
 
     private static readonly DateTimeOffset Now = new(2032, 3, 10, 0, 0, 0, TimeSpan.Zero);
 
-    private static QuotaReading Weekly(QuotaProvider provider, double used, DateTimeOffset reset) => new(provider,
-        [new("synthetic:weekly", "주간", used, reset, 10080)]);
+    // Antigravity accepts only its fixed five-hour + weekly shape; its five-hour row stays unchanged here.
+    private static QuotaReading Weekly(QuotaProvider provider, double used, DateTimeOffset reset) => provider == QuotaProvider.Antigravity
+        ? new(provider, [new(AntigravityUsageCli.FiveHourId, "5시간", 50, Now.AddHours(4), 300),
+            new(AntigravityUsageCli.WeeklyId, "주간", used, reset, 10080)])
+        : new(provider, [new("synthetic:weekly", "주간", used, reset, 10080)]);
 
-    // Release all three fake Provider reads together, so both restart phases
+    // Codex, Claude, xAI and Antigravity emit observations; Gemini is unavailable without a web reader.
+    private const int EmittingProviders = 4;
+
+    // Release all four fake Provider reads together, so both restart phases
     // exercise concurrent delivery rather than depending on accidental SQL timing.
     private static Client ConcurrentZeroClient()
     {
@@ -35,7 +41,7 @@ internal static class WeeklyEarlyResetMonitorTests
         int arrivals = 0;
         return new(async (provider, token) =>
         {
-            if (Interlocked.Increment(ref arrivals) == 3) ready.TrySetResult();
+            if (Interlocked.Increment(ref arrivals) == EmittingProviders) ready.TrySetResult();
             await ready.Task.WaitAsync(token).ConfigureAwait(false);
             return Weekly(provider, 0, Now.AddDays(4.6));
         });
@@ -48,7 +54,7 @@ internal static class WeeklyEarlyResetMonitorTests
     private static async Task CachedRestartAsync(string directory, Action<bool, string> check)
     {
         var store = new UsageStore(Path.Combine(directory, "weekly-restart.db"));
-        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
+        foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Gemini))
             await store.SaveQuotaAsync(new(1, Weekly(provider, 17, Now.AddDays(4.6)), Now.AddDays(-2), []));
         var log = new QuotaEarlyResetDiagnosticLog(Path.Combine(directory, "restart-decisions"));
         var client = ConcurrentZeroClient();
@@ -77,7 +83,7 @@ internal static class WeeklyEarlyResetMonitorTests
                 }
             };
             monitor.Start();
-            await MonitorTests.WaitUntilAsync(() => observations.Count == 3 && monitor.Snapshot().All(state => !state.IsRefreshing), 5000);
+            await MonitorTests.WaitUntilAsync(() => observations.Count == EmittingProviders && monitor.Snapshot().All(state => !state.IsRefreshing), 5000);
             await monitor.StopAsync();
             check(overlappingEngines == 0 && activeEngines == 0,
                 "Simultaneously released Provider callbacks serialize access to the shared early-reset and recovery engines");
@@ -86,14 +92,14 @@ internal static class WeeklyEarlyResetMonitorTests
                 check(item.Observation is { Sequence: 1, ContinuityId: 1, PreviousSuccess.ContinuityId: 1 }
                     && item.Observation.PreviousSuccess.CheckedAtUtc == Now.AddDays(-2),
                     "First live response carries the last successful cached snapshot, without an age limit");
-                check(item.Observation.PreviousSuccess!.Reading.Windows.Single().UsedPercent == 17
+                check(item.Observation.PreviousSuccess!.Reading.Windows.Single(window => window.WindowMinutes == 10080).UsedPercent == 17
                     && item.Evaluation.Alert?.Windows.Single().UsedPercent == 0 && item.Evaluation.Reason == "Alert",
                     "Synthetic 17-to-zero drop, 4.6 days before the old reset, alerts after a two-day shutdown");
                 check(!item.Recovery, "Loading an early-reset baseline cannot arm a recovery alert");
                 check(item.Observation.PreviousSuccess.Reading.Windows is not QuotaWindow[],
                     "The previous cache snapshot owns a read-only window collection");
             }
-            check(Entries(log) is var rows && rows.Length == 3 && rows.All(row => row is { Succeeded: true, Outcome: "Alert", Reason: "Alert" }),
+            check(Entries(log) is var rows && rows.Length == EmittingProviders && rows.All(row => row is { Succeeded: true, Outcome: "Alert", Reason: "Alert" }),
                 "Each live read has one completed decision row, not a second row from the UI");
         }
 
@@ -118,13 +124,13 @@ internal static class WeeklyEarlyResetMonitorTests
                 }
             };
             restarted.Start();
-            await MonitorTests.WaitUntilAsync(() => results.Count == 3 && restarted.Snapshot().All(state => !state.IsRefreshing), 5000);
+            await MonitorTests.WaitUntilAsync(() => results.Count == EmittingProviders && restarted.Snapshot().All(state => !state.IsRefreshing), 5000);
             await restarted.StopAsync();
             check(overlappingEngines == 0 && activeEngines == 0,
                 "Simultaneously released restart callbacks serialize their shared engine and decision updates");
             check(results.All(result => result.Alert is null && result.Reason == "UsageNotDecreased"),
                 "Successful cache persistence prevents the same zero reading alerting again after restart");
-            check(Entries(log).Length == 2 * 3 && Entries(log).Count(row => row.Outcome == "Alert") == 3,
+            check(Entries(log).Length == 2 * EmittingProviders && Entries(log).Count(row => row.Outcome == "Alert") == EmittingProviders,
                 "Restart adds new excluded query decisions without duplicating the original alert rows");
         }
         var saved = await store.ReadQuotaAsync(QuotaProvider.Codex);

@@ -58,7 +58,7 @@ internal static class QuotaEarlyResetDiagnosticTests
             "InvalidObservation", "DuplicateObservation", "NoPreviousSuccess", "ContinuityChanged", "ClockNotForward",
             "WindowSetChanged", "NoWeeklyWindow", "ResetUnavailable", "InvalidResetWindow", "NotBeforeScheduledReset",
             "UsageNotDecreased"];
-        string[] providers = ["Codex", "Claude", "Gemini"];
+        string[] providers = ["Codex", "Claude", "Gemini", "Antigravity"];
         var allowed = new QuotaEarlyResetDiagnosticLog(Path.Combine(root, "allowlist"));
         int allowedIndex = 100;
         foreach (string provider in providers)

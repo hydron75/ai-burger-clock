@@ -96,7 +96,7 @@ internal sealed class CliQuotaSource(QuotaProvider provider, IAccountQuotaClient
     public IQuotaAuthProbe? Auth { get; } = client.AuthProbe(provider);
     public QuotaSourceTraits Traits { get; } = provider == QuotaProvider.Antigravity
         ? new(new FixedSchedule(TimeSpan.FromMinutes(AntigravityUsageCli.PollMinutes), stopOnLoginRequired: true),
-            Timeout: TimeSpan.FromSeconds(35), EmitsObservations: false, DueCheckBeforeRead: true, StickyManualRefresh: true,
+            Timeout: TimeSpan.FromSeconds(35), EmitsObservations: true, DueCheckBeforeRead: true, StickyManualRefresh: true,
             RefreshOnRecovery: false, QuotaPresentationPolicy.AntigravityCli, QuotaExportMode.OnChange, AuthFromRead: true)
         : new(provider == QuotaProvider.Xai
                 ? new FixedSchedule(TimeSpan.FromMinutes(XaiPollMinutes), stopOnLoginRequired: false)

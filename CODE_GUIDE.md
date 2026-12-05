@@ -446,7 +446,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 |---|---|
 | [AntigravityUsageCli.cs](AntigravityUsageCli.cs) | headless `agy /usage` 응답 검증, Gemini Models의 5시간·주간 한도와 정확한 리셋 시각 파싱 |
 | [AccountQuotaClient.cs](AccountQuotaClient.cs) | 절대 경로로 공식 CLI 실행, 시간 제한과 로그인 필요 분류 |
-| [AntigravityUsageTests.cs](AntigravityUsageTests.cs) | 합성 파서·예약·별도 캐시 회귀 검사 |
+| [AntigravityUsageTests.cs](AntigravityUsageTests.cs) | 합성 파서·예약·별도 캐시 회귀 검사, 모니터 관측의 주간 조기 초기화·회복 후보와 5시간 제외 |
 
 | P2에서 찾을 파일 | 맡은 일 |
 |---|---|

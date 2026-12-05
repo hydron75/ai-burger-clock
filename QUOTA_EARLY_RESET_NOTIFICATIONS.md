@@ -6,6 +6,16 @@
 
 이 문서의 비율·시각·라벨은 모두 **합성 예시**다. 실제 계정 값·식별자·CLI 원문·실제 진단 파일은 게시하지 않는다. 이 기능은 계정 한도 변화를 비교하며 공식 서비스 상태 장애·복구와는 별개다.
 
+## Antigravity를 알림 판정 대상에 포함 (2026-12-06)
+
+- **원인:** Antigravity CLI 조회원만 `EmitsObservations: false`였다. 모니터가 성공 응답을 관측으로 넘기지 않아 Windows·Mac 호스트가 조기 초기화·회복 판정을 `QueryDisabled`로 건너뛰었다. 2026-12-06 Antigravity Gemini 할당량이 예정보다 일찍 초기화됐을 때 알림이 없었던 이유다.
+- **변경:** [QuotaSources.cs](QuotaSources.cs)의 Antigravity CLI 특성만 `EmitsObservations: true`로 바꿨다. 30분 고정 주기, 조회 전 기한 확인, 수동 Refresh 유지, 복구 시 재조회 안 함, 표시 정책, 변경 시 송신, 조회 결과 기반 로그인 상태는 그대로다. 조기 초기화 판정 기록([QuotaEarlyResetDiagnostics.cs](QuotaEarlyResetDiagnostics.cs))의 Provider 허용 목록에 `Antigravity`를 더했다.
+- **판정 규칙은 그대로다.** 주간(10,080분) 행만 조기 초기화 후보이고 Antigravity의 5시간 행은 제외한다. 이전 예정까지 5분 초과, 원본 사용률 감소, 같은 연속성·창 집합 조건도 같다. 회복 알림은 기존처럼 5시간·주간 모두 소진→잔여 확인 시 알린다. 두 알림 모두 기본 꺼짐이며 추가 조회는 없다.
+- **Gemini 웹은 제외한다.** 2026-11-21 웹 경로를 준비할 때 Gemini의 회복·조기 초기화 알림 차단을 유지하기로 했고 이번 범위에서도 바꾸지 않는다. 웹 경로의 리셋 시각은 화면 문구를 해석한 값이며, 시각만 표시되면 날짜를 골라 정한다. `GeminiWebQuotaSource`는 `EmitsObservations: false`를 유지한다.
+- **취소 경로:** 관측을 내보내는 조회원은 조회 중 취소를 모니터 수명 밖으로 다시 던진다. Antigravity는 `CanSetMode: false`라 `SetMode` 취소가 없고, 남은 취소는 모니터 수명(`RunAsync`가 처리)과 35초 시간 제한(`Timeout` 실패로 변환)뿐이다.
+- **이전 버전으로 되돌릴 때:** 판정 기록 파일에 `Antigravity` 행이 생기면 이전 버전은 그 파일을 알 수 없는 형식으로 보고 덮어쓰지 않은 채 기록을 건너뛴다. 조회·알림에는 영향이 없다.
+- **검사(합성 값):** `AntigravityUsageTests`에서 실제 모니터 관측을 공통 엔진에 넣어 주간 감소는 조기 초기화·회복 후보, 5시간만 감소는 `UsageNotDecreased`, 예정 5분 이내는 `NotBeforeScheduledReset`임을 확인한다. 모니터·재시작·판정 기록 검사는 관측 Provider 수를 3에서 4로 바꿨다.
+
 ## #82 병합 완료: 주간 조기 초기화 조건 단순화 (2026-10-20)
 
 범위는 **공통 코드 변경 + Windows/Mac 연결**이다. 시작 main은 `edf9cc3c17d4e125fc638cc18cf08d5b7cd9b5dd`, 최종 병합 main은 `b45e221eacecb7b74cd706dba92c2fab403f8e09`이다. Mac 담당의 전환·검사·늦은 종료 콜백 진단 보완 뒤 사용자가 병합했다. Windows 2.8.1에 포함하며 아래 최초 구현/검증과 #70 기록은 소급 수정하지 않는다.
