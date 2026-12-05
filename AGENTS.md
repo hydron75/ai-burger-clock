@@ -4,10 +4,10 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 
 ## 대상 환경
 
-- 본체는 Windows 11 x64용 WinForms 앱입니다. `net10.0-windows`, `PlatformTarget` x64, `RuntimeIdentifier` win-x64.
-- macOS 27 / Apple Silicon용 AppKit 메뉴바 앱은 `Mac/`의 별도 프로젝트입니다. `net10.0-macos27.2`, `osx-arm64`이며 공통 원본은 `Shared/SharedSources.props`로 링크합니다. 빌드와 검사는 [Mac/README](Mac/README.md)를 따릅니다.
-- SDK는 `global.json` 기준 10.0.100 이상, 같은 10.0의 최신 기능 밴드를 허용합니다. 미리보기 SDK는 쓰지 않습니다.
-- 직접 NuGet 의존성은 `Microsoft.Data.Sqlite 10.0.14` 하나입니다. 새 의존성은 추가하지 않는 것을 기본으로 합니다.
+- 본체는 Windows 11 x64용 WinForms 앱입니다. 대상 프레임워크·플랫폼·RID는 [AiBurgerClock.csproj](AiBurgerClock.csproj)가 기준입니다.
+- macOS 27 / Apple Silicon용 AppKit 메뉴바 앱은 `Mac/`의 별도 프로젝트입니다. 대상 프레임워크·RID는 [Mac/AiBurgerClock.Mac.csproj](Mac/AiBurgerClock.Mac.csproj)가 기준이며 공통 원본은 `Shared/SharedSources.props`로 링크합니다. 빌드와 검사는 [Mac/README](Mac/README.md)를 따릅니다.
+- SDK 버전은 `global.json`이 기준입니다. 미리보기 SDK는 쓰지 않습니다.
+- NuGet 패키지 목록은 각 `.csproj`의 `PackageReference`가 기준입니다. 새 의존성은 추가하지 않는 것을 기본으로 합니다.
 - 배포본은 framework-dependent 단일 EXE입니다. .NET 10 Desktop Runtime x64가 별도로 필요하며 trimming과 NativeAOT는 쓰지 않습니다.
 - Windows EXE의 `--self-test`·`--smoke-test`는 Linux·macOS에서 실행할 수 없습니다. Mac 앱의 `--smoke-test`는 macOS에서 실행합니다([Mac/README](Mac/README.md)). 컴파일 확인은 `dotnet build -c Release -warnaserror -p:EnableWindowsTargeting=true`로 할 수 있습니다(Linux에서 확인).
 
@@ -32,7 +32,7 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 
 ## 검사
 
-Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 분기는 [Program.cs](Program.cs)에 있습니다. 공통 원본의 검사는 OS와 무관한 `net10.0` 프로젝트 [Shared.Tests](Shared.Tests/Program.cs)로도 실행합니다(`dotnet run --project Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release --property:TreatWarningsAsErrors=true`). Mac 앱 검사는 [Mac/README](Mac/README.md)의 `--smoke-test`를 따릅니다.
+Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는 실제 환경에 미치는 영향을 알아야 하는 옵션이며, 전체 분기는 [Program.cs](Program.cs)가 기준입니다. 공통 원본의 검사는 OS와 무관한 `net10.0` 프로젝트 [Shared.Tests](Shared.Tests/Program.cs)로도 실행합니다(`dotnet run --project Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release --property:TreatWarningsAsErrors=true`). Mac 앱 검사는 [Mac/README](Mac/README.md)의 `--smoke-test`를 따릅니다.
 
 | 옵션 | 하는 일 | 실제 환경에 미치는 영향 |
 |---|---|---|
@@ -43,6 +43,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 분기는 [Pr
 | `--quit-running` | 같은 사용자 로그온 세션의 운영 인스턴스에 트레이 종료를 요청하고 최대 15초 동안 Mutex 해제를 기다림 | 단독 사용. 종료 확인 0, 시간 초과 1, 혼합 인자 2, 실행 중 아님 3 |
 | `--check-providers` | OpenAI·Claude·Gemini·xAI 공식 상태를 지금 조회해 출력 | 실제 인터넷 사용. 사용자 DB에는 기록하지 않음 |
 | `--check-quotas` | 로그인된 Codex·Claude CLI에서 계정 한도만 조회해 출력 | 실제 계정 조회. 모델 요청·리셋권 사용·사용자 DB 저장 없음. 한 Provider라도 실패하면 종료 코드 1 |
+| `--register-quota-notifications` / `--unregister-quota-notifications [--dry-run]` | 한도 알림용 Windows 알림 등록·해제 | **실제 HKCU 등록을 바꿈**(`--dry-run`은 해제 대상 확인만). 별도 승인 범위([Windows 배포](#windows-배포)) |
 
 - 검사는 가짜 현재 시각을 주입합니다. 시스템 시계를 바꾸지 않습니다.
 - 공통 검사 실행 목록은 [SharedTestSuite.cs](SharedTestSuite.cs) 한 곳에서 관리합니다. [Shared.Tests](Shared.Tests/Program.cs)와 Windows [SelfTest.cs](SelfTest.cs)는 `SharedTestSuite.RunAllAsync()`를 각각 한 번만 호출하며, 공통 검사를 개별 호출하지 않습니다.
@@ -156,10 +157,10 @@ A만 먼저 main에 넣지 않습니다. 공통 원본이 바뀐 A만 main에 �
 
 ## 작업을 마칠 때: 버전 기록
 
-지금까지의 작업(2.0.0, 2.0.1, 2.0.2, 2.1.0, 2.1.1, 2.1.2, 2.2.0, 2.2.1)은 다음 방식으로 기록했습니다.
+Windows 버전 작업은 다음 방식으로 기록합니다. 최근 예: [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)(2.16.2).
 
 1. **버전 올리기:** [AiBurgerClock.csproj](AiBurgerClock.csproj)의 `Version`, `AssemblyVersion`, `FileVersion`을 함께 바꿉니다. 버전은 이 파일에서만 관리합니다.
-2. **작업 기록 문서 만들기:** 루트에 작업별 Markdown을 새로 만듭니다. 예: [PHASE2.md](PHASE2.md)(2.0.0), [STATUS_LINKS.md](STATUS_LINKS.md)(2.0.1), [AUTOSTART_FIX.md](AUTOSTART_FIX.md)(2.0.2), [HOLIDAYS_TRAY.md](HOLIDAYS_TRAY.md)(2.1.0), [RELIABILITY_FIX.md](RELIABILITY_FIX.md)(2.1.1), [MAINTENANCE_2_1_2.md](MAINTENANCE_2_1_2.md)(2.1.2), [ACCOUNT_QUOTAS.md](ACCOUNT_QUOTAS.md)(2.2.0), [MAINTENANCE_2_2_1.md](MAINTENANCE_2_2_1.md)(2.2.1). 제목에 버전을 적고 다음을 담습니다.
+2. **작업 기록 문서 만들기:** 루트에 작업별 Markdown을 새로 만듭니다. 제목에 버전을 적고 다음을 담습니다.
    - 동작 또는 수정 범위, 원인.
    - 변경 파일: 기존 수정 / 신규로 나눈 목록.
    - 검증 결과: SDK 버전, 경고·오류 수, 자체 검사 assertion 수와 종료 코드, smoke 결과, 로그 위치(`artifacts/<작업명>/`).
