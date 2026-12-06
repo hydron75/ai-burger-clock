@@ -153,7 +153,7 @@ internal sealed class QuotaEarlyResetDiagnosticLog
             or "SettingChangedBeforeEvaluation" or "Disabled" or "InvalidObservation" or "DuplicateObservation"
             or "NoPreviousSuccess" or "ContinuityChanged" or "ClockNotForward" or "WindowSetChanged"
             or "NoWeeklyWindow" or "ResetUnavailable" or "InvalidResetWindow" or "NotBeforeScheduledReset"
-            or "UsageNotDecreased",
+            or "UsageNotDecreased" or "ResetNotAdvanced",
         _ => false
     };
 

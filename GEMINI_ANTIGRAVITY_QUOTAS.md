@@ -6,6 +6,7 @@
 - 조기 초기화는 주간 행만 본다. 5시간 행이 줄어든 것만으로는 알리지 않는다.
 - Gemini 앱 웹 사용량은 2026-11-21 결정대로 알림 판정에서 계속 제외한다. 웹 경로의 리셋 시각은 화면 문구를 해석한 값이다.
 - 자세한 원인·조건·검사: [QUOTA_EARLY_RESET_NOTIFICATIONS.md](QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
+- **반복 알림 수정(같은 날):** Antigravity 주간 사용률은 같은 창 안에서도 조금씩 줄어 감소만 보는 규칙으로는 알림이 반복됐다. 이제 사용률 감소와 함께 다음 주간 초기화 시각이 5분 넘게 뒤로 바뀌고, 조회 시각에서 7일 − 2시간 이상 떨어져 있을 때(새 7일 창)만 알린다. 사용자 결정으로 모든 Provider에 같게 적용한다. 자세한 내용: [QUOTA_EARLY_RESET_NOTIFICATIONS.md](QUOTA_EARLY_RESET_NOTIFICATIONS.md#반복-알림-수정-새-7일-창-조건-2026-12-06)
 
 ## 2026-12-01 결정 — Antigravity CLI 조회 재개
 

@@ -83,6 +83,10 @@ internal sealed class QuotaEarlyResetNotifications
             { firstFailure ??= "NotBeforeScheduledReset"; continue; }
             if (old.UsedPercent <= window.UsedPercent)
             { firstFailure ??= "UsageNotDecreased"; continue; }
+            // A decrease alone can be gradual draining (Antigravity, 2026-12-06); a reset counts
+            // only when a new seven-day window has just started (user decision: every Provider).
+            if (!NewWeeklyWindow(previousReset, reset, observation.CheckedAtUtc))
+            { firstFailure ??= "ResetNotAdvanced"; continue; }
             changed.Add(new(window.Id, window.Label, 10080, old.UsedPercent, window.UsedPercent,
                 previousReset, reset));
         }
@@ -92,6 +96,13 @@ internal sealed class QuotaEarlyResetNotifications
         recent[observation.Provider] = alert;
         return new(alert, "Alert");
     }
+
+    // The new reset must move later by more than five minutes and lie at least seven days
+    // minus two hours after the receipt (30-minute polling and first-use anchoring slack).
+    internal static bool NewWeeklyWindow(DateTimeOffset previousReset, DateTimeOffset reset,
+        DateTimeOffset checkedAtUtc) =>
+        reset - previousReset > TimeSpan.FromMinutes(5) &&
+        reset - checkedAtUtc >= TimeSpan.FromDays(7) - TimeSpan.FromHours(2);
 
     private static bool SameWindows(IReadOnlyDictionary<string, QuotaWindow> previous,
         IReadOnlyDictionary<string, QuotaWindow> current) => previous.Count == current.Count &&

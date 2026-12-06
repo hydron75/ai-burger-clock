@@ -204,5 +204,13 @@ internal static class AntigravityUsageTests
             at => Shape(at, 40, at.AddMinutes(90), 0, at.AddDays(7).AddMinutes(-1)));
         check(near.EarlyReset.Count == 2 && near.EarlyReset[1] is { Alert: null, Reason: "NotBeforeScheduledReset" },
             "an Antigravity weekly reset within five minutes of its scheduled time is not early");
+
+        // 2026-12-06: usage drains gradually inside the same window, so the reset time stays put.
+        DateTimeOffset fixedReset = Epoch.AddDays(4);
+        var rolling = await RunAsync("rolling-decrease",
+            at => Shape(at, 2.5, at.AddHours(3), 0.62, fixedReset),
+            at => Shape(at, 2.1, at.AddHours(3), 0.53, fixedReset));
+        check(rolling.EarlyReset.Count == 2 && rolling.EarlyReset[1] is { Alert: null, Reason: "ResetNotAdvanced" },
+            "a gradual Antigravity weekly decrease with the same reset is not an early-reset alert");
     }
 }

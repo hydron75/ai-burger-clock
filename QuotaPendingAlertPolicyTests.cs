@@ -15,8 +15,9 @@ internal static class QuotaPendingAlertPolicyTests
         DateTimeOffset now = new(2026, 1, 15, 12, 0, 0, TimeSpan.Zero);
         const long continuity = 17;
         QuotaWindow session = new("synthetic-session", "합성 5시간", 5, now.AddHours(4), 300);
-        QuotaWindow weekly = new("synthetic-weekly", "합성 주간", 8, now.AddDays(4), 10080);
-        QuotaWindow extra = new("synthetic-model-weekly", "합성 모델 주간", 50, now.AddDays(5), 10080);
+        // An early reset starts a new seven-day window after the alert receipt (2026-12-06 rule).
+        QuotaWindow weekly = new("synthetic-weekly", "합성 주간", 8, now.AddDays(7).AddMinutes(-30), 10080);
+        QuotaWindow extra = new("synthetic-model-weekly", "합성 모델 주간", 50, now.AddDays(7).AddMinutes(-60), 10080);
         QuotaReading Reading(params QuotaWindow[] rows) => new(QuotaProvider.Claude, Array.AsReadOnly(rows));
         QuotaRecoveryAlert Recovery(params string[] ids) =>
             new(QuotaProvider.Claude, 7, "합성 회복 제목", "합성 회복 본문", Array.AsReadOnly(ids));
@@ -165,7 +166,7 @@ internal static class QuotaPendingAlertPolicyTests
             "an early-reset target reset before now has expired");
 
         DateTimeOffset recordedReset = weekly.ResetsAtUtc!.Value;
-        foreach (TimeSpan shift in new[] { TimeSpan.FromMinutes(-1), TimeSpan.FromMinutes(1), TimeSpan.FromHours(-12), TimeSpan.FromHours(12) })
+        foreach (TimeSpan shift in new[] { TimeSpan.FromMinutes(-1), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(-60), TimeSpan.FromMinutes(29) })
         {
             Check(EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = recordedReset + shift })),
                 "future weekly reset may drift without a tolerance ceiling");
@@ -180,6 +181,12 @@ internal static class QuotaPendingAlertPolicyTests
             "reset validity compares instants rather than displayed offsets");
         Check(EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = now.AddDays(7) })),
             "exact full weekly duration is consistent");
+        Check(EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = now.AddDays(7).AddHours(-2) })),
+            "a reset exactly seven days minus two hours after the alert receipt is still a new window");
+        Check(!EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = now.AddDays(7).AddHours(-2).AddTicks(-1) })),
+            "a reset short of seven days minus two hours is not a new window");
+        Check(!EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = now.AddDays(2) })),
+            "a decrease with the previous reset unchanged is not current");
         Check(!EarlyCurrent(Reading(session, weekly with { ResetsAtUtc = now.AddDays(7).AddTicks(1) })),
             "a future reset beyond the weekly duration is contradictory");
         foreach (long ticks in new[] { -1L, 0L, 1L })
@@ -190,9 +197,9 @@ internal static class QuotaPendingAlertPolicyTests
         {
             Windows = Array.AsReadOnly(new[] { early.Windows[0] with { ResetUtc = now.AddSeconds(30) } })
         };
-        Check(QuotaPendingAlertPolicy.EarlyResetStillCurrent(nearReset, expected,
+        Check(!QuotaPendingAlertPolicy.EarlyResetStillCurrent(nearReset, expected,
             Reading(session, weekly with { ResetsAtUtc = now.AddTicks(1) }), now, continuity),
-            "a currently provided reset one tick in the future is not expired");
+            "a future reset one tick away is not a new seven-day window");
         Check(!QuotaPendingAlertPolicy.EarlyResetStillCurrent(nearReset, expected,
             Reading(session, weekly with { ResetsAtUtc = now }), now, continuity),
             "past candidate reset metadata does not make a currently expired reset valid");

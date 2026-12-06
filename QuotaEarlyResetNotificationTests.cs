@@ -24,7 +24,8 @@ internal static class QuotaEarlyResetNotificationTests
         QuotaObservation For(QuotaProvider provider, long sequence, DateTimeOffset at, params QuotaWindow[] rows) =>
             Observation(sequence, at, rows) with { Provider = provider, Reading = new(provider, Array.AsReadOnly(rows)) };
         QuotaWindow Changed(double used = 0, int? minutes = 10080, string id = "synthetic-weekly", string label = "합성 주간") =>
-            Row(used, minutes, id, label) with { ResetsAtUtc = now.AddHours(4) };
+            // A new seven-day window for every receipt used below (now .. now + 92 minutes).
+            Row(used, minutes, id, label) with { ResetsAtUtc = now.AddDays(7) };
         QuotaEarlyResetNotifications Seed(params QuotaWindow[] rows)
         {
             var engine = new QuotaEarlyResetNotifications();
@@ -36,7 +37,8 @@ internal static class QuotaEarlyResetNotificationTests
         {
             var engine = new QuotaEarlyResetNotifications();
             QuotaWindow before = Row(oldUsed, minutes, id) with { ResetsAtUtc = oldReset ?? now.AddHours(2) };
-            QuotaWindow after = Changed(used, minutes, id) with { ResetsAtUtc = reset ?? now.AddHours(4) };
+            // An early reset starts a new seven-day window from the receipt (2026-12-06 rule).
+            QuotaWindow after = Changed(used, minutes, id) with { ResetsAtUtc = reset ?? (now + (gap ?? TimeSpan.FromHours(1))).AddDays(7) };
             bool eligible = IsEligible(provider);
             Check(engine.Observe(For(provider, 1, now, before), true, eligible) is null, "threshold seed " + provider + "/" + id);
             return engine.Observe(For(provider, 2, now + (gap ?? TimeSpan.FromHours(1)), after), true, eligible);
@@ -74,7 +76,7 @@ internal static class QuotaEarlyResetNotificationTests
             Check(alert!.CheckedAtUtc == now.AddHours(1) && alert.Windows.Count == 1 && alert.Windows[0].Id == id &&
                 alert.Windows[0].WindowMinutes == minutes, name + " row and receipt retained");
             Check(alert.Windows[0].PreviousUsedPercent == 60 && alert.Windows[0].UsedPercent == 0 &&
-                alert.Windows[0].PreviousResetUtc == now.AddHours(2) && alert.Windows[0].ResetUtc == now.AddHours(4), name + " local detail values retained");
+                alert.Windows[0].PreviousResetUtc == now.AddHours(2) && alert.Windows[0].ResetUtc == now.AddHours(1).AddDays(7), name + " local detail values retained");
             Check(Transition(provider, minutes, id, oldUsed: 30, used: 10) is not null, name + " no old drop threshold remains");
             Check(Transition(provider, minutes, id, oldUsed: Math.BitDecrement(30.0), used: 10) is not null, name + " below former drop threshold accepted");
             Check(Transition(provider, minutes, id, oldUsed: Math.BitIncrement(30.0), used: 10) is not null, name + " above former drop threshold accepted");
@@ -84,7 +86,11 @@ internal static class QuotaEarlyResetNotificationTests
             Check(Transition(provider, minutes, id, oldUsed: 20, used: 0) is not null, name + " zero after positive usage accepted");
             Check(Transition(provider, minutes, id, oldUsed: 0, used: 0) is null, name + " inactive zero reset drift excluded");
             Check(Transition(provider, minutes, id, oldUsed: 17, used: 0,
-                oldReset: now.AddDays(4.6), reset: now.AddDays(4.6)) is not null, name + " small-to-zero weekly reset with unchanged reset and days remaining");
+                oldReset: now.AddDays(4.6)) is not null, name + " small-to-zero weekly reset with days remaining and a new window");
+            Check(Transition(provider, minutes, id, oldUsed: 17, used: 0,
+                oldReset: now.AddDays(4.6), reset: now.AddDays(4.6)) is null, name + " decrease with an unchanged reset is not a reset");
+            Check(Transition(provider, minutes, id, oldUsed: 0.62, used: 0.53,
+                oldReset: now.AddDays(4.6), reset: now.AddDays(4.6)) is null, name + " gradual decrease with an unchanged reset is quiet");
             Check(Transition(provider, minutes, id, oldUsed: 60, used: 35) is not null, name + " any strict weekly decrease may indicate early reset");
             Check(Transition(provider, minutes, id, oldUsed: 99.96, used: 0) is not null, name + " raw nonexhaustion may still reset early");
             Check(Transition(provider, minutes, id, oldUsed: 100, used: 0) is not null, name + " exhausted reset also qualifies");
@@ -94,17 +100,24 @@ internal static class QuotaEarlyResetNotificationTests
                 DateTimeOffset oldReset = now.AddHours(1).AddMinutes(5).AddTicks(ticks);
                 Check((Transition(provider, minutes, id, oldReset: oldReset) is not null) == (ticks > 0), name + " five-minute margin ticks " + ticks);
                 DateTimeOffset later = now.AddHours(2).AddMinutes(1).AddTicks(ticks);
-                Check(Transition(provider, minutes, id, reset: later) is not null, name + " forward reset drift has no threshold " + ticks);
+                Check(Transition(provider, minutes, id, reset: later) is null, name + " forward reset drift without a new window excluded " + ticks);
                 DateTimeOffset earlier = now.AddHours(2).AddMinutes(-1).AddTicks(-ticks);
-                Check(Transition(provider, minutes, id, reset: earlier) is not null, name + " backward reset drift has no threshold " + ticks);
+                Check(Transition(provider, minutes, id, reset: earlier) is null, name + " backward reset drift excluded " + ticks);
+                DateTimeOffset windowEdge = now.AddHours(1).AddDays(7) - TimeSpan.FromHours(2) + TimeSpan.FromTicks(ticks);
+                Check((Transition(provider, minutes, id, reset: windowEdge) is not null) == (ticks >= 0),
+                    name + " new window starts at seven days minus two hours " + ticks);
+                DateTimeOffset nearFresh = now.AddDays(7);
+                Check((Transition(provider, minutes, id, gap: TimeSpan.FromMinutes(30),
+                    oldReset: nearFresh.AddMinutes(-5).AddTicks(ticks), reset: nearFresh) is not null) == (ticks < 0),
+                    name + " reset must move later by more than five minutes " + ticks);
                 TimeSpan gap = TimeSpan.FromMinutes(90) + TimeSpan.FromTicks(ticks);
                 Check(Transition(provider, minutes, id, gap: gap) is not null, name + " long success interval has no ninety-minute ceiling " + ticks);
             }
             Check(Transition(provider, minutes, id, gap: TimeSpan.Zero) is null, name + " equal receipts cannot prove chronology");
             Check(Transition(provider, minutes, id, gap: TimeSpan.FromTicks(-1)) is null, name + " backwards clock silent rebase");
-            Check(Transition(provider, minutes, id, oldReset: now.AddHours(4), reset: now.AddHours(3)) is not null,
-                name + " reset may move earlier without claiming cause");
-            Check(Transition(provider, minutes, id, reset: now.AddHours(2)) is not null, name + " unchanged reset accepted");
+            Check(Transition(provider, minutes, id, oldReset: now.AddHours(4), reset: now.AddHours(3)) is null,
+                name + " reset moving earlier is not a new window");
+            Check(Transition(provider, minutes, id, reset: now.AddHours(2)) is null, name + " unchanged reset excluded");
             Check(Transition(provider, minutes, id, oldReset: now.AddHours(1)) is null, name + " normal scheduled reset excluded");
             Check(Transition(provider, minutes, id, oldReset: now.AddMinutes(59)) is null, name + " already elapsed reset excluded");
             Check(Transition(provider, minutes, id, oldReset: now) is null, name + " old expired window excluded");
@@ -275,7 +288,7 @@ internal static class QuotaEarlyResetNotificationTests
             label: new string((char)('가' + index), 100) + "\r\n\t")).ToArray();
         var many = Seed(manyRows);
         QuotaEarlyResetAlert? manyAlert = many.Observe(Observation(2, now.AddHours(1), manyRows.Select(row => row with
-            { UsedPercent = 0, ResetsAtUtc = now.AddHours(4) }).ToArray()), true);
+            { UsedPercent = 0, ResetsAtUtc = now.AddDays(7) }).ToArray()), true);
         Check(manyAlert?.Windows.Count == 64, "bounded maximum rows all retained for detail");
         string bounded = QuotaEarlyResetText.Body(manyAlert!);
         Check(bounded.Length <= 255 && !bounded.Any(char.IsControl), "OS banner bounded and single-line");
@@ -287,7 +300,7 @@ internal static class QuotaEarlyResetNotificationTests
         string detail = QuotaEarlyResetText.Detail(detailAlert, detailAlert.CheckedAtUtc.AddMinutes(17));
         Check(detail.Contains("사용 60% → 5%", StringComparison.Ordinal), "local detail includes previous/current synthetic usage");
         Check(detail.Contains("이전 리셋 예정:", StringComparison.Ordinal) && detail.Contains("다음 리셋 예정:", StringComparison.Ordinal) &&
-            detail.Contains("2026-01-15 23:00:00 KST", StringComparison.Ordinal) && detail.Contains("2026-01-16 01:00:00 KST", StringComparison.Ordinal),
+            detail.Contains("2026-01-15 23:00:00 KST", StringComparison.Ordinal) && detail.Contains("2026-01-22 21:00:00 KST", StringComparison.Ordinal),
             "local detail includes exact old/new reset in KST");
         Check(detail.Contains("확인 17분 전", StringComparison.Ordinal) && detail.Contains("확인(조회 응답 수신)", StringComparison.Ordinal) &&
             !detail.Contains("마지막 조회 기준", StringComparison.Ordinal),
@@ -346,7 +359,8 @@ internal static class QuotaEarlyResetNotificationTests
         QuotaObservation Cached(QuotaProvider provider, long sequence = 1, double oldUsed = 17, double used = 0,
             long previousContinuity = 1, long currentContinuity = 1, DateTimeOffset? checkedAt = null,
             QuotaWindow? before = null, QuotaWindow? after = null) =>
-            For(provider, sequence, checkedAt ?? now.AddHours(1), after ?? (Changed(used) with { ResetsAtUtc = now.AddDays(4.6) })) with
+            For(provider, sequence, checkedAt ?? now.AddHours(1),
+                after ?? (Changed(used) with { ResetsAtUtc = (checkedAt ?? now.AddHours(1)).AddDays(7) })) with
             {
                 ContinuityId = currentContinuity,
                 PreviousSuccess = new(new(provider, Array.AsReadOnly(new[]
@@ -373,8 +387,8 @@ internal static class QuotaEarlyResetNotificationTests
             }
             Check(detected is { Reason: "Alert", Alert: not null } && detected.Alert.Sequence == 1 &&
                 detected.Alert.Windows[0] is { PreviousUsedPercent: 17, UsedPercent: 0 } &&
-                detected.Alert.Windows[0].PreviousResetUtc == detected.Alert.Windows[0].ResetUtc,
-                provider + " first live weekly drop compares verified cached success with unchanged reset");
+                detected.Alert.Windows[0].PreviousResetUtc == now.AddDays(4.6) && detected.Alert.Windows[0].ResetUtc == now.AddHours(1).AddDays(7),
+                provider + " first live weekly drop compares verified cached success with a new seven-day reset");
             Check(QuotaEarlyResetText.Body(detected.Alert!) == "합성 주간 한도가 예정보다 일찍 초기화된 것으로 보입니다." +
                 " 초기화 원인은 확인되지 않았습니다. 다른 한도와 서비스 상태에 따라 실제 사용은 제한될 수 있습니다.",
                 provider + " existing banner body exact golden");
@@ -390,6 +404,8 @@ internal static class QuotaEarlyResetNotificationTests
             Outcome(Cached(provider, checkedAt: now.AddHours(12)), "Alert", provider + " long sleep over ninety minutes retains future weekly evidence");
             Outcome(Cached(provider, oldUsed: 79, used: 78.999999), "Alert", provider + " any strict raw weekly decrease above ten percent qualifies");
             Outcome(Cached(provider, oldUsed: 0, used: 0), "UsageNotDecreased", provider + " unused moving weekly reset is quiet");
+            Outcome(Cached(provider, after: Changed() with { ResetsAtUtc = now.AddDays(4.6) }), "ResetNotAdvanced",
+                provider + " cached decrease with an unchanged reset is not a reset");
             Outcome(Cached(provider, oldUsed: 17, used: 17), "UsageNotDecreased", provider + " equal positive usage is quiet");
             Outcome(Cached(provider, oldUsed: 17, used: Math.BitIncrement(17.0)), "UsageNotDecreased", provider + " increasing usage is quiet");
             Outcome(cached, "Disabled", provider + " cached decrease does not bypass consent", enabled: false);
@@ -470,7 +486,7 @@ internal static class QuotaEarlyResetNotificationTests
             PreviousSuccess = new(new(QuotaProvider.Claude, [Row(), Row(id: "synthetic-second")]), now, 1)
         }, "Alert", "one qualifying weekly row wins over other-row exclusions");
         var cacheRows = new List<QuotaWindow> { Row(17) with { ResetsAtUtc = now.AddDays(4.6) } };
-        var liveRows = new List<QuotaWindow> { Changed() with { ResetsAtUtc = now.AddDays(4.6) } };
+        var liveRows = new List<QuotaWindow> { Changed() };
         var protectedEngine = new QuotaEarlyResetNotifications();
         QuotaEarlyResetAlert? protectedAlert = protectedEngine.Observe(Cached(QuotaProvider.Claude) with
         {
