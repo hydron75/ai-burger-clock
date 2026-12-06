@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.16.3에 반영 · Antigravity 조기 초기화·회복
+
+- #259의 Antigravity 알림 판정, 상세 기록, 조기 초기화·조회 주기 진단을 배포했습니다. 새 Antigravity 판정 행을 운영에서 확인했고 실제 알림은 관찰 항목으로 남깁니다. [Windows 2.16.3 배포 기록](MAINTENANCE_2_16_3.md)
+
 ## Windows 2.16.2에 반영 · xAI 미해결 추적 해제
 
 - #250의 같은 공개 ID 해결 처리를 반영했습니다. 배포 직후 첫 xAI 조회에서 `Operational / Go`와 빈 미해결 목록을 확인했습니다. [Windows 2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
