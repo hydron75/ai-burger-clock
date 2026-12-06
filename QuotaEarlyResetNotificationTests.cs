@@ -55,7 +55,7 @@ internal static class QuotaEarlyResetNotificationTests
         Check(QuotaEarlyResetText.Saved(true).Contains("다음 성공 조회", StringComparison.Ordinal) &&
             QuotaEarlyResetText.Saved(false) == "한도 조기 초기화 알림을 껐습니다.", "shared setting feedback");
         Check(QuotaEarlyResetText.DeliveryFailed.Contains("OS 알림 설정", StringComparison.Ordinal), "shared delivery failure feedback");
-        Check(QuotaEarlyResetText.MenuDetail == "기본 꺼짐 · 주간 한도의 직전 성공과 비교해 예정 전 사용량 감소를 확인하면 알림 · 추가 조회 없음",
+        Check(QuotaEarlyResetText.MenuDetail == "기본 꺼짐 · 주간 사용량이 줄고 다음 초기화가 새 7일로 잡히면 알림 · 추가 조회 없음",
             "existing menu guidance remains byte-for-byte unchanged");
         Check(QuotaEarlyResetText.Saved(true) == "한도 조기 초기화 알림을 켰습니다. 다음 성공 조회부터 기준을 설정합니다.",
             "existing enable feedback remains byte-for-byte unchanged");
