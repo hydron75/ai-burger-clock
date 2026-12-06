@@ -1,6 +1,6 @@
 # 소스코드, 쉬운 말로 읽기
 
-**Windows 2.16.3 기준**으로 [QuotaSources.cs](QuotaSources.cs)가 Antigravity CLI의 조회 결과를 조기 초기화·회복 판정에 연결하고 상세의 최근 조기 초기화 기록을 켭니다. [QuotaEarlyResetDiagnostics.cs](QuotaEarlyResetDiagnostics.cs)와 [QuotaPollingDiagnostics.cs](QuotaPollingDiagnostics.cs)는 Antigravity 기록을 수용합니다. [2.16.3 배포 기록](MAINTENANCE_2_16_3.md)
+**Windows 2.16.4 기준**으로 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)와 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)가 주간 조기 초기화 판정과 대기 알림의 재검증에 새 주간 창 조건을 적용합니다. [2.16.4 배포 기록](MAINTENANCE_2_16_4.md)
 
 **Windows 2.16.2 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 검증된 RSS·JSON 해결 표시를 같은 공개 ID의 미해결 추적에 반영합니다. 사건의 제품 경로가 새로워도 적용합니다. 합성 RSS·JSON과 재시작 복원 검사는 [XaiStatusTests.cs](XaiStatusTests.cs)에 있습니다. [2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
 
@@ -66,7 +66,7 @@
 
 **이전 2.8.0 최종 검사:** SDK 10.0.402·빌드/publish **경고 0/오류 0**, 단일 EXE self-test **254,609건(공통 254,302 + Windows 307)·ExitCode 0**, 최종 별도 smoke **1회 634 PASS·ExitCode 0**입니다. 승인 전 준비 후보의 **5회 모두 634 PASS·ExitCode 0**, PNG 20개/layout 14개 동일과 구분합니다. 당시 자동 시작 경로·값·종류는 그대로였으며 바이트 대조 헬퍼 오탐은 읽기 전용 검증으로 해결했습니다. 실제 EXE 소스와 뒤의 결과 문서 커밋을 혼동하지 않습니다.
 
-**현재 조기 초기화 계약(#82):** 공통 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)는 주간/모델 주간의 직전 성공 대비 사용률 감소와 이전 예정까지 5분 초과를 확인합니다. 캐시의 직전 성공도 새 live 조회와 비교하며 20%p·새 10%·90분 상한·리셋 변경 조건은 제거했습니다. #73 Mac 연결과 #82 최종 판정 기록·늦은 종료 콜백 보완은 병합 완료했습니다. 회복 판정·독립 기본 OFF·문구·큐·간격은 유지합니다. [현재 조건과 과거 #70 기록](QUOTA_EARLY_RESET_NOTIFICATIONS.md).
+**현재 조기 초기화 계약(#268):** 공통 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)는 주간/모델 주간의 직전 성공 대비 원본 사용률 감소와 이전 예정까지 5분 초과를 확인합니다. 새 리셋은 이전보다 5분 넘게 늦고 조회 시각부터 최소 6일 22시간 뒤여야 합니다. 그 범위를 벗어난 감소는 `ResetNotAdvanced`로 기록합니다. 캐시의 직전 성공도 새 실시간 조회와 비교하며, 대기 알림의 재검증에도 같은 주간 창 조건을 적용합니다. [현재 조건과 변경 이력](QUOTA_EARLY_RESET_NOTIFICATIONS.md)
 
 **#74 공통화 완료(2026-10-20 상태 정리):** Windows와 Mac은 대기 알림의 표시 직전 재검증에 공통 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)를 사용합니다. Mac 호출 전환 `42ff9ae`와 양쪽 확인 뒤 main `8529df48d75bafe0e136e5a894e70bcb1364509c`에 병합했습니다. 기존 판정·문구·화면과 호스트별 큐/전달 흐름은 그대로입니다. Windows 2.8.0에는 없었으며 **2.8.1에 포함**합니다. #82는 조기 초기화 재검증만 새 주간 규칙에 맞췄고 회복 판정은 바꾸지 않았습니다. Mac은 0.8.1부터 포함합니다.
 
@@ -408,7 +408,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.16.3 소스 커밋의 추적 C#은 루트·Properties 165개, Mac 35개, 공통 검사 입구 1개로 총 201개입니다. 공통 제품 원본 49개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.16.4 소스 커밋의 추적 C#은 루트·Properties 166개, Mac 35개, 공통 검사 입구 1개로 총 202개입니다. 공통 제품 원본 50개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -494,8 +494,8 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [StatusMonitor.cs](StatusMonitor.cs) | 정기 조회, 실패 격리, 오래된 정보 판정 |
 | [RecommendationNotifications.cs](RecommendationNotifications.cs) | 마지막 확정 권고 기억, 중복 알림 방지 |
 | [QuotaRecoveryNotifications.cs](QuotaRecoveryNotifications.cs) | 검증된 성공 관측의 창별 소진→회복 판정·중복 방지와 공통 설정/알림 문구. 조회·네이티브 표시는 호스트가 맡음 |
-| [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs) | 주간/모델 주간의 예정 전 사용률 감소·직전 성공/캐시 비교·제외 사유, 실행 중 최신 1건·문구·독립 설정과 회복 배너 통합 |
-| [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs) | #74 표시 직전 공통 재검증. #82의 주간 조기 초기화와 기존 회복 판정을 별도로 유지. 큐·OS 전달은 호스트 담당, Windows 2.8.1 포함 |
+| [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs) | 주간/모델 주간의 예정 전 사용률 감소와 새 주간 창 판정, 직전 성공/캐시 비교·제외 사유, 최신 1건과 회복 배너 통합 |
+| [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs) | 표시 직전 주간 조기 초기화의 새 창 조건과 회복 조건을 각각 재검증. 큐와 OS 전달은 호스트 담당 |
 | [TrayPresentation.cs](TrayPresentation.cs) | 트레이 문자·색상·짧은 도움말 결정. 두 OS가 함께 쓰는 전환·Provider 알림 문구 |
 | [WindowsProviderNames.cs](WindowsProviderNames.cs) | Windows 화면·메뉴·기록·통계·Tooltip·알림에서 OpenAI를 ChatGPT로 표시. 저장 식별자와 공식 URL은 유지 |
 | [ProviderNames.cs](ProviderNames.cs) | 두 OS의 공통 제품 표시 이름. 식별자·DB 값과 구분 |
@@ -512,6 +512,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [QuotaJsonContext.cs](QuotaJsonContext.cs) | 한도 캐시를 JSON으로 읽고 쓰는 타입 정보를 빌드 때 생성. Mac trimming 검사와 기존 캐시 호환성 유지 |
 | [QuotaPollingDiagnostics.cs](QuotaPollingDiagnostics.cs) | 세 Provider의 예약 결정·선택 리셋·UTC 시각을 DB 옆 logs에 최근 256건/128KiB로 보관. 원문은 비공개이며 오류가 조회를 중단하지 않음 |
 | [QuotaEarlyResetDiagnostics.cs](QuotaEarlyResetDiagnostics.cs) | 조회별 최종 후보/제외 사유를 별도 jsonl에 최근 256건/128KiB로 기록. 사용률·리셋·계정값 제외, Alert는 OS 발송 증거가 아님 |
+| [DiagnosticLogFile.cs](DiagnosticLogFile.cs) | 조회 주기·조기 초기화 진단 파일의 경로 검증, 크기 제한, 원자적 저장 |
 | [AutoStartManager.cs](AutoStartManager.cs) | Windows 자동 시작 등록과 상태 판정 |
 | [AccountQuotaModels.cs](AccountQuotaModels.cs) | 한도 Provider·기간·사용률·리셋 시각과 조회 약속 |
 | [AccountQuotaParsers.cs](AccountQuotaParsers.cs) | 서로 다른 공식 CLI JSON을 검증한 공통 한도로 변환 |
