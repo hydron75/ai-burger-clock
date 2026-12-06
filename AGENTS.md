@@ -49,6 +49,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 - 공통 검사 실행 목록은 [SharedTestSuite.cs](SharedTestSuite.cs) 한 곳에서 관리합니다. [Shared.Tests](Shared.Tests/Program.cs)와 Windows [SelfTest.cs](SelfTest.cs)는 `SharedTestSuite.RunAllAsync()`를 각각 한 번만 호출하며, 공통 검사를 개별 호출하지 않습니다.
 - 새 공통 검사는 루트의 `*Tests.cs` 파일로 만들고 `SharedTestSuite` 목록에만 등록합니다. 두 호스트 모두 이 파일들을 자동으로 컴파일합니다. 이미 다른 검사에서 호출하는 하위 검사는 다시 등록하지 않습니다. 예: `HolidayStorageTests`는 `StorageTests`를 거쳐 호출됩니다.
 - Windows 전용 검사는 `SelfTest`에서 별도로 실행하고 `Shared.Tests/AiBurgerClock.Shared.Tests.csproj`의 공통 검사 컴파일 목록에서는 제외합니다. `SharedTestSuite`는 검사 전용 원본이므로 앱의 공통 원본 목록(`Shared/SharedSources.props`)에는 넣지 않습니다. 네이티브 UI 검사는 [SmokeTest.cs](SmokeTest.cs)에서 호출되는 경로에 연결합니다.
+- 저장소 불변 조건(공통 테스트 등록·버전·`Mac/Info.plist`·패키지 버전 일치·공통 원본 이식성·핵심 문서 상대 링크)은 OS와 무관하게 `python3 tools/check_repo_invariants.py`로 점검합니다.
 - 실행 명령 예시는 [CODE_GUIDE 13절](CODE_GUIDE.md#13-검사는-어떻게-실행하나요)에 있습니다.
 
 ## 작업 분담: Windows와 Mac
@@ -64,7 +65,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 - 각 담당은 상대 버전 전용 파일을 고치지 않습니다.
 - **공통 원본은 양쪽 모두 고칠 수 있습니다.** Windows와 Mac이 함께 컴파일하는 루트의 공통 C# 원본(`Shared/SharedSources.props` 목록)과 그 검사가 대상입니다. 고칠 때는 반드시 PR로 올립니다.
 - 공통 원본을 고친 PR 본문에는 "공통 원본 변경" 절을 두어 바뀐 파일, 동작 변화, 상대 버전에서 확인할 항목을 적습니다.
-- Mac 쪽에서 공통 원본을 고치면 `dotnet build -c Release -warnaserror -p:EnableWindowsTargeting=true`로 Windows 컴파일까지 확인합니다. 실제 Windows 검사는 위 "Windows 검증" 방식으로 ChatGPT가 진행합니다.
+- Mac 쪽에서 공통 원본을 고치면 `dotnet build -c Release -warnaserror -p:EnableWindowsTargeting=true`로 Windows 컴파일까지 확인합니다. 실제 Windows 검사는 아래 "Windows 검증" 방식으로 ChatGPT가 진행합니다.
 - Windows 쪽에서 공통 원본을 고치면 Mac 공통 검사·native smoke 확인을 PR에 요청 항목으로 적습니다. Mac 담당이 그 PR HEAD로 `Mac/build.sh`와 `--smoke-test`를 실행하고 결과를 PR 코멘트로 남깁니다.
 - **분리 원칙(2026-10-08):** 필수 로직은 공통 원본에 두고, UI는 각 OS 네이티브(Windows WinForms, Mac AppKit)로 만듭니다. 패널 본문 문구와 표시 판정(톤)도 공통에 둡니다. 색·글꼴·레이아웃·클릭 동작·자동 실행 문구·메뉴 구성은 각 OS가 정합니다. 상세: [MACOS_UI_PLAN](MACOS_UI_PLAN.md).
   - **흐름 변경 규칙(2026-10-09):** 기록·공휴일·시작·종료 흐름을 바꾸는 PR은 상대 호스트 확인 항목을 반드시 적습니다. 이 흐름은 아직 두 호스트(`TrayApplicationContext`, `MacApplication`)에 따로 있어 한쪽만 고쳐질 수 있기 때문입니다(MACOS_UI_PLAN 4-4).
