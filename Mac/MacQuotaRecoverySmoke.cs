@@ -375,7 +375,7 @@ internal static class MacQuotaRecoverySmoke
     {
         DateTimeOffset origin = DateTimeOffset.UtcNow;
         DateTimeOffset reset0 = origin.AddDays(3);
-        DateTimeOffset reset1 = origin.AddDays(6.9);
+        DateTimeOffset reset1 = origin.AddDays(7).AddHours(-1);   // a new seven-day window (2026-12-06 rule)
         // A 5 hour window never produces an early reset (#82); recovery still treats it as before.
         DateTimeOffset five = origin.AddHours(2);
         const QuotaProvider P = QuotaProvider.Claude;
@@ -578,8 +578,12 @@ internal static class MacQuotaRecoverySmoke
         await w.Recovery.LoadEarlyResetAsync(() => Task.FromResult(true));
         EBefore(w, P, 1, EW("weekly_all", 17, reset0));
         EAfter(w, P, 1, EW("weekly_all", 16, reset0));                                   // 1 point, same reset time
+        Check(w.Shown.Count == 0 && w.Decisions[^1] is { Outcome: "Excluded", Reason: "ResetNotAdvanced" },
+            "a weekly decrease with an unchanged reset time must not notify (2026-12-06 new-window rule)");
+        EBefore(w, P, 1, EW("weekly_all", 17, reset0));
+        EAfter(w, P, 1, EW("weekly_all", 16, reset1));                                   // 1 point, new seven-day window
         Check(w.Shown.Count == 1 && w.Shown[0].EarlyReset is not null && w.Decisions[^1] is { Outcome: "Alert", Reason: "Alert" },
-            "a 1 point decrease of the weekly window must notify even with an unchanged reset time (no 20 point / 10% / reset-change rule)");
+            "a 1 point decrease with a new seven-day reset must notify (no 20 point / 10% rule)");
         w.Tick(MacQuotaNotifications.DeferMilliseconds);
         EBefore(w, P, 1, EW("five_hour", 60, five, 300));
         EAfter(w, P, 1, EW("five_hour", 4, five.AddHours(5), 300));

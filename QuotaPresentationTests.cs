@@ -207,7 +207,7 @@ internal static class QuotaPresentationTests
             QuotaObservation Reading(long sequence, DateTimeOffset at, double used, DateTimeOffset reset) =>
                 new(provider, sequence, at, new(provider, [new("synthetic-weekly", "합성 주간", used, reset, 10080)]), 1);
             _ = engine.Observe(Reading(1, now.AddHours(-1), 60, now.AddDays(2)), true, QuotaEarlyResetNotificationTests.IsEligible(provider));
-            var observation = Reading(2, now, 5, now.AddDays(6));
+            var observation = Reading(2, now, 5, now.AddDays(7));
             var recent = engine.Observe(observation, true, QuotaEarlyResetNotificationTests.IsEligible(provider))!;
             if (provider == QuotaProvider.Gemini)
             {
@@ -261,7 +261,7 @@ internal static class QuotaPresentationTests
                     Windows = [reading.Windows[0], reading.Windows[1] with { UsedPercent = weekly, ResetsAtUtc = reset }]
                 }, 1);
             _ = engine.Observe(Observe(1, now.AddHours(-1), 60, now.AddDays(2)), true, QuotaEarlyResetNotificationTests.IsEligible(QuotaProvider.Antigravity));
-            var observation = Observe(2, now, 5, now.AddDays(6));
+            var observation = Observe(2, now, 5, now.AddDays(7));
             var recent = engine.Observe(observation, true, QuotaEarlyResetNotificationTests.IsEligible(QuotaProvider.Antigravity));
             var state = new QuotaState(QuotaProvider.Antigravity, observation.Reading, now, now, now.AddMinutes(30),
                 Presentation: QuotaPresentationPolicy.AntigravityCli);

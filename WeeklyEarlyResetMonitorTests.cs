@@ -43,7 +43,8 @@ internal static class WeeklyEarlyResetMonitorTests
         {
             if (Interlocked.Increment(ref arrivals) == EmittingProviders) ready.TrySetResult();
             await ready.Task.WaitAsync(token).ConfigureAwait(false);
-            return Weekly(provider, 0, Now.AddDays(4.6));
+            // A real early reset starts a new seven-day window (2026-12-06 rule).
+            return Weekly(provider, 0, Now.AddDays(7));
         });
     }
 
@@ -144,11 +145,12 @@ internal static class WeeklyEarlyResetMonitorTests
     {
         DateTimeOffset now = Now;
         double used = 17;
+        DateTimeOffset reset = Now.AddDays(4.6);
         bool fail = false;
         var log = new QuotaEarlyResetDiagnosticLog(Path.Combine(directory, "live-decisions"));
         var client = new Client((provider, _) => fail
             ? Task.FromException<QuotaReading>(new IOException("Synthetic failure, never copy to diagnostics"))
-            : Task.FromResult(Weekly(provider, used, Now.AddDays(4.6))));
+            : Task.FromResult(Weekly(provider, used, reset)));
         using var monitor = new AccountQuotaMonitor(client, utcNow: () => now, earlyResetDiagnosticLog: log);
         var engine = new QuotaEarlyResetNotifications();
         var results = new List<(QuotaObservation Observation, QuotaEarlyResetEvaluation Evaluation)>();
@@ -163,9 +165,10 @@ internal static class WeeklyEarlyResetMonitorTests
             "No cache or live baseline means a silent first read");
         now = now.AddHours(8);
         used = 16.999;
+        reset = now.AddDays(7);
         await monitor.RefreshSourceIfDueAsync(QuotaProvider.Codex);
         check(results[1].Evaluation.Alert is not null && results[1].Observation.PreviousSuccess?.Reading.Windows[0].UsedPercent == 17,
-            "A raw fractional decrease after eight hours is eligible without a reset-time change or old thresholds");
+            "A raw fractional decrease after eight hours with a new seven-day reset is eligible without old thresholds");
         now = now.AddMinutes(10);
         fail = true;
         await monitor.RefreshSourceIfDueAsync(QuotaProvider.Codex);
@@ -180,6 +183,7 @@ internal static class WeeklyEarlyResetMonitorTests
             "The previous successful reading retains its old generation across an intervening failed attempt");
         now = now.AddMinutes(10);
         used = 4;
+        reset = now.AddDays(7);
         await monitor.RefreshSourceIfDueAsync(QuotaProvider.Codex);
         check(results[3].Observation.PreviousSuccess?.Reading.Windows[0].UsedPercent == 5
             && results[3].Observation.PreviousSuccess?.ContinuityId == 2 && results[3].Evaluation.Alert is not null,

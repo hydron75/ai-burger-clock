@@ -22,5 +22,6 @@ internal static class QuotaPendingAlertPolicy
             current.Windows.Any(window => window.Id == change.Id &&
             window.WindowMinutes == change.WindowMinutes && window.UsedPercent < change.PreviousUsedPercent &&
             window.ResetsAtUtc is { } reset && reset > now &&
-            reset - now <= TimeSpan.FromMinutes(change.WindowMinutes)));
+            reset - now <= TimeSpan.FromMinutes(change.WindowMinutes) &&
+            QuotaEarlyResetNotifications.NewWeeklyWindow(change.PreviousResetUtc, reset, alert.CheckedAtUtc)));
 }

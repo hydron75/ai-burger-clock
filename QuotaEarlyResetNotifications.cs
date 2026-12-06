@@ -83,6 +83,10 @@ internal sealed class QuotaEarlyResetNotifications
             { firstFailure ??= "NotBeforeScheduledReset"; continue; }
             if (old.UsedPercent <= window.UsedPercent)
             { firstFailure ??= "UsageNotDecreased"; continue; }
+            // A decrease alone can be gradual draining (Antigravity, 2026-12-06); a reset counts
+            // only when a new seven-day window has just started (user decision: every Provider).
+            if (!NewWeeklyWindow(previousReset, reset, observation.CheckedAtUtc))
+            { firstFailure ??= "ResetNotAdvanced"; continue; }
             changed.Add(new(window.Id, window.Label, 10080, old.UsedPercent, window.UsedPercent,
                 previousReset, reset));
         }
@@ -92,6 +96,13 @@ internal sealed class QuotaEarlyResetNotifications
         recent[observation.Provider] = alert;
         return new(alert, "Alert");
     }
+
+    // The new reset must move later by more than five minutes and lie at least seven days
+    // minus two hours after the receipt (30-minute polling and first-use anchoring slack).
+    internal static bool NewWeeklyWindow(DateTimeOffset previousReset, DateTimeOffset reset,
+        DateTimeOffset checkedAtUtc) =>
+        reset - previousReset > TimeSpan.FromMinutes(5) &&
+        reset - checkedAtUtc >= TimeSpan.FromDays(7) - TimeSpan.FromHours(2);
 
     private static bool SameWindows(IReadOnlyDictionary<string, QuotaWindow> previous,
         IReadOnlyDictionary<string, QuotaWindow> current) => previous.Count == current.Count &&
@@ -134,7 +145,7 @@ internal static class QuotaEarlyResetText
 {
     public const string SettingKey = "QuotaEarlyResetNotificationsEnabled";
     public const string MenuLabel = "한도 조기 초기화 알림";
-    public const string MenuDetail = "기본 꺼짐 · 주간 한도의 직전 성공과 비교해 예정 전 사용량 감소를 확인하면 알림 · 추가 조회 없음";
+    public const string MenuDetail = "기본 꺼짐 · 주간 사용량이 줄고 다음 초기화가 새 7일로 잡히면 알림 · 추가 조회 없음";
     public const string SettingReadFailed = "한도 조기 초기화 알림 설정을 읽지 못했습니다. 알림은 꺼짐으로 유지합니다.";
     public const string SettingSaveFailed = "한도 조기 초기화 알림 설정을 저장하지 못했습니다. 기존 설정을 유지합니다.";
     public const string DeliveryFailed = "한도 조기 초기화 알림을 표시하지 못했습니다. OS 알림 설정을 확인하세요.";

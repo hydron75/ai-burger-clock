@@ -34,16 +34,20 @@ internal static class MacEarlyResetSmoke
         DateTimeOffset newReset = at.AddDays(7).AddMinutes(-1);
 
         // Detection (#82): only the weekly window counts, usage must strictly decrease, and the previous scheduled
-        // reset must be more than 5 minutes away. There is no 20 point drop, no 10% ceiling, no 90 minute gap
-        // limit and no reset-change requirement.
+        // reset must be more than 5 minutes away. There is no 20 point drop, no 10% ceiling and no 90 minute gap
+        // limit. Since 2026-12-06 the reset must also move later by over 5 minutes and start a new seven-day
+        // window (at least 7 days minus 2 hours after the receipt), for every Provider.
         Check(Pair(W("w", 60, oldReset), W("w", 5, newReset)) is { Windows.Count: 1 }, "60% -> 5% with a moved reset must be detected");
         Check(Pair(W("w", 17, oldReset), W("w", 0, newReset), TimeSpan.FromHours(1)) is not null, "17% -> 0% with 4+ days left must be detected");
         Check(Pair(W("w", 60, oldReset), W("w", 10.1, newReset)) is not null, "new usage above 10% must now count");
         Check(Pair(W("w", 17, oldReset), W("w", 16, newReset)) is not null, "a 1 point drop must count (no 20 point rule)");
-        Check(Pair(W("w", 60, oldReset), W("w", 5, oldReset)) is not null, "a decrease with the same reset time must count (no reset-change rule)");
-        Check(Pair(W("w", 60, oldReset), W("w", 5, oldReset.AddSeconds(30))) is not null, "a 30 second reset change no longer matters");
+        Check(Pair(W("w", 60, oldReset), W("w", 5, oldReset)) is null, "a decrease with the same reset time must not count (gradual draining)");
+        Check(Pair(W("w", 60, oldReset), W("w", 5, oldReset.AddHours(1))) is null, "a later reset short of a new seven-day window must not count");
+        Check(Pair(W("w", 60, oldReset), W("w", 5, at.AddDays(7).AddHours(-2))) is not null &&
+              Pair(W("w", 60, oldReset), W("w", 5, at.AddDays(7).AddHours(-2).AddSeconds(-1))) is null, "the new window starts at 7 days minus 2 hours");
         Check(Pair(W("w", 60, oldReset), W("w", 5, newReset), TimeSpan.FromMinutes(91)) is not null &&
-              Pair(W("w", 60, oldReset), W("w", 5, newReset), TimeSpan.FromHours(30)) is not null, "there is no gap limit between two successes");
+              Pair(W("w", 60, oldReset), W("w", 5, T0.AddHours(30).AddDays(7).AddMinutes(-1)), TimeSpan.FromHours(30)) is not null,
+            "there is no gap limit between two successes");
         // Excluded: equal or higher usage (also an unused 0% window with a moving reset), a normal reset, the 5 hour window.
         Check(Pair(W("w", 0, oldReset), W("w", 0, newReset)) is null, "an unused 0% window with a moving reset must not count");
         Check(Pair(W("w", 60, oldReset), W("w", 60, newReset)) is null && Pair(W("w", 60, oldReset), W("w", 61, newReset)) is null,
@@ -71,6 +75,7 @@ internal static class MacEarlyResetSmoke
             }
             Check(Reason(W("w", 60, oldReset), W("w", 5, newReset)) == "Alert", "the reason for an alert is Alert");
             Check(Reason(W("w", 60, oldReset), W("w", 60, newReset)) == "UsageNotDecreased", "equal usage: UsageNotDecreased");
+            Check(Reason(W("w", 60, oldReset), W("w", 5, oldReset)) == "ResetNotAdvanced", "the same reset: ResetNotAdvanced");
             Check(Reason(W("w", 60, at.AddMinutes(5)), W("w", 5, newReset)) == "NotBeforeScheduledReset", "a normal reset: NotBeforeScheduledReset");
             Check(Reason(W("w", 60, oldReset), W("w", 5, newReset, 300)) == "WindowSetChanged", "another length: WindowSetChanged");
             Check(Reason(W("f", 60, T0.AddHours(4), 300), W("f", 5, at.AddHours(5), 300)) == "NoWeeklyWindow", "a 5 hour window: NoWeeklyWindow");
@@ -174,7 +179,7 @@ internal static class MacEarlyResetSmoke
             "the recent early reset must appear in the Provider detail only when given");
         Check(plain.Rows.Count == withRecent.Rows.Count && plain.Rows.Select(r => r.Text).SequenceEqual(withRecent.Rows.Select(r => r.Text)),
             "rows must not change when a recent early reset is attached");
-        return $"early reset engine ({checks} checks: weekly-only decrease detection without 20 point/10%/gap/reset-change rules, equal/normal-reset/5 hour/window-set exclusions, " +
+        return $"early reset engine ({checks} checks: weekly-only decrease with a new seven-day reset, without 20 point/10%/gap rules, equal/normal-reset/5 hour/window-set exclusions, " +
                "fixed decision reasons, cached previous success vs toggle, failure breaks continuity, recovery+early combine into one banner, detail only)";
     }
 

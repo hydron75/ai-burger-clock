@@ -141,7 +141,9 @@ internal static class GrokQuotaTests
         QuotaReading R(double used) => reading with { Windows = [row with { UsedPercent = used }] };
         Check(recovery.Observe(new(QuotaProvider.Xai, 1, now, R(100), 1), true) is null && early.Observe(new(QuotaProvider.Xai, 1, now, R(100), 1), true) is null,
             "first arrival seeds without an alert");
-        var observation = new QuotaObservation(QuotaProvider.Xai, 2, now.AddMinutes(1), R(20), 1);
+        // An early reset also starts a new seven-day window (2026-12-06 rule).
+        var observation = new QuotaObservation(QuotaProvider.Xai, 2, now.AddMinutes(1),
+            reading with { Windows = [row with { UsedPercent = 20, ResetsAtUtc = now.AddMinutes(1).AddDays(7) }] }, 1);
         var recovered = recovery.Observe(observation, true);
         var resetAlert = early.Observe(observation, true);
         Check(recovered is not null && resetAlert is not null && QuotaNotificationText.Combine(recovered, resetAlert) is { Provider: QuotaProvider.Xai },
