@@ -1,8 +1,12 @@
-# AI Burger Clock · macOS preview 0.15.2
+# AI Burger Clock · macOS preview 0.15.3
 
 Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../docs/archive/MACOS_PORT_1-96.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../docs/archive/MACOS_PORT_1-96.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../docs/archive/MACOS_PORT_1-96.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../docs/archive/MACOS_PORT_1-96.md#21-012-실제-mac-release-빌드-성공), [native 검사](../docs/archive/MACOS_PORT_1-96.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../docs/archive/MACOS_PORT_1-96.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
+
+## 0.15.3: 주간 조기 초기화 알림 반복 수정
+
+공통 원본 변경(PR #268)을 싣는 버전입니다. 모든 Provider의 주간 조기 초기화 알림은 사용률이 줄고, 다음 주간 초기화 시각이 직전보다 5분 넘게 뒤이며 조회 시각에서 7일 − 2시간 이상 떨어진 새 주간 창일 때만 납니다. 초기화 시각이 그대로인 채 사용률만 줄면 `ResetNotAdvanced`로 제외합니다. 메뉴 설명 문구도 새 조건에 맞췄습니다. 기록: [QUOTA_EARLY_RESET_NOTIFICATIONS](../QUOTA_EARLY_RESET_NOTIFICATIONS.md)
 
 ## 0.15.2: Antigravity 한도 조기 초기화·회복 알림
 
