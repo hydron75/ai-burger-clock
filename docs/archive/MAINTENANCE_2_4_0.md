@@ -72,14 +72,14 @@ Provider별 비클릭 박스, 상태↔한도 전환, 창 크기 **374×518 logi
 - 합성 Gemini 10초 지연은 **10.02~10.04초**, UI heartbeat **48~49회**, 트레이·상태 카운트다운 각각 **11~12종**이다. 조회 대기 중 메뉴 열기·창 숨김/재열기·다른 Provider 독립 완료·중복 조회 없음이 통과했다. 실제 agy의 장기 동작 보장은 아니다.
 - BalloonTipShown은 매회 **17회**다. native 이벤트 관측이지 실제 화면의 모든 배너 노출 확인은 아니다.
 - 첫 회의 PNG를 직접 열어 사용률 막대, 간략 리셋, Gemini 범위, 한도 내부 스크롤, 흰색 줄바꿈 상세를 확인했다. 자동 시작 ‘다른 경로’는 bin 후보와 등록된 dist 경로가 다른 표시이며 등록을 변경한 결과가 아니다.
-- 이번 준비에서는 2.3.0 대비 전체 픽셀 비교를 다시 실행하지 않았다. #45의 비한도 PNG 8개 동일·의도한 한도 화면 변경은 [기존 전후 검증](QUOTA_USAGE_UI.md#화면-비교)과 구분한다. 이후 변경은 버전·문서이며 새로운 UI 변경을 더하지 않는다.
+- 이번 준비에서는 2.3.0 대비 전체 픽셀 비교를 다시 실행하지 않았다. #45의 비한도 PNG 8개 동일·의도한 한도 화면 변경은 [기존 전후 검증](../../QUOTA_USAGE_UI.md#화면-비교)과 구분한다. 이후 변경은 버전·문서이며 새로운 UI 변경을 더하지 않는다.
 - 기존 원인 미확정 smoke 관찰과 SmokeDiagnostics의 `DIAG:` 기록을 계속 남긴다. 이번 실패 0/5회가 초기 오류의 원인 확정·해결 보장은 아니다. stderr의 정상 진단 출력도 보존하며 오류 파일이 비었다고 적지 않는다.
 
-![사용량 막대와 간략 리셋 — 합성 데이터](docs/reviews/windows-release-2.4.0-20261010/account-quotas-two-providers.png)
+![사용량 막대와 간략 리셋 — 합성 데이터](../reviews/windows-release-2.4.0-20261010/account-quotas-two-providers.png)
 
-![Gemini 사용량 박스와 내부 스크롤 — 합성 데이터](docs/reviews/windows-release-2.4.0-20261010/account-quotas-gemini.png)
+![Gemini 사용량 박스와 내부 스크롤 — 합성 데이터](../reviews/windows-release-2.4.0-20261010/account-quotas-gemini.png)
 
-![Provider별 흰색 고정 폭 상세 — 합성 데이터](docs/reviews/windows-release-2.4.0-20261010/quota-tooltip-claude.png)
+![Provider별 흰색 고정 폭 상세 — 합성 데이터](../reviews/windows-release-2.4.0-20261010/quota-tooltip-claude.png)
 
 로컬 증거: ignored `artifacts/release-2.4.0-preparation-20261010/`의 build.txt, self-test.txt·self-test-errors.txt, dist-2.3.0-self-test.txt·errors, smoke/run-01~run-05의 smoke.txt·smoke-errors.txt·PNG, smoke/results.csv. 공개 저장소에는 위 합성 PNG만 넣고 원본 로그·개인 DB·계정 화면은 올리지 않는다.
 

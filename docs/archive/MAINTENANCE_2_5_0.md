@@ -20,7 +20,7 @@ Version **2.5.0**, AssemblyVersion·FileVersion **2.5.0.0**이다. 같은 막대
 | 색·배치 | 합성색으로 연한 면 1.5:1 자체 목표·경계선 3:1 목표. 고대비 시스템색/경계선 fallback. 기존 높이·행 수·Provider 박스·한도↔상태 전환 유지 |
 | #51 BACKLOG | 양쪽 성능 측정과 최적화 후보를 문서에만 기록. 성능 최적화·근무 시간표 가중치·요금제/CLI 경로·한도 회복 알림·7b/7c는 이번에 구현하지 않음 |
 
-2.4.1 EXE 소스 `0d69a64` 이후 `8b2845a`는 이전 배포 결과 기록이고 #50은 Mac csproj·Mac README·MACOS_PORT만 바뀌었다. 이 둘을 Windows 신규 기능으로 세지 않는다. #52의 계산·문구·검사·합성 전후 화면은 [구현 기록](QUOTA_TIME_OVERLAY.md)에 있다.
+2.4.1 EXE 소스 `0d69a64` 이후 `8b2845a`는 이전 배포 결과 기록이고 #50은 Mac csproj·Mac README·MACOS_PORT만 바뀌었다. 이 둘을 Windows 신규 기능으로 세지 않는다. #52의 계산·문구·검사·합성 전후 화면은 [구현 기록](../../QUOTA_TIME_OVERLAY.md)에 있다.
 
 #52는 [Mac 최신 HEAD 78e6666 확인](https://github.com/hydron75/ai-burger-clock/pull/52#issuecomment-6187337048)에서 SDK 10.0.401 / Xcode 27.0, 공통 **251,519건**, 빌드 경고 0·오류 0, native smoke **종료 코드 0**, 선택 필드 호환성·380×821pt 팝오버 유지를 확인한 뒤 병합됐다. Mac 시간층·VoiceOver 연결은 별도 후속이다. 이 결과를 이번 Windows 환경에서 새로 실행한 Mac 검사로 적지 않는다.
 
@@ -77,11 +77,11 @@ Version **2.5.0**, AssemblyVersion·FileVersion **2.5.0.0**이다. 같은 막대
 - 첫 회의 한도/Provider 상세 PNG를 직접 열어 연한 시간층·최상단 경계선·비교 문구·고정 폭 줄바꿈을 확인했다. 상태 창 PNG **774×1209**, 클라이언트 **748×1138** 픽셀과 기존 한도 값 행/막대 수를 유지한다. 2.4.1과의 의도한 내부 표시 차이는 #52 구현 기록에서 별도로 설명한다.
 - 원인 미확정인 초기 뜻밖의 한도 모드 관찰과 SmokeDiagnostics는 유지한다. 이번 0/5회가 초기 원인을 확정하거나 모든 간헐 실패를 해결했다는 보장은 아니다. stderr에는 정상 DIAG도 있어 파일이 비었다고 적지 않는다.
 
-![조회 당시 시간층·경계선 — 합성 데이터](docs/reviews/windows-release-2.5.0-20261015/account-quotas-two-providers.png)
+![조회 당시 시간층·경계선 — 합성 데이터](../reviews/windows-release-2.5.0-20261015/account-quotas-two-providers.png)
 
-![Gemini 모델 그룹의 같은 시간 비교 — 합성 데이터](docs/reviews/windows-release-2.5.0-20261015/account-quotas-gemini.png)
+![Gemini 모델 그룹의 같은 시간 비교 — 합성 데이터](../reviews/windows-release-2.5.0-20261015/account-quotas-gemini.png)
 
-![기준 나이와 균등 사용 차이 — 합성 데이터](docs/reviews/windows-release-2.5.0-20261015/quota-tooltip-chatgpt.png)
+![기준 나이와 균등 사용 차이 — 합성 데이터](../reviews/windows-release-2.5.0-20261015/quota-tooltip-chatgpt.png)
 
 ## 실제 계정 화면 확인
 

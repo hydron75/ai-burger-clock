@@ -22,7 +22,7 @@ Version **2.4.1**, AssemblyVersion·FileVersion **2.4.1.0**이다. Windows 11 x6
 | 저장 | SQLite schema 2와 기존 기록 유지. 공식 상태 보조 진단을 Provider별 최대 8KiB의 `AppMetadata` JSON 한 건으로 추가. 캐시 시각과 맞는 유효한 진단만 읽음 |
 | Windows 배치 | 상태 카드의 확인 시각 한 줄로 창 높이 **518→569 DIP(+51)**, 폭 **374 DIP**. 한도↔상태 전환과 Provider별 한도 박스·막대·상세 동작 유지 |
 
-공개 구성 요소 관련 목록·출처·판정 기준은 [PROVIDER_SOURCES](PROVIDER_SOURCES.md)에 있다. **Atom/RSS 대조·공개 위젯·HTML scraping·비공개 endpoint는 추가하지 않았다.** 계정 한도 CLI·조회 정책·시간표·공휴일·트레이 알림 규칙·기록·통계·자동 시작은 이번에 추가 변경하지 않는다.
+공개 구성 요소 관련 목록·출처·판정 기준은 [PROVIDER_SOURCES](../../PROVIDER_SOURCES.md)에 있다. **Atom/RSS 대조·공개 위젯·HTML scraping·비공개 endpoint는 추가하지 않았다.** 계정 한도 CLI·조회 정책·시간표·공휴일·트레이 알림 규칙·기록·통계·자동 시작은 이번에 추가 변경하지 않는다.
 
 #48의 공통 C#는 Windows 및 [Mac 최종 확인](https://github.com/hydron75/ai-burger-clock/pull/48#issuecomment-6095764419)을 거쳐 병합됐다. Mac은 HEAD `8c141c6`에서 SDK 10.0.401 / Xcode 27.0, 공통 251,240건, 빌드 경고 0·오류 0, native smoke 종료 코드 0을 기록했다. #49와 이번 배포 기록의 범위는 **Windows만 변경 + 기록 문서**이며 공통 원본 27개·Mac/·MACOS_PORT.md·Mac 버전·AGENTS.md는 고치지 않았다. 위 Mac 결과는 이번 Windows 배포에서 새로 실행한 검사로 세지 않는다.
 
@@ -78,11 +78,11 @@ Version **2.4.1**, AssemblyVersion·FileVersion **2.4.1.0**이다. Windows 11 x6
 - 첫 회 PNG **20개 모두 #48 최신 Windows 검증 PNG와 SHA-256이 동일**하다. 정상 상태·범위 미확인 CHECK·한도 막대 이미지를 직접 열어 확인했다. 2.4.0과의 전체 이미지 비교를 이번에 새로 수행한 것은 아니며 창 높이·확인 시각 변화는 #48의 의도한 변경이다.
 - 초기 뜻밖의 한도 모드의 원인은 여전히 미확정이며 SmokeDiagnostics와 BACKLOG 관찰을 유지한다. 이번 실패 0/5회가 초기 원인 확정·해결 보장은 아니다. stderr에는 정상 `DIAG:`도 남으므로 오류 파일이 비었다고 적지 않는다.
 
-![정상 상태 카드의 마지막 확인 — 합성 데이터](docs/reviews/windows-release-2.4.1-20261010/full-throttle.png)
+![정상 상태 카드의 마지막 확인 — 합성 데이터](../reviews/windows-release-2.4.1-20261010/full-throttle.png)
 
-![응답 수신 성공·범위 미확인 CHECK — 합성 데이터](docs/reviews/windows-release-2.4.1-20261010/provider-unscoped.png)
+![응답 수신 성공·범위 미확인 CHECK — 합성 데이터](../reviews/windows-release-2.4.1-20261010/provider-unscoped.png)
 
-![기존 사용량 막대와 Provider별 박스 — 합성 데이터](docs/reviews/windows-release-2.4.1-20261010/account-quotas-two-providers.png)
+![기존 사용량 막대와 Provider별 박스 — 합성 데이터](../reviews/windows-release-2.4.1-20261010/account-quotas-two-providers.png)
 
 ## 배포 준비: 실제 공개 상태 조회
 

@@ -15,7 +15,7 @@
 
 - Windows Release 및 최종 Portable publish 경고 0·오류 0, .NET SDK 10.0.404. 새 단일 EXE의 self-test는 292,779건·종료 코드 0입니다. 공용 291,593건, Windows Gemini 29건, 모바일 송신 226건을 포함하며 기존 symlink fixture 1건은 SKIP입니다.
 - 후보 폴더에는 EXE 한 개가 들어 있습니다. 단일 EXE에서 x64 `WebView2Loader.dll` 194,912바이트가 추출되어 로딩되는 것을 확인했습니다. 설치된 Runtime으로 WebView를 만드는 검사는 사용자 수동 확인에 해당합니다.
-- 고정 `after` 슬롯의 최종 smoke는 **1,207건·PNG 75개·종료 코드 0**입니다. 트레이 툴팁, 트레이와 상태 창의 Gemini 갱신 각각 1회, 절전 복귀와 네트워크 스케줄러의 갱신 콜백 각각 0회를 확인했습니다. 꺼짐·로그인 필요·정상·형식 변경·로드 실패의 한도 박스, 상세, 메뉴 합성 PNG 15개를 포함합니다. [검사 구현](WindowsGeminiWebUiChecks.cs)
+- 고정 `after` 슬롯의 최종 smoke는 **1,207건·PNG 75개·종료 코드 0**입니다. 트레이 툴팁, 트레이와 상태 창의 Gemini 갱신 각각 1회, 절전 복귀와 네트워크 스케줄러의 갱신 콜백 각각 0회를 확인했습니다. 꺼짐·로그인 필요·정상·형식 변경·로드 실패의 한도 박스, 상세, 메뉴 합성 PNG 15개를 포함합니다. [검사 구현](../../WindowsGeminiWebUiChecks.cs)
 - 트레이 수정 후 첫 smoke(`b5c6112`)에서 트레이·복귀·네트워크 검사는 통과했습니다. 메뉴를 닫고 상태 창 버튼을 누르는 단계에서 `Click`이 발생하지 않아 시간 초과가 나고 1,194건과 PNG 72개에서 중단했습니다. 검사에서 창을 다시 열고 `Click` 전달을 확인한 뒤 최종 후보를 검증했습니다. 결과는 `artifacts/r295m/windows-tests/after/20261121-180149-391-e310bd/`와 `artifacts/r295m/windows-tests/after/20261121-180526-456-b7df83/`에 보존했습니다.
 - 대체된 `b74879d` 후보의 이전 smoke는 긴 PNG 경로에서 GDI+ 오류로 중단된 뒤 경로를 줄여 1,203건 통과했습니다. 기록은 `artifacts/r295-gemini-web/windows-tests/after/20261121-174106-536-6f2375/`와 `artifacts/r295/windows-tests/after/20261121-174211-112-6b368d/`에 보존했습니다.
 - DOM 합성 검사는 다른 호스트를 거쳐 돌아오는 경우, 다른 호스트에 머물러 로그인 필요가 되는 경우, 빈 영역과 첫 구간을 지나 두 구간이 나타나는 경우를 포함합니다.
@@ -46,7 +46,7 @@
 
 후보 `artifacts/release-2.9.5-preparation-20261121-tray-refresh/candidate/AI Burger Clock.exe`. 이전 신원은 2.9.4의 `candidate.json`을 사용합니다. 이전 2.9.5 후보 `b74879d`의 EXE와 receipt는 보존하며, `deployment-receipt.run/retired.json`에 대체 사실을 기록했습니다. 이전 receipt를 사용하면 배포 스크립트가 Receipt 단계에서 `ReceiptAlreadyUsed`로 멈춥니다.
 
-EXE 소스 커밋 이후에는 이 검증 기록만 추가합니다. 새 receipt와 사전 확인 스크립트의 경로는 `artifacts/release-2.9.5-preparation-20261121-tray-refresh/`입니다. MSI PowerShell 7로 `C:\Windows\System32`에서 실행한 준비 검증에서 이전·후보 커밋 모두 읽혔습니다. 사용자 외부 PowerShell에서 다음 순서로 확인합니다. [Windows 배포 절차](WINDOWS_DEPLOYMENT.md)
+EXE 소스 커밋 이후에는 이 검증 기록만 추가합니다. 새 receipt와 사전 확인 스크립트의 경로는 `artifacts/release-2.9.5-preparation-20261121-tray-refresh/`입니다. MSI PowerShell 7로 `C:\Windows\System32`에서 실행한 준비 검증에서 이전·후보 커밋 모두 읽혔습니다. 사용자 외부 PowerShell에서 다음 순서로 확인합니다. [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md)
 
 1. `Read-DeploymentSourceCommits.ps1`에서 `Succeeded=true`, 이전·후보 각각 `GitExitCode=0`과 `Readable=true`를 확인합니다.
 2. 운영 앱을 트레이에서 정상 종료한 뒤, 같은 폴더의 `deployment-receipt.json`을 인자로 `deploy-windows.ps1`을 실행합니다.

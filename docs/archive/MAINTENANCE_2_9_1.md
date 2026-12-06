@@ -93,9 +93,9 @@ SHA-256은 **`1A90FD80631F6E2D0F541B73CD1A2AC956291D98510596CEFC24831625E85986`*
 ## 2.9.0 이후 포함 변경
 
 - **#128:** xAI 상태 카드의 사용량 링크와 공통 주소/전용 핸들러 제거. `status.x.ai`로 가는 공식 상태 카드 클릭, 네 카드의 크기·간격과 한도 조회는 유지합니다. Mac 전환은 종속 #129에 포함됐습니다.
-- **#130:** 네 Provider의 한도 상세 제목·범위·리셋·시간 비교·조회 상태/주기와 상태 상세 조작·현재 판정·대상·조회·사건·출처를 같은 틀로 맞춥니다. Windows는 같은 320 DIP 팝업·공백 우선 줄바꿈을 사용하고, 긴 본문을 작업 영역 안에서 스크롤합니다. 처음 긴 상세를 열 때 native scrollbar 폭으로 다시 측정해 마지막 문장이 잘리던 문제도 고쳤습니다. 문구의 의미·판정·조회·알림과 상태 카드 클릭/우클릭은 유지합니다. Mac 전환/높이 제한은 #131·#133에 포함됐습니다. [한도 상세](QUOTA_PROVIDER_DETAILS.md) · [상태 상세](STATUS_PROVIDER_DETAILS.md) · [넘침 재현·보정](DETAIL_OVERFLOW_VALIDATION.md).
-- **#134:** Windows·Mac·Shared.Tests의 Microsoft.Data.Sqlite를 10.0.14로 맞췄습니다. 기본 SQLitePCLRaw 2.1.13을 사용하며 직접 지정하지 않습니다. 실제 엔진은 **3.53.3**입니다. 기존 DB 복사본 읽기·쓰기·온라인 백업·WAL 회귀와 단일 EXE native 로딩의 선행 검증은 [패키지 기록](SQLITE_PACKAGE_UPDATE.md)에 보존합니다. DB schema와 사용자 DB는 이번 준비에서 바꾸지 않습니다.
-- **#135:** receipt가 없으면 `UnexpectedFailure` 대신 **`ReceiptNotFound`**로 첫 단계에서 중단합니다. 나머지 안전 검사·백업·교체·EXE만 복원하는 동작은 그대로입니다. 합성 before/after 각 36개 시나리오·208개 검사는 해당 PR의 선행 결과이며 이번 버전 PR에서 스크립트 수정/재실행은 하지 않았습니다. [배포 계약](WINDOWS_DEPLOYMENT.md#receipt-파일-누락의-실패-코드-2026-11-09-draft).
+- **#130:** 네 Provider의 한도 상세 제목·범위·리셋·시간 비교·조회 상태/주기와 상태 상세 조작·현재 판정·대상·조회·사건·출처를 같은 틀로 맞춥니다. Windows는 같은 320 DIP 팝업·공백 우선 줄바꿈을 사용하고, 긴 본문을 작업 영역 안에서 스크롤합니다. 처음 긴 상세를 열 때 native scrollbar 폭으로 다시 측정해 마지막 문장이 잘리던 문제도 고쳤습니다. 문구의 의미·판정·조회·알림과 상태 카드 클릭/우클릭은 유지합니다. Mac 전환/높이 제한은 #131·#133에 포함됐습니다. [한도 상세](../../QUOTA_PROVIDER_DETAILS.md) · [상태 상세](../../STATUS_PROVIDER_DETAILS.md) · [넘침 재현·보정](../../DETAIL_OVERFLOW_VALIDATION.md).
+- **#134:** Windows·Mac·Shared.Tests의 Microsoft.Data.Sqlite를 10.0.14로 맞췄습니다. 기본 SQLitePCLRaw 2.1.13을 사용하며 직접 지정하지 않습니다. 실제 엔진은 **3.53.3**입니다. 기존 DB 복사본 읽기·쓰기·온라인 백업·WAL 회귀와 단일 EXE native 로딩의 선행 검증은 [패키지 기록](../../SQLITE_PACKAGE_UPDATE.md)에 보존합니다. DB schema와 사용자 DB는 이번 준비에서 바꾸지 않습니다.
+- **#135:** receipt가 없으면 `UnexpectedFailure` 대신 **`ReceiptNotFound`**로 첫 단계에서 중단합니다. 나머지 안전 검사·백업·교체·EXE만 복원하는 동작은 그대로입니다. 합성 before/after 각 36개 시나리오·208개 검사는 해당 PR의 선행 결과이며 이번 버전 PR에서 스크립트 수정/재실행은 하지 않았습니다. [배포 계약](../../WINDOWS_DEPLOYMENT.md#receipt-파일-누락의-실패-코드-2026-11-09-draft).
 - **#136:** Mac smoke에서 상태 항목의 화면이 가려지면 여유 화면을 선택합니다. Windows 동작 변화는 없으며 이 버전 PR에서 Mac 파일·Mac 버전·Mac 빌드는 변경하지 않습니다.
 
 ## 후보·검사

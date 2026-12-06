@@ -48,7 +48,7 @@ PR의 main 대비 변경은 Windows 버전 필드와 문서 5개 파일뿐입니
 
 ## 2.9.1 이후 포함 변경
 
-- **#145:** xAI 호환 JSON 필수 11개 중 `bugbot` 대신 `2x2chyqwmkzl`(Review Agents, Cursor)을 요구합니다. RSS의 `bugbot`·`review-agents` 대응과 필수 항목 누락 CHECK를 유지하며 Agent SDK는 추가하지 않습니다. 출처·조회·한도·알림 조건은 같습니다. [목록·변경 이력](XAI_STATUS.md).
+- **#145:** xAI 호환 JSON 필수 11개 중 `bugbot` 대신 `2x2chyqwmkzl`(Review Agents, Cursor)을 요구합니다. RSS의 `bugbot`·`review-agents` 대응과 필수 항목 누락 CHECK를 유지하며 Agent SDK는 추가하지 않습니다. 출처·조회·한도·알림 조건은 같습니다. [목록·변경 이력](../../XAI_STATUS.md).
 - 세 호환 JSON의 sunset 2027-01-31과 대체 경로/전환 방향을 12월 중순까지 정할 후속 항목을 BACKLOG에 유지합니다. 이번 버전에서 API 전환은 하지 않습니다.
 
 ## 사이트 선행 배포

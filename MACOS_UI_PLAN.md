@@ -412,11 +412,11 @@ internal sealed class StatusTicker
    - 값이 있는 줄의 문구·순서는 바뀌지 않고, 표시할 값의 공백도 다듬지 않습니다.
    - 주의: `ProviderStatus` 생성자 인자 순서는 `RelevantComponent, IncidentId, IncidentTitle, Source`입니다(사건 ID가 사건 제목보다 앞). 검사 fixture를 읽을 때 두 값을 바꿔 읽지 않도록 합니다.
 
-15. 한도 사용량 막대(2026-10-10, #45 후속, Mac 0.4.0): Mac 팝오버의 한도 구간은 공통 제목(`QuotaPanelModel.AccessibleName`)을 쓰고, 값이 있는 행마다 읽기 전용 막대를 둡니다. 막대 색은 Windows와 같은 Provider 대표색이며 라이트·다크 모두 패널 배경 대비 3:1 이상입니다. 이전·경과 값은 회색 톤입니다. 상세 Tooltip은 `QuotaSectionText.Detail` 하나를 Provider 박스 전체에 연결합니다. 결정 9(정렬)·10(한도 항상 표시)은 그대로입니다. 근거와 검증은 [MACOS_PORT 42절](MACOS_PORT.md#42-040-한도-사용량-막대)에 있습니다.
+15. 한도 사용량 막대(2026-10-10, #45 후속, Mac 0.4.0): Mac 팝오버의 한도 구간은 공통 제목(`QuotaPanelModel.AccessibleName`)을 쓰고, 값이 있는 행마다 읽기 전용 막대를 둡니다. 막대 색은 Windows와 같은 Provider 대표색이며 라이트·다크 모두 패널 배경 대비 3:1 이상입니다. 이전·경과 값은 회색 톤입니다. 상세 Tooltip은 `QuotaSectionText.Detail` 하나를 Provider 박스 전체에 연결합니다. 결정 9(정렬)·10(한도 항상 표시)은 그대로입니다. 근거와 검증은 [MACOS_PORT 42절](docs/archive/MACOS_PORT_1-96.md#42-040-한도-사용량-막대)에 있습니다.
 
-16. 한도 막대의 시간 비교(2026-10-15, #52 후속, Mac 0.5.0): Mac 막대는 공통 `QuotaLine.ElapsedPercent`로 `바탕 → 시간 층 → 사용 층 → 1pt 경계선`을 겹쳐 그립니다. 비교가 없거나 Muted인 행은 지금 모양을 유지합니다. 색은 라이트·다크 각각 패널 배경에서 계산해 시간 층 1.5:1, 경계선 3:1을 만족하고, VoiceOver는 행 문구 뒤에 공통 `ComparisonText`를 붙여 읽습니다. 결정 9·10과 팝오버 높이는 그대로입니다. 기록은 [MACOS_PORT 44절](MACOS_PORT.md#44-050-한도-막대의-시간-층경계선과-voiceover-비교-문구)입니다.
+16. 한도 막대의 시간 비교(2026-10-15, #52 후속, Mac 0.5.0): Mac 막대는 공통 `QuotaLine.ElapsedPercent`로 `바탕 → 시간 층 → 사용 층 → 1pt 경계선`을 겹쳐 그립니다. 비교가 없거나 Muted인 행은 지금 모양을 유지합니다. 색은 라이트·다크 각각 패널 배경에서 계산해 시간 층 1.5:1, 경계선 3:1을 만족하고, VoiceOver는 행 문구 뒤에 공통 `ComparisonText`를 붙여 읽습니다. 결정 9·10과 팝오버 높이는 그대로입니다. 기록은 [MACOS_PORT 44절](docs/archive/MACOS_PORT_1-96.md#44-050-한도-막대의-시간-층경계선과-voiceover-비교-문구)입니다.
 
-17. 다크 모드 Gemini 막대 색(2026-10-15, Mac 0.5.1): 시간 층은 트랙과 1.5:1을 만족하는 최소 농도라 농도만으로는 사용 층과의 구분을 더 키울 수 없다. 다크 모드의 Gemini 사용 색만 `#5091F7`로 올려 ChatGPT·Claude와 같은 휘도 단계(시간 층↔사용 층 2.2:1 이상)로 맞춘다. 라이트 모드·공통 규칙·Windows는 그대로다. 근거는 [MACOS_PORT 45절](MACOS_PORT.md#45-051-다크-모드-gemini-막대-색)이다.
+17. 다크 모드 Gemini 막대 색(2026-10-15, Mac 0.5.1): 시간 층은 트랙과 1.5:1을 만족하는 최소 농도라 농도만으로는 사용 층과의 구분을 더 키울 수 없다. 다크 모드의 Gemini 사용 색만 `#5091F7`로 올려 ChatGPT·Claude와 같은 휘도 단계(시간 층↔사용 층 2.2:1 이상)로 맞춘다. 라이트 모드·공통 규칙·Windows는 그대로다. 근거는 [MACOS_PORT 45절](docs/archive/MACOS_PORT_1-96.md#45-051-다크-모드-gemini-막대-색)이다.
 
 ## 6) 진행 방법 (Mac 새 로컬 챗)
 - Mac에서 저장소 폴더를 열고 `git switch main && git pull`로 최신 main을 받습니다. 기존 Mac 로컬 챗은 없으므로 새 Claude Code 챗을 엽니다.

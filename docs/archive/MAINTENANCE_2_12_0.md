@@ -46,7 +46,7 @@
 | `source-candidate.zip` | `E4BDE88BF092A56C5BA8267E2D553A4F3823578BEF1F0FCC2569E01F56B9E7CE` |
 | `deployed.exe` | `71D2E188B058D8173201BCBB76E011C93B215D3B45703BEDA7F330C61834CC75` |
 
-복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 버전·해시를 대조한 뒤 아래 운영 경로의 EXE를 교체합니다. 교체 후 `2.11.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 버전·해시를 대조한 뒤 아래 운영 경로의 EXE를 교체합니다. 교체 후 `2.11.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

@@ -19,4 +19,4 @@ Windows 버전 작업은 다음 방식으로 기록합니다. 최근 예: [MAINT
 4. **CODE_GUIDE 갱신:** 상단의 “N.N.N 기준” 표기와 소스 파일 지도(파일 수 포함)를 맞춥니다.
 5. **BACKLOG 갱신:** 반영한 항목의 상태를 “N.N.N에 반영”으로 바꾸고 기록 문서를 가리킵니다. 보류한 항목은 이유와 함께 남깁니다.
 
-2.1.0까지의 기록은 Git 도입 전이라 백업 ZIP(`../backups/…`)만으로 기준점을 남겼습니다. 2.1.1부터는 위와 같이 Git 커밋을 기준점으로 적고 로컬 백업을 함께 남깁니다. 예: [RELIABILITY_FIX.md](RELIABILITY_FIX.md)(2.1.1), [MAINTENANCE_2_1_2.md](MAINTENANCE_2_1_2.md)(2.1.2)의 “Git 기준점과 백업” 절.
+2.1.0까지의 기록은 Git 도입 전이라 백업 ZIP(`../backups/…`)만으로 기준점을 남겼습니다. 2.1.1부터는 위와 같이 Git 커밋을 기준점으로 적고 로컬 백업을 함께 남깁니다. 예: [RELIABILITY_FIX.md](RELIABILITY_FIX.md)(2.1.1), [MAINTENANCE_2_1_2.md](docs/archive/MAINTENANCE_2_1_2.md)(2.1.2)의 “Git 기준점과 백업” 절.

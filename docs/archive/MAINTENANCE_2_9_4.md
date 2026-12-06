@@ -16,7 +16,7 @@ PR 생성 중 main에 #158이 병합되어 `3ec83eb29808d4c8dac89cdb64e06d78fa50
 
 - #155: Windows 화면 검사의 독립 합성 host·DPI/레이아웃 완료·부모 범위 hit-test·실패 순간 진단. 다른 앱 제목/본문은 기록하지 않는다.
 - #156/#157: agy 실행·버전·프로토콜·후보 탐색과 미사용 Gemini 파서를 제거한다. 시작/예약/Refresh/복귀/네트워크 조회를 차단하고 Gemini 한도는 안내만 표시한다. 짧은 4줄 상세, 기존 cache 보존·사용 안 함, 회복/조기 초기화 차단, enum/송신 v2 Provider 4개 유지와 Gemini none/null/null/[]를 포함한다. 공식 Gemini 상태 카드/장애 알림은 유지한다.
-- 정책 근거와 당시 검증은 [Gemini 기록](GEMINI_ANTIGRAVITY_QUOTAS.md), 검사 계약은 [화면 검사 기록](WINDOWS_SMOKE_DIAGNOSTICS.md)을 따른다.
+- 정책 근거와 당시 검증은 [Gemini 기록](../../GEMINI_ANTIGRAVITY_QUOTAS.md), 검사 계약은 [화면 검사 기록](../../WINDOWS_SMOKE_DIAGNOSTICS.md)을 따른다.
 
 ## 사이트 선행 배포
 
