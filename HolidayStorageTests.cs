@@ -164,10 +164,15 @@ internal static class HolidayStorageTests
         Check(!UsageStore.LatchesSchemaFailure(new InvalidOperationException()), "future-schema rejection stays retryable without backup");
 
         // A real rollback-journal exclusive lock makes the schema read fail;
-        // no migration or backup has begun. Keep the normal five-second timeout
-        // rather than adding a product-only injection seam for this regression.
+        // no migration or backup has begun. A one-second busy timeout keeps the
+        // regression fast; the app keeps the default five seconds.
         string busyPath = Path.Combine(directory, "busy-current-schema.db");
-        UsageStore busyStore = new(busyPath);
+        Check(new UsageStore(busyPath).BusyTimeoutSeconds == 5, "store keeps the default five-second busy timeout");
+        bool zeroTimeoutRejected = false;
+        try { _ = new UsageStore(busyPath) { BusyTimeoutSeconds = 0 }; }
+        catch (ArgumentOutOfRangeException) { zeroTimeoutRejected = true; }
+        Check(zeroTimeoutRejected, "busy timeout rejects zero (unbounded wait)");
+        UsageStore busyStore = new(busyPath) { BusyTimeoutSeconds = 1 };
         await busyStore.InitializeAsync();
         await busyStore.SetHolidayAdjustmentAsync(false);
         using (SqliteConnection blocker = Open(busyPath))

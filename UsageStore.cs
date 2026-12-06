@@ -21,6 +21,16 @@ internal sealed partial class UsageStore(string? databasePath = null)
     private Exception? schemaInitializationFailure;
     public string DatabasePath { get; } = databasePath ?? Path.Combine(AppPaths.DataDirectory, "burgerclock.db");
 
+    // SQLite busy timeout for operation connections. Tests shorten it to keep
+    // lock regressions fast; the app always uses the default. 0 would mean
+    // "wait forever" in Microsoft.Data.Sqlite, so at least one second is required.
+    internal int BusyTimeoutSeconds
+    {
+        get => busyTimeoutSeconds;
+        init => busyTimeoutSeconds = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+    private readonly int busyTimeoutSeconds = 5;
+
     public Task InitializeAsync(CancellationToken cancellationToken = default) =>
         ExecuteAsync(_ => true, cancellationToken);
 
@@ -624,7 +634,7 @@ internal sealed partial class UsageStore(string? databasePath = null)
                 using SqliteConnection connection = new(new SqliteConnectionStringBuilder
                 {
                     DataSource = DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate,
-                    Pooling = false, DefaultTimeout = 5
+                    Pooling = false, DefaultTimeout = busyTimeoutSeconds
                 }.ToString());
                 connection.Open();
                 // A transient read error is not a failed migration. Read the
