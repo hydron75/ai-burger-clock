@@ -890,3 +890,48 @@ smoke는 이 작업에서 두 번 실행했다(커밋 전 1회, 커밋 `512495a`
 
 ### 수행하지 않은 검증 (0.15.2 배포)
 배포 번들의 native smoke(임시 사본에서 1회만 실행), 팝오버 Antigravity 상세 화면의 사용자 확인, 실제 Antigravity 조기 초기화·회복 알림 발생, 장시간 주기 조회 관찰, 0.15.1로 되돌리기.
+
+## 117. 0.15.3 배포 (main `8ce214b`)
+
+2026-12-07. 메인 배포 지시(다른 Claude Code 세션이 전달, 사용자가 이 세션에서 "smoke 후 배포"를 선택)에 따라 Claude Code가 Mac 0.15.2 / build 47을 **0.15.3 / build 48**로 교체했다. 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST다. 실제 계정 값은 출력하거나 기록하지 않았다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main | `8ce214b1985be09bd8d202cb00e2825a4c378990`(PR #269 Windows 2.16.4·Mac 0.15.3 버전 병합) |
+| 기능 변경 | PR #268 주간 조기 초기화 알림 반복 수정(모든 Provider: 사용률 감소 + 다음 주간 초기화가 새 7일일 때만 알림, 사유 `ResetNotAdvanced`) |
+
+- 116절의 `741257c` 이후 main에는 저장소 점검 도구(`tools/`)와 문서 정리 등 다른 PR도 함께 들어 있다. Mac 앱 번들에 실리는 변경은 위 기능 변경과 버전 필드다.
+
+### 임시 사본 확인 (배포 전)
+| 항목 | 결과 |
+|---|---|
+| 위치 | 세션 임시 폴더의 `git worktree`(커밋 `8ce214b`), 옵션 없는 `bash Mac/build.sh` |
+| 빌드 | 종료 코드 0. Shared.Tests 292,309 PASS, 경고 0 / 오류 0 |
+| 번들 | 0.15.3 / 48, `codesign --verify --deep --strict` 통과 |
+| native smoke | 1회(00:17:41~00:18:03, 상태 항목 디스플레이에 전체 화면 앱 없음). 종료 코드 0, PASS 1줄, SKIP·FAIL 줄 없음 |
+| 정리 | 사본 앱 `lsregister -u` 뒤 등록 수 1, worktree 삭제 |
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.15.2 / 47 앱 실행 중(PID 70290). 실행 파일·앱 DLL의 SHA-256이 116절 기록과 같음. LaunchServices 등록 수 1. 작업 트리 깨끗한 `main` |
+| 되돌리기 준비 | 0.15.2 번들을 압축해 세션 임시 폴더에 둠(`unzip -t` 통과, SHA-256 `70883d8504f38c7e80d6efd7960f84b49ac62dc8c11733cddf39160359c31255`). 사용하지 않음 |
+| 빌드 | `bash Mac/build.sh --quit-running`(00:18:26 시작). 종료 요청 뒤 앱 종료 확인. Shared.Tests 292,309 PASS, 경고 0 / 오류 0, 종료 코드 0 |
+| 번들 | `CFBundleShortVersionString` **0.15.3**, `CFBundleVersion` **48**, `codesign --verify --deep --strict` 통과 |
+| 실행 | `env -i /usr/bin/open`(00:19:00). 프로세스 **1개**(PID 29919), 6초·30초 시점 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `339e51f51a8c02b93ba87b392f27959a8fae8201040eccc02737d32996ab58f7` |
+| SHA-256 앱 DLL | `c44b35cb11f28b52220b2c42b7318c97848befbabd687baa0c7e5f44a36e6e6f`(`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+
+### 조기 초기화 판정 기록 확인
+| 항목 | 결과 |
+|---|---|
+| 실행 뒤 첫 조회 | 실행 약 30초 뒤 새 판정 줄 4개(Provider별 1개씩: Claude·Codex·Antigravity·xAI), 사유는 모두 `UsageNotDecreased`(사용률이 줄지 않아 알림 대상 아님) |
+| `ResetNotAdvanced` 줄 | 0개 |
+
+- 새 줄이 생기는 것만 확인했고 값은 기록하지 않았다. 알림 설정 값은 바꾸지 않았다.
+- 사용률이 줄고 초기화 시각이 그대로인 실제 조회가 아직 없어서 `ResetNotAdvanced` 사유가 기록되는 장면은 실제 환경에서 확인하지 못했다. 이 사유는 공통 검사(`QuotaEarlyResetNotificationTests`, `AntigravityUsageTests`)와 Mac smoke에서 다룬다.
+
+### 수행하지 않은 검증 (0.15.3 배포)
+배포 번들의 native smoke(임시 사본에서 1회만 실행), 실제 계정에서 `ResetNotAdvanced` 사유가 기록되는 장면, 실제 조기 초기화·회복 알림 발생, 장시간 주기 조회 관찰, 0.15.2로 되돌리기.
