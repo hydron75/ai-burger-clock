@@ -48,7 +48,7 @@ internal static class QuotaEarlyResetNotificationTests
         Check(QuotaEarlyResetText.SettingKey != QuotaRecoveryText.SettingKey, "recovery consent is not early-reset consent");
         Check(QuotaEarlyResetText.MenuLabel == "한도 조기 초기화 알림", "shared menu label");
         Check(QuotaEarlyResetText.MenuDetail.Contains("기본 꺼짐", StringComparison.Ordinal) &&
-            QuotaEarlyResetText.MenuDetail.Contains("주간 한도의 직전 성공", StringComparison.Ordinal) &&
+            QuotaEarlyResetText.MenuDetail.Contains("새 7일", StringComparison.Ordinal) &&
             QuotaEarlyResetText.MenuDetail.Contains("추가 조회 없음", StringComparison.Ordinal), "conservative menu scope");
         Check(QuotaEarlyResetText.SettingReadFailed.Contains("꺼짐", StringComparison.Ordinal) &&
             QuotaEarlyResetText.SettingSaveFailed.Contains("기존 설정", StringComparison.Ordinal), "safe setting failure text");
