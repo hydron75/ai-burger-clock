@@ -108,7 +108,7 @@ Windows 11 Pro x64 10.0.26300 / .NET SDK **10.0.401**에서 실행했다. WinExe
 - 양쪽 smoke의 BalloonTipShown은 각각 17회였다. 이는 native 알림 이벤트 관측이며 모든 배너의 사용자 화면 노출을 보장하지 않는다. PNG의 자동 시작 ‘다른 경로’ 표시는 테스트 EXE가 bin/검사 스냅샷 경로여서 생긴 것으로 실제 등록을 바꾼 결과가 아니다.
 - 최종 dist smoke도 BalloonTipShown 17회, 통합 3건을 포함한 255 PASS였다. 최종 한도/잘림 PNG도 눈으로 확인했다. 준비 후보와 최종 PNG 12쌍의 픽셀 비교에서 통계·메모 대화상자 2쌍은 동일했고, 나머지 10쌍은 자동 시작 영역의 bounding box `[47,994,410,1020)` 밖 픽셀이 모두 동일했다. 후보의 ‘다른 경로’/해제 표시는 최종 dist에서 정상 등록/체크 표시로 바뀌었다. 본문·한도 박스·피드백·창 크기 차이는 없으며 실제 등록값을 수정하지 않았다.
 
-![한도 박스와 메모 잘림 안내를 함께 검증한 합성 화면](docs/reviews/windows-release-2.2.4-20261009/account-quotas-note-truncated.png)
+![한도 박스와 메모 잘림 안내를 함께 검증한 합성 화면](../reviews/windows-release-2.2.4-20261009/account-quotas-note-truncated.png)
 
 ### 미수행과 제한
 

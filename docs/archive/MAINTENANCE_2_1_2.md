@@ -50,9 +50,9 @@ PR #3의 기존 파일 수정:
 | `../backups/release-2.1.2-20260930/source-2958dcb.zip` | `2219D96C31696844259F363B21B7955BB1E67612A0C0C3719703207386BC343C` |
 | `../backups/release-2.1.2-20260930/replaced-2.1.1.exe` | `AE0C9A16F749598C6CC7AF34FF55A2AC095703581A7E3C77F76A734DFD71F33C` |
 
-소스 ZIP은 2.1.1 문서를 포함한 기준점입니다. 구버전 EXE의 빌드 코드 기준은 `048ecf5032e0125b4658e5a145f933d9dd38f32d`이며 [2.1.1 기록](RELIABILITY_FIX.md)에 있습니다.
+소스 ZIP은 2.1.1 문서를 포함한 기준점입니다. 구버전 EXE의 빌드 코드 기준은 `048ecf5032e0125b4658e5a145f933d9dd38f32d`이며 [2.1.1 기록](../../RELIABILITY_FIX.md)에 있습니다.
 
-2.1.1로 되돌릴 때는 앱을 정상 종료하고 현재 DB를 별도로 보존한 뒤 기존 `dist/win-x64/AI Burger Clock.exe`에 백업 EXE를 복원합니다. 두 버전 모두 schema 2이므로 버전 차이만으로 DB를 과거 백업으로 덮어쓸 필요는 없습니다. 백업 폴더의 EXE에서 자동 시작을 등록하지 마세요. 2.0.x로의 복원은 [기존 DB 호환성 안내](HOLIDAYS_TRAY.md)를 따릅니다.
+2.1.1로 되돌릴 때는 앱을 정상 종료하고 현재 DB를 별도로 보존한 뒤 기존 `dist/win-x64/AI Burger Clock.exe`에 백업 EXE를 복원합니다. 두 버전 모두 schema 2이므로 버전 차이만으로 DB를 과거 백업으로 덮어쓸 필요는 없습니다. 백업 폴더의 EXE에서 자동 시작을 등록하지 마세요. 2.0.x로의 복원은 [기존 DB 호환성 안내](../../HOLIDAYS_TRAY.md)를 따릅니다.
 
 ## 최종 빌드·검증 결과
 

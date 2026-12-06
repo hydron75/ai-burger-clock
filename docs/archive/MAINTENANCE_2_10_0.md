@@ -2,7 +2,7 @@
 
 ## 변경 범위
 
-- [한도 조회 재설계 P2](QUOTA_SOURCES_DESIGN.md)의 조회원 인터페이스와 공통 루프를 배포했습니다. Codex·Claude·xAI CLI, Gemini 앱 웹, 리더 미등록 상태를 각 조회원으로 표현해 예약·캐시·표시 연결을 한 루프에서 처리합니다.
+- [한도 조회 재설계 P2](../../QUOTA_SOURCES_DESIGN.md)의 조회원 인터페이스와 공통 루프를 배포했습니다. Codex·Claude·xAI CLI, Gemini 앱 웹, 리더 미등록 상태를 각 조회원으로 표현해 예약·캐시·표시 연결을 한 루프에서 처리합니다.
 - 조회 조건과 주기, 화면 문구·톤·레이아웃, 알림 판정, 송신 스키마 v2를 유지했습니다. 기존 P0 assertion은 그대로이며 합성 송신 스냅샷 9개는 P1과 바이트 단위로 일치했습니다. 모바일 사이트는 기존 버전을 사용합니다.
 - #185/#186은 공통 원본과 두 OS 호스트·검사를 이전했습니다. 주요 추가 파일은 `QuotaSources.cs`, `QuotaCacheAdapter.cs`, `QuotaSourceContractTests.cs`, `QuotaCacheFixtureTests.cs`입니다. `AccountQuotaMonitor.cs`가 공통 루프를 맡고 `GeminiWebQuotaMonitor.cs`는 제거했습니다.
 - #188은 `AiBurgerClock.csproj`의 Windows 버전 필드 세 개를 바꿨습니다. 이 기록 PR은 새 문서와 `README.md`, `CODE_GUIDE.md`, `BACKLOG.md`를 갱신합니다.
@@ -19,7 +19,7 @@
 
 #188의 Windows 빌드·self-test와 병합 후 `build.ps1 -Publish` 및 단일 EXE self-test·smoke 종료 코드는 0입니다. 첫 publish의 NuGet 감사 조회 오류(`NU1900`)는 감사를 유지한 네트워크 재실행으로 해소했습니다. Windows 임시 파일시스템의 기존 symlink fixture 1건을 건너뛰었습니다. P0 공통 92건·Windows 송신 25건이 통과했고, 옛 Gemini agy 캐시 키 보존 검사도 통과했습니다. smoke는 1회 실행했으므로 반복 실행 때의 트레이 기록 증가는 평가하지 않았습니다.
 
-검사 로그는 격리 작업트리 `review-worktrees/windows-2.10.0-release`의 `artifacts/release-2.10.0/build/20261126-172529-001/`과 `artifacts/release-2.10.0/windows-tests/after/20261126-172649-536-df92b7/`에 보관합니다. Mac 호스트 검증은 [Mac 작업 기록 89절](MACOS_PORT.md#89-한도-조회-원천-통합p2-pr-185의-mac-호스트-이전)에 있습니다.
+검사 로그는 격리 작업트리 `review-worktrees/windows-2.10.0-release`의 `artifacts/release-2.10.0/build/20261126-172529-001/`과 `artifacts/release-2.10.0/windows-tests/after/20261126-172649-536-df92b7/`에 보관합니다. Mac 호스트 검증은 [Mac 작업 기록 89절](MACOS_PORT_1-96.md#89-한도-조회-원천-통합p2-pr-185의-mac-호스트-이전)에 있습니다.
 
 ## Git 기준점과 백업
 
@@ -51,7 +51,7 @@
 | `source-candidate.zip` | `4BE3ADA4E91F7EE1E8B83C130843AB57E33B94E8ED601D94D66F90326B98F5E5` |
 | `deployed.exe` | `5602939E9EE0C31DE025E502FF47CD2B298DE88C5CEFFACA1C78B1AEB7DA90CB` |
 
-복원이 필요하면 Codex 밖에서 운영 앱을 정상 종료하고, 백업의 `previous.exe` 해시를 확인한 뒤 같은 운영 경로의 EXE만 교체합니다. 교체 후 `2.9.9.0`과 이전 해시를 대조하고 외부에서 실행합니다. DB·캐시와 등록은 보존합니다. [외부 실행과 복원](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 운영 앱을 정상 종료하고, 백업의 `previous.exe` 해시를 확인한 뒤 같은 운영 경로의 EXE만 교체합니다. 교체 후 `2.9.9.0`과 이전 해시를 대조하고 외부에서 실행합니다. DB·캐시와 등록은 보존합니다. [외부 실행과 복원](../../WINDOWS_DEPLOYMENT.md)
 
 ## 외부 배포와 사용자 확인
 

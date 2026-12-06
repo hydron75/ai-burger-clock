@@ -18,7 +18,7 @@
 | 이번 문서 보완 | 형식이 깨진 Imagine 항목도 RSS 필수 필드/상태 형식 CHECK를 만들지 않으며 신뢰하지 않는 링크는 CHECK임을 명시 |
 
 조회 주기·알림 문구/조건/대기열·모바일 한도 송신 계약·DB schema·화면 배치는 유지합니다.
-상세 판정 계약은 [XAI_STATUS](XAI_STATUS.md)에 있습니다.
+상세 판정 계약은 [XAI_STATUS](../../XAI_STATUS.md)에 있습니다.
 
 ## Git 기준점과 배포 EXE
 

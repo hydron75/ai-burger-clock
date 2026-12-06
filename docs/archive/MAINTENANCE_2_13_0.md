@@ -3,7 +3,7 @@
 ## 변경 범위
 
 - #205와 #206에서 한도 조회 재설계 P3의 로그인 상태를 공통화했습니다. Claude와 Codex는 앱 시작, 6시간 주기, 수동 Refresh, 한도 조회 실패·회복 때 별도 경량 루프에서 로그인 상태를 확인합니다. Claude의 기존 7일 전 경고와 알림 중복 방지 규칙을 유지합니다.
-- Codex는 공식 `codex login status`의 종료 코드와 허용된 출력으로 상태를 판단합니다. Gemini 앱·Antigravity는 마지막 실시간 조회 결과로 판단합니다. xAI는 로그인 상태가 미확인이면 상세 절을 표시하지 않습니다. 모바일 송신 계약은 그대로입니다. [설계와 공식 출력 근거](QUOTA_SOURCES_DESIGN.md)
+- Codex는 공식 `codex login status`의 종료 코드와 허용된 출력으로 상태를 판단합니다. Gemini 앱·Antigravity는 마지막 실시간 조회 결과로 판단합니다. xAI는 로그인 상태가 미확인이면 상세 절을 표시하지 않습니다. 모바일 송신 계약은 그대로입니다. [설계와 공식 출력 근거](../../QUOTA_SOURCES_DESIGN.md)
 - 새 공통 타입·파서·검사는 `QuotaAuth.cs`, `CodexAuth.cs`, `QuotaAuthTests.cs`에 있습니다. `AccountQuotaClient.Auth.cs`, `AccountQuotaMonitor.Auth.cs`, `ClaudeAuth.cs`는 기존 Claude 전용 파일을 일반화하거나 이름을 바꾼 파일입니다. `QuotaSources.cs`, `AccountQuotaMonitor.cs`, `QuotaPanelModel.cs`와 Windows 트레이 코드가 조회원·상세·알림을 연결합니다. #206에서 Mac 호스트와 합성 검사를 연결했고, #207에서 `AiBurgerClock.csproj` 버전 필드 세 개를 올렸습니다.
 
 ## 빌드와 검사
@@ -48,7 +48,7 @@
 | `source-candidate.zip` | `2AAD27FE2765535C13435F7371D3FCFBD83725C40FEC2D6304DE5EB655E8E60E` |
 | `deployed.exe` | `4918BA24880ED008697139171E7FDF80979BF5AFFDAA134F4ACDEA883567339F` |
 
-복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 버전·해시를 대조한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.12.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 버전·해시를 대조한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.12.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

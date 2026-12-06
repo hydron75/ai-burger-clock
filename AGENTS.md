@@ -27,7 +27,7 @@ AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 �
 - PR 검증 중 운영 앱을 잠시 닫고 재실행할 때는 아래 Windows 배포 절의 대화형 예약 작업만 사용합니다. 해당 작업이 준비되지 않았거나 정상 종료를 확인할 수 없으면 smoke를 중단하고 사유를 보고합니다.
 - `bin/`, `obj/`, `dist/`, `artifacts/`, `*.db`는 `.gitignore` 대상입니다. 커밋하지 않습니다.
 - **Mac 빌드:** 저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다. 같은 bundle(`Mac/bin/Release/…`)로 실행 중인 앱의 디스크 번들이 덮어써집니다. Claude Code에서는 저장소 훅([.claude/hooks/guard_mac_repo_build.py](.claude/hooks/guard_mac_repo_build.py))이 메인 작업 트리의 Mac 프로젝트 `dotnet` 빌드를 막습니다. Mac 컴파일·빌드·`--smoke-test` 확인은 임시 사본(`git worktree`·`rsync`)에서 `Mac/build.sh`로 하고, 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `Mac/build.sh`(실행 중이면 `--quit-running`)로 빌드합니다. 자세한 내용은 [Mac/README](Mac/README.md)의 "실행 중인 앱이 있을 때"를 봅니다.
-- **Mac smoke 실행 횟수(2026-10-22):** `--smoke-test`는 상태 항목·팝오버·통계 창을 열어 사용자의 화면에 나타납니다. 전체 화면 앱 위에서 반복하면 메뉴바 표시가 남아 로그아웃으로만 풀린 적이 있습니다([MACOS_PORT 39절](MACOS_PORT.md#39-메뉴바-강제-표시-증상-원인-미확정-재부팅-후-해소)). 한 작업에서 마지막 확인 1~2회만 실행하고, 반복 디버깅은 Shared.Tests·컴파일처럼 앱을 띄우지 않는 검사로 합니다.
+- **Mac smoke 실행 횟수(2026-10-22):** `--smoke-test`는 상태 항목·팝오버·통계 창을 열어 사용자의 화면에 나타납니다. 전체 화면 앱 위에서 반복하면 메뉴바 표시가 남아 로그아웃으로만 풀린 적이 있습니다([MACOS_PORT 39절](docs/archive/MACOS_PORT_1-96.md#39-메뉴바-강제-표시-증상-원인-미확정-재부팅-후-해소)). 한 작업에서 마지막 확인 1~2회만 실행하고, 반복 디버깅은 Shared.Tests·컴파일처럼 앱을 띄우지 않는 검사로 합니다.
 - **임시 사본 LaunchServices 등록(2026-10-26 측정):** `Mac/build.sh` 빌드만으로는 같은 번들 ID(`com.hydron75.aiburgerclock`) 등록이 늘지 않고, 임시 사본의 앱을 실행(`--smoke-test`)하면 그 사본 경로가 등록됩니다(측정: 빌드만 1→1, smoke 뒤 1→2). 등록이 쌓이면 알림 왼쪽 아이콘이 옛 것으로 남을 수 있으므로, 임시 사본은 지우기 전에 `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "<사본>/Mac/bin/Release/net10.0-macos27.2/osx-arm64/AI Burger Clock.app"`로 해제합니다. 등록 수는 `lsregister -dump | grep -c 'identifier:.*com.hydron75.aiburgerclock'`로 세며 정상은 1입니다.
 
 ## 검사
@@ -62,6 +62,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 | macOS 버전 | 사용자 Mac의 Claude Code | `Mac/` 폴더, Mac 버전(`Mac/AiBurgerClock.Mac.csproj`), [MACOS_PORT](MACOS_PORT.md) 기록 |
 
 - macOS 버전은 PR #12로 2026-10-04 main에 병합됐습니다. 이후 Mac 작업도 main에서 새 브랜치를 만들어 PR로 올립니다. Mac 쪽 검증과 기록은 MACOS_PORT.md에 절을 이어 씁니다.
+- **이력 보관(2026-12-06):** 기록 내용과 방식은 그대로 두고 위치만 돌립니다. [MACOS_PORT](MACOS_PORT.md)는 최근 20절만 두고, 그보다 오래된 절은 절 번호·제목을 바꾸지 않고 `docs/archive/MACOS_PORT_<첫절>-<끝절>.md`로 옮깁니다. `MAINTENANCE_*.md`는 최근 버전 것을 루트에 두고 오래된 것은 `docs/archive/`로 옮깁니다(2026-12-06 기준 2.14.0 이상이 루트). 옮길 때는 저장소 전체의 상대 링크·앵커를 함께 고치고, 다른 문서 PR이 열려 있지 않을 때 PR 하나로 합니다. 새 기록은 계속 루트의 MACOS_PORT.md와 새 `MAINTENANCE_*.md`에 씁니다.
 - 각 담당은 상대 버전 전용 파일을 고치지 않습니다.
 - **공통 원본은 양쪽 모두 고칠 수 있습니다.** Windows와 Mac이 함께 컴파일하는 루트의 공통 C# 원본(`Shared/SharedSources.props` 목록)과 그 검사가 대상입니다. 고칠 때는 반드시 PR로 올립니다.
 - 공통 원본을 고친 PR 본문에는 "공통 원본 변경" 절을 두어 바뀐 파일, 동작 변화, 상대 버전에서 확인할 항목을 적습니다.

@@ -74,17 +74,17 @@ Version **2.3.0**, AssemblyVersion·FileVersion **2.3.0.0**이다. 새 계정 �
 - 상태·트레이·통계·공휴일·한도·기록·메모 잘림 통합 검사가 모두 통과했다. Gemini 세 번째 박스, 범위 설명, 정상/이전 값/미설치/형식 불일치, 스크롤과 상태 복귀를 확인했다.
 - 합성 Gemini 10초 지연은 5회 모두 **10.02~10.05초**였다. UI heartbeat 48~49회, 트레이·상태 카운트다운 각각 12종, 메뉴 열기·창 숨김/재열기·다른 Provider 독립 완료·중복 Gemini 조회 없음이 통과했다. 이는 합성 응답성 검사이며 실제 agy의 장기 동작 보장은 아니다.
 - BalloonTipShown은 매회 17회다. native 이벤트 관측이지 모든 배너의 사용자 화면 노출 보장은 아니다.
-- 이번 두 PNG를 직접 열어 Gemini 박스의 5시간·주간·조회 행과 내부 스크롤, 한도 모드에서 메모 잘림 안내를 확인했다. 자동 시작 ‘다른 경로’는 bin 후보와 등록된 dist 경로가 다르기 때문이며 등록을 바꾼 결과가 아니다. 이번에는 배포 2.2.4와 새 PNG의 전체 픽셀 비교를 다시 수행하지 않았다. #30의 전후 비교는 [기존 기록](GEMINI_ANTIGRAVITY_QUOTAS.md)으로 구분한다.
+- 이번 두 PNG를 직접 열어 Gemini 박스의 5시간·주간·조회 행과 내부 스크롤, 한도 모드에서 메모 잘림 안내를 확인했다. 자동 시작 ‘다른 경로’는 bin 후보와 등록된 dist 경로가 다르기 때문이며 등록을 바꾼 결과가 아니다. 이번에는 배포 2.2.4와 새 PNG의 전체 픽셀 비교를 다시 수행하지 않았다. #30의 전후 비교는 [기존 기록](../../GEMINI_ANTIGRAVITY_QUOTAS.md)으로 구분한다.
 
-![Gemini 모델 한도와 내부 스크롤 — 합성 데이터](docs/reviews/windows-release-2.3.0-20261009/account-quotas-gemini.png)
+![Gemini 모델 한도와 내부 스크롤 — 합성 데이터](../reviews/windows-release-2.3.0-20261009/account-quotas-gemini.png)
 
-![한도 화면과 메모 잘림 안내 — 합성 데이터](docs/reviews/windows-release-2.3.0-20261009/account-quotas-note-truncated.png)
+![한도 화면과 메모 잘림 안내 — 합성 데이터](../reviews/windows-release-2.3.0-20261009/account-quotas-note-truncated.png)
 
 ### 초기 간헐 오류와 남긴 진단
 
 초기 `UI labels attempted time explicitly` 오류는 2회이며, 뜻밖의 한도 모드가 기록된 것은 두 번째 1회다. 첫 번째 모드는 미기록이고 **원인은 여전히 미확정**이다. 별도 숨긴 창 클릭 전제 보완을 이 초기 오류의 확정 원인으로 적지 않는다. 이번 0/5 결과도 재발하지 않는다는 보장은 아니다.
 
-SmokeDiagnostics.cs와 실패 직전/실패 시점의 `DIAG:` JSON 기록을 유지했다. 이번 로그는 `artifacts/release-2.3.0-preparation-20261009/smoke/run-01`~`run-05`의 `smoke.txt`·`smoke-errors.txt`·PNG와 `smoke/results.csv`다. 재발 시 표준 오류도 별도 파일로 리디렉션해 창 모드·포커스·버튼 선택 상태·실제 Click 스택·Provider별 가짜/monitor 조회와 경과 시간을 확인한다. `--report-directory`만으로 진단이 저장되지는 않는다. [관찰 항목](BACKLOG.md#관찰-windows-smoke의-뜻밖의-한도-모드-원인-미확정)을 계속 유지한다.
+SmokeDiagnostics.cs와 실패 직전/실패 시점의 `DIAG:` JSON 기록을 유지했다. 이번 로그는 `artifacts/release-2.3.0-preparation-20261009/smoke/run-01`~`run-05`의 `smoke.txt`·`smoke-errors.txt`·PNG와 `smoke/results.csv`다. 재발 시 표준 오류도 별도 파일로 리디렉션해 창 모드·포커스·버튼 선택 상태·실제 Click 스택·Provider별 가짜/monitor 조회와 경과 시간을 확인한다. `--report-directory`만으로 진단이 저장되지는 않는다. [관찰 항목](../../BACKLOG.md#관찰-windows-smoke의-뜻밖의-한도-모드-원인-미확정)을 계속 유지한다.
 
 ## 준비 당시 이 PC의 agy 실제 조회
 

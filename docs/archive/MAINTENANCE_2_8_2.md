@@ -15,7 +15,7 @@
 | #86 | `logs/quota-notification-delivery-v1.jsonl`: 시각·종류·Provider·방식·결과·허용된 사유/HRESULT만 기록, 최근 256건/128KiB 제한. 본문·계정 값·원문 오류 제외 |
 | #86 | Windows self-test/smoke에 가짜 풍선/토스트 전송기를 주입해 검사 알림 누적 방지. 실제 통합 시험은 별도 시험 ID에서만 수행 |
 
-알림 문구·조건·독립 기본 꺼짐·기존 사용자 설정·Provider별 대기열·통합 알림·6.5초 간격·조회 정책·UI 크기·schema 2·캐시 v1은 유지한다. 등록은 알림 켜기 설정과 별개다. 발송 로그의 `Submitted`는 API 제출 성공이지 실제 배너 표시·열람·센터 보관 증명이 아니다. [등록·발송·해제·검사 계약](WINDOWS_QUOTA_NOTIFICATIONS.md).
+알림 문구·조건·독립 기본 꺼짐·기존 사용자 설정·Provider별 대기열·통합 알림·6.5초 간격·조회 정책·UI 크기·schema 2·캐시 v1은 유지한다. 등록은 알림 켜기 설정과 별개다. 발송 로그의 `Submitted`는 API 제출 성공이지 실제 배너 표시·열람·센터 보관 증명이 아니다. [등록·발송·해제·검사 계약](../../WINDOWS_QUOTA_NOTIFICATIONS.md).
 
 ## Git 기준점과 EXE
 
@@ -67,7 +67,7 @@ SDK **10.0.402**, Desktop Runtime **10.0.13 x64**. WinExe는 `Start-Process -Wai
 
 실제 계정 응답 대기·첫 가시 프레임·cold start·운영 등록 후 COM 서버 상주 비용은 제외한 합성 비교다. 계측 비용은 양쪽에 공통으로 포함된다. 전체 작업 집합과 전용 커밋량인 Private Bytes는 다른 지표이며 증가를 전부 전용 힙/누수로 해석하지 않는다. 추가 로드 어셈블리는 `Microsoft.Windows.SDK.NET`, `WinRT.Runtime`이지만 페이지별 비용 귀속은 측정하지 않았다. [측정 코멘트](https://github.com/hydron75/ai-burger-clock/pull/86#issuecomment-6339275867).
 
-**토스트 backend 첫 발송 시 지연 생성**은 [BACKLOG 성능 후보](BACKLOG.md#성능-최적화-후보-보류)로만 남긴다. 예상 절감량은 미검증이고 첫 발송 비용·COM 수명·풍선 대체 회귀를 검토해야 한다. 이 방법만으로 EXE 파일 크기가 줄어들지는 않는다. 이번 배포에는 구현하지 않았다.
+**토스트 backend 첫 발송 시 지연 생성**은 [BACKLOG 성능 후보](../../BACKLOG.md#성능-최적화-후보-보류)로만 남긴다. 예상 절감량은 미검증이고 첫 발송 비용·COM 수명·풍선 대체 회귀를 검토해야 한다. 이 방법만으로 EXE 파일 크기가 줄어들지는 않는다. 이번 배포에는 구현하지 않았다.
 
 ## 승인된 백업 → 검사 → 교체 → 등록 → 실행
 
