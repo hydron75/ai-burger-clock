@@ -275,6 +275,31 @@ internal static class QuotaEarlyResetDiagnosticTests
         }
         finally { if (linkCreated) File.Delete(reparse.LogPath); }
 
+        string backingDirectory = Path.Combine(root, "synthetic-dir-backing");
+        Directory.CreateDirectory(backingDirectory);
+        string linkDirectory = Path.Combine(root, "reparse-dir");
+        bool dirLinkCreated = false;
+        bool dirLinkUnavailable = false;
+        try
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(linkDirectory, backingDirectory);
+                dirLinkCreated = true;
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                dirLinkUnavailable = true;
+                Console.WriteLine("SKIP early-reset diagnostic directory-symlink fixture: the temporary filesystem disallows link creation.");
+            }
+            Check(dirLinkCreated || dirLinkUnavailable, "the directory-link fixture either exists or is explicitly unavailable on this filesystem");
+            Check(!dirLinkCreated || !new QuotaEarlyResetDiagnosticLog(linkDirectory).TryAppend(Entry(1)),
+                "a symlinked parent directory refuses append when links are supported");
+            Check(Directory.GetFiles(backingDirectory).Length == 0,
+                "a symlinked parent directory never writes into the backing directory");
+        }
+        finally { if (dirLinkCreated) Directory.Delete(linkDirectory); }
+
         string foreignTemporary = log.LogPath + ".foreign.tmp";
         File.WriteAllText(foreignTemporary, "synthetic unrelated temporary file");
         Check(log.TryAppend(Entry(4)), "atomic replacement can coexist with an unrelated temporary file");
