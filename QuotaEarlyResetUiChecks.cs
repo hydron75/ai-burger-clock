@@ -49,6 +49,11 @@ internal static class QuotaEarlyResetUiChecks
                 modelReset ?? (modelMinutes == 300 ? now.AddHours(2) : now.AddDays(2)), modelMinutes),
             new("synthetic-weekly", "주간", weeklyUsed, weeklyReset ?? now.AddDays(2), 10080)
         ];
+        QuotaWindow[] NewWeekRows(double used, double weeklyUsed)
+        {
+            DateTimeOffset reset = now.AddDays(7);
+            return Rows(used, weeklyUsed, reset, reset);
+        }
         async Task FlushUi()
         {
             // Success is posted before RefreshOnceAsync returns. This sentinel waits
@@ -156,7 +161,7 @@ internal static class QuotaEarlyResetUiChecks
             int count = nativeAlerts.Count;
             string priorityTitle = context!.TrayIcon.BalloonTipTitle;
             now = now.AddMinutes(1); // Keep monotonic notification spacing blocked on purpose.
-            QuotaWindow[] changed = Rows(0, 60, now.AddHours(3), now.AddDays(2));
+            QuotaWindow[] changed = Rows(0, 60, now.AddDays(7), now.AddDays(2));
             client.Set(QuotaProvider.Claude, changed);
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == count && context.TrayIcon.BalloonTipTitle == priorityTitle &&
@@ -228,15 +233,15 @@ internal static class QuotaEarlyResetUiChecks
             }
             finally { await SetSaveFailure(false); }
 
-            DateTimeOffset unchangedReset = now.AddDays(4.6);
-            client.Set(QuotaProvider.Claude, Rows(17, 17, unchangedReset, unchangedReset));
+            DateTimeOffset previousReset = now.AddDays(4.6);
+            client.Set(QuotaProvider.Claude, Rows(17, 17, previousReset, previousReset));
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == 0, "First success after early reset opt-in seeds both windows silently");
             Step();
-            client.Set(QuotaProvider.Claude, Rows(0, 0, unchangedReset, unchangedReset));
+            client.Set(QuotaProvider.Claude, NewWeekRows(0, 0));
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == 1 && nativeAlerts[^1] is { Provider: QuotaProvider.Claude, Recovery: null, EarlyReset.Windows.Count: 2 },
-                "A seventeen-to-zero weekly decrease before the unchanged reset coalesces both weekly rows into one native banner");
+                "A seventeen-to-zero decrease with two new seven-day windows coalesces into one native banner");
             Check(HasDecision(QuotaProvider.Claude, "Alert", "Alert"),
                 "The UI decision updates the same completed diagnostic row to an alert candidate rather than claiming OS delivery");
             Check(recoveryAlerts.Count == 0 && submitted.Count == 1 && submitted[^1] == nativeAlerts[^1],
@@ -267,7 +272,7 @@ internal static class QuotaEarlyResetUiChecks
             client.Set(QuotaProvider.Claude, Rows(60, 60));
             await Refresh(QuotaProvider.Claude);
             Step();
-            client.Set(QuotaProvider.Claude, Rows(5, 5, now.AddHours(3), now.AddDays(3)));
+            client.Set(QuotaProvider.Claude, NewWeekRows(5, 5));
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == 2 && context.RecentEarlyReset(QuotaProvider.Claude) is { } latest &&
                 latest.Sequence > firstRecent.Sequence && latest.Windows.All(window => window.UsedPercent == 5) &&
@@ -298,20 +303,19 @@ internal static class QuotaEarlyResetUiChecks
             client.Set(QuotaProvider.Claude, Rows(60, 60, longReset, longReset));
             await Refresh(QuotaProvider.Claude);
             Step();
-            client.Set(QuotaProvider.Claude, Rows(59, 59, longReset, longReset));
+            DateTimeOffset delayedReset = longReset.AddMinutes(30);
+            client.Set(QuotaProvider.Claude, Rows(59, 59, delayedReset, delayedReset));
             await Refresh(QuotaProvider.Claude);
-            Check(nativeAlerts.Count == rulesBefore + 1 && nativeAlerts[^1].EarlyReset is { Windows.Count: 2 } small &&
-                small.Windows.All(window => window.PreviousUsedPercent == 60 && window.UsedPercent == 59 &&
-                    window.PreviousResetUtc == window.ResetUtc),
-                "A strict one-point weekly decrease above ten percent alerts without a changed reset timestamp");
+            Check(nativeAlerts.Count == rulesBefore && HasDecision(QuotaProvider.Claude, "Excluded", "ResetNotAdvanced"),
+                "A one-point weekly decrease and a later reset still require a new weekly window");
             client.Set(QuotaProvider.Claude, Rows(60, 60, longReset, longReset));
             await Refresh(QuotaProvider.Claude);
             now = now.AddHours(2);
             milliseconds += 2 * 60 * 60000;
-            client.Set(QuotaProvider.Claude, Rows(17, 17, longReset, longReset));
+            client.Set(QuotaProvider.Claude, NewWeekRows(17, 17));
             await Refresh(QuotaProvider.Claude);
-            Check(nativeAlerts.Count == rulesBefore + 2 && nativeAlerts[^1].EarlyReset is { Windows.Count: 2 },
-                "More than ninety minutes between successes does not suppress a weekly decrease before its scheduled reset");
+            Check(nativeAlerts.Count == rulesBefore + 1 && nativeAlerts[^1].EarlyReset is { Windows.Count: 2 },
+                "More than ninety minutes between successes does not suppress a qualifying new weekly window");
             await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
             {
                 DataSource = store.DatabasePath, Pooling = false
@@ -337,7 +341,7 @@ internal static class QuotaEarlyResetUiChecks
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == before, "Re-enabling early reset consumes its first successful baseline silently");
             Step();
-            client.Set(QuotaProvider.Claude, Rows(0, 0, now.AddHours(3), now.AddDays(3)));
+            client.Set(QuotaProvider.Claude, NewWeekRows(0, 0));
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == before + 1 && nativeAlerts[^1] is { Recovery: not null, EarlyReset: not null } &&
                 recoveryAlerts.Count == recoveryBefore + 1 && nativeAlerts[^1].EarlyReset!.Windows.Count == 2 &&
@@ -361,7 +365,7 @@ internal static class QuotaEarlyResetUiChecks
             client.Set(QuotaProvider.Codex, Rows(60, 60));
             await Refresh(QuotaProvider.Codex);
             Step();
-            client.Set(QuotaProvider.Codex, Rows(5, 5, now.AddHours(3), now.AddDays(3)));
+            client.Set(QuotaProvider.Codex, NewWeekRows(5, 5));
             await Refresh(QuotaProvider.Codex);
             Check(nativeAlerts.Count == before + 1 && nativeAlerts[^1] is
                 { Provider: QuotaProvider.Codex, Recovery: null, EarlyReset: not null } &&
@@ -374,13 +378,13 @@ internal static class QuotaEarlyResetUiChecks
             QuotaEarlyResetAlert? historyBeforeFailure = context.RecentEarlyReset(QuotaProvider.Claude);
             before = nativeAlerts.Count;
             Step();
-            client.Set(QuotaProvider.Claude, Rows(0, 0, now.AddHours(3), now.AddDays(3)), fail: true);
+            client.Set(QuotaProvider.Claude, NewWeekRows(0, 0), fail: true);
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == before && context.QuotaMonitor.Snapshot()
                 .Single(item => item.Provider == QuotaProvider.Claude).IsPrevious,
                 "A failed synthetic query marks values previous without creating a native notification");
             Step();
-            client.Set(QuotaProvider.Claude, Rows(0, 0, now.AddHours(3), now.AddDays(3)));
+            client.Set(QuotaProvider.Claude, NewWeekRows(0, 0));
             await Refresh(QuotaProvider.Claude);
             Check(nativeAlerts.Count == before + 1 && nativeAlerts[^1] is { Recovery: not null, EarlyReset: null } &&
                 context.RecentEarlyReset(QuotaProvider.Claude) == historyBeforeFailure,
@@ -469,9 +473,7 @@ internal static class QuotaEarlyResetUiChecks
                 .Distinct(StringComparer.Ordinal).Count() == decisions.Length,
                 "Updating UI candidate and exclusion reasons leaves exactly one local diagnostic line per query attempt");
 
-            // The scenarios above deliberately leave nonzero usage in several cached
-            // weekly windows. Prepare this duplicate-only restart fixture explicitly:
-            // otherwise a fresh zero reading is a legitimate cached early reset now.
+            // Give the duplicate-only restart scenario a known zero-use baseline.
             bool zeroCachesReady = true;
             foreach (QuotaProvider provider in QuotaProviders.Boxes.Where(provider => provider != QuotaProvider.Antigravity))
             {
@@ -512,7 +514,7 @@ internal static class QuotaEarlyResetUiChecks
             now = now.AddMinutes(1);
             var cacheResetClient = new EarlyResetClient(Rows(0, 0));
             cacheResetClient.Set(QuotaProvider.Codex,
-                [new("synthetic-weekly", "주간", 0, cachedWeeklyReset, 10080)]);
+                [new("synthetic-weekly", "주간", 0, now.AddDays(7), 10080)]);
             var cacheResetAlerts = new List<QuotaNotificationAlert>();
             context = new TrayApplicationContext(true, () => now, usageStore: new UsageStore(store.DatabasePath),
                 statusHttpClient: http, accountQuotaClient: cacheResetClient,
@@ -637,7 +639,7 @@ internal static class QuotaEarlyResetUiChecks
 
             now = now.AddMinutes(1);
             milliseconds += 60000;
-            client.Set(QuotaProvider.Claude, Rows(10, now.AddHours(3)));
+            client.Set(QuotaProvider.Claude, Rows(10, now.AddDays(7)));
             await Refresh();
             Check(attempts == 1 && delivered.Count == 0 &&
                 context.StatusWindow.FeedbackLabel.Text == QuotaEarlyResetText.DeliveryFailed &&
@@ -664,7 +666,7 @@ internal static class QuotaEarlyResetUiChecks
             now = now.AddMinutes(1);
             milliseconds += 60000;
             rejectDelivery = false;
-            client.Set(QuotaProvider.Claude, Rows(5, now.AddHours(3)));
+            client.Set(QuotaProvider.Claude, Rows(5, now.AddDays(7)));
             await Refresh();
             Check(attempts == 2 && delivered.Count == 1 && delivered[0] is { Recovery: null, EarlyReset: not null },
                 "A new legitimate early reset can deliver once after a prior native delivery failure");
