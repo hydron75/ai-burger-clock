@@ -935,3 +935,43 @@ smoke는 이 작업에서 두 번 실행했다(커밋 전 1회, 커밋 `512495a`
 
 ### 수행하지 않은 검증 (0.15.3 배포)
 배포 번들의 native smoke(임시 사본에서 1회만 실행), 실제 계정에서 `ResetNotAdvanced` 사유가 기록되는 장면, 실제 조기 초기화·회복 알림 발생, 장시간 주기 조회 관찰, 0.15.2로 되돌리기.
+
+## 118. 0.15.4 배포: .NET 10.0.16 보안 업데이트 (main `795f46b`)
+
+2026-12-09. 사용자 승인("진행", 병합 뒤 배포)에 따라 Claude Code가 Mac 0.15.3 / build 48을 **0.15.4 / build 49**로 교체했다. 앱 코드는 바뀌지 않았고, .NET 10.0.16 보안 릴리스(2026-12-08)를 번들 런타임에 넣으려고 새 SDK로 다시 빌드했다(`SelfContained`). 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST다. 실제 계정 값은 출력하거나 기록하지 않았다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main | `795f46bfd7692d64bd0cffd66afb28a6d0e6bcd0`(PR #272 Mac 0.15.4 버전 병합) |
+| 도구 | .NET SDK 10.0.405(런타임 10.0.16), workload set 10.0.405.1(macOS 워크로드 27.2.10029, 요구 Xcode 27.2), Xcode 27.2. 이전 기준은 SDK 10.0.404 / workload set 10.0.404(27.2.10000) |
+| 도구 설치 | SDK pkg는 공식 SHA-512와 Microsoft 서명(Apple 공증)을 확인한 뒤 설치, `sudo dotnet workload update`는 사용자가 실행. 이전 워크로드 롤백 정보는 저장소 밖에 보관 |
+
+### 임시 사본 확인 (배포 전)
+| 항목 | 결과 |
+|---|---|
+| 위치 | 세션 임시 폴더의 `git worktree`(main `6894d5b`, 새 SDK), 옵션 없는 `bash Mac/build.sh` |
+| 빌드 | 종료 코드 0. 경고 0 / 오류 0. 번들 `System.Private.CoreLib.dll`이 10.0.16(Crossgen2 10.0.1626) |
+| native smoke | 1회(07:19, 상태 항목 디스플레이에 전체 화면 앱 없음). 종료 코드 0, PASS 1줄, SKIP·FAIL 줄 없음 |
+| 정리 | 사본 앱 `lsregister -u` 뒤 등록 수 1(smoke 뒤 2), worktree 삭제 |
+| PR 브랜치 | PR #272 HEAD도 임시 사본에서 빌드만 확인(경고 0 / 오류 0, 0.15.4 / 49, 서명 통과, 실행 안 함) |
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.15.3 / 48 앱 실행 중(PID 29919). 실행 파일·앱 DLL의 SHA-256 앞부분이 117절 기록과 같음. LaunchServices 등록 수 1. 작업 트리 깨끗한 `main` |
+| 되돌리기 준비 | 0.15.3 번들을 압축해 세션 임시 폴더에 둠(`unzip -t` 통과, SHA-256 `69f5ef677cdf111ed7ce602026d44eb7700b343f8ef19a347c8d509daadb501c`). 사용하지 않음 |
+| 빌드 | `bash Mac/build.sh --quit-running`. 종료 요청 뒤 앱 종료 확인. Shared.Tests 292,309 PASS, 경고 0 / 오류 0, 종료 코드 0 |
+| 번들 | `CFBundleShortVersionString` **0.15.4**, `CFBundleVersion` **49**, `codesign --verify --deep --strict` 통과, 번들 런타임 **10.0.16**(CoreLib Crossgen2 10.0.1626) |
+| 실행 | `open`(07:31:29). 프로세스 **1개**(PID 76744), 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `6415c68442e62c5df1268e066c264131c5a3f4308def25eb678c03e546384e2c` |
+| SHA-256 앱 DLL | `f73b6b3e0b80cb53965089648d6087d514704b9215c86d1ffefa4067453e4094`(`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+
+### Windows
+Windows 2.16.4는 `SelfContained=false`라 앱을 다시 빌드하지 않고 설치된 Desktop Runtime의 최신 패치를 쓴다. Windows의 런타임 10.0.16 설치 확인과 운영 앱 재시작은 Windows 담당에 요청했다(이 절 범위 밖).
+
+### 수행하지 않은 검증 (0.15.4 배포)
+배포 번들의 native smoke(임시 사본에서 1회만 실행), 팝오버 실제 화면 문구 확인, 장시간 주기 조회 관찰, 0.15.3으로 되돌리기.
+
+이력 보관 규칙상 이 파일은 최근 20절을 넘었다(97~118절). 다른 문서 PR이 없을 때 보관 PR로 옮긴다.
