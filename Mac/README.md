@@ -1,8 +1,12 @@
-# AI Burger Clock · macOS preview 0.15.3
+# AI Burger Clock · macOS preview 0.15.4
 
 Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../docs/archive/MACOS_PORT_1-96.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../docs/archive/MACOS_PORT_1-96.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../docs/archive/MACOS_PORT_1-96.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../docs/archive/MACOS_PORT_1-96.md#21-012-실제-mac-release-빌드-성공), [native 검사](../docs/archive/MACOS_PORT_1-96.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../docs/archive/MACOS_PORT_1-96.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
+
+## 0.15.4: .NET 10.0.16 보안 업데이트
+
+앱 동작은 0.15.3과 같습니다. .NET 10.0.16 보안 릴리스(2026-12-08)를 반영하려고 SDK 10.0.405와 workload set 10.0.405.1(macOS 워크로드 27.2.10029)로 다시 빌드한 버전입니다. Mac 앱은 .NET 실행 환경을 bundle에 넣으므로(`SelfContained`) 새 SDK로 다시 빌드해야 보안 패치가 앱에 들어갑니다. Xcode는 27.2 그대로입니다.
 
 ## 0.15.3: 주간 조기 초기화 알림 반복 수정
 
@@ -424,18 +428,18 @@ xcodebuild -version
 command -v dotnet
 ```
 
-기준 도구는 .NET SDK **10.0.404**, Xcode **27.2**, macos workload set **10.0.404**(macOS 워크로드 27.2.10000)입니다. [Microsoft 공식 Xcode 27.2 지원 릴리스](https://github.com/dotnet/macios/releases/tag/dotnet-10.0.1xx-xcode27.2.10000)에 맞춘 조합입니다. 프로젝트는 `net10.0-macos27.2` / `osx-arm64`를 대상으로 합니다. 대상 프레임워크의 버전은 설치된 워크로드의 macOS SDK 팩과 맞아야 합니다(워크로드 27.2.10000부터 `27.0`은 `NETSDK1140`으로 거부되고 `26.0`·`27.2`만 유효합니다). 워크로드를 올린 뒤 이 오류가 나오면 `Mac/AiBurgerClock.Mac.csproj`의 대상 프레임워크와 `build.sh`의 bundle 경로를 함께 확인합니다. 최소 지원 OS(`SupportedOSPlatformVersion`·`LSMinimumSystemVersion`)는 27.0 그대로입니다.
+기준 도구는 .NET SDK **10.0.405**(런타임 10.0.16), Xcode **27.2**, macos workload set **10.0.405.1**(macOS 워크로드 27.2.10029)입니다. [Microsoft 공식 Xcode 27.2 지원 릴리스](https://github.com/dotnet/macios/releases/tag/dotnet-10.0.1xx-xcode27.2.10000)의 서비스 빌드에 맞춘 조합입니다. 프로젝트는 `net10.0-macos27.2` / `osx-arm64`를 대상으로 합니다. 대상 프레임워크의 버전은 설치된 워크로드의 macOS SDK 팩과 맞아야 합니다(워크로드 27.2.10000부터 `27.0`은 `NETSDK1140`으로 거부되고 `26.0`·`27.2`만 유효합니다). 워크로드를 올린 뒤 이 오류가 나오면 `Mac/AiBurgerClock.Mac.csproj`의 대상 프레임워크와 `build.sh`의 bundle 경로를 함께 확인합니다. 최소 지원 OS(`SupportedOSPlatformVersion`·`LSMinimumSystemVersion`)는 27.0 그대로입니다.
 
-`dotnet`을 찾지 못한다면 [.NET SDK 10.0.404 macOS Arm64 설치 파일](https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-osx-arm64.pkg)을 수동 설치하세요. Runtime만 설치하거나 x64 버전을 선택하지 않습니다. 설치 후 새 터미널에서 버전을 확인합니다.
+`dotnet`을 찾지 못한다면 [.NET SDK 10.0.405 macOS Arm64 설치 파일](https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.pkg)을 수동 설치하세요. Runtime만 설치하거나 x64 버전을 선택하지 않습니다. 설치 후 새 터미널에서 버전을 확인합니다.
 
 ```sh
 dotnet --version
 ```
 
-`10.0.404`가 확인되면 macOS 앱 빌드에 필요한 workload만 설치합니다. 이 명령은 개발 도구를 설치하며 계정 로그인이나 앱 자동 실행 설정을 바꾸지 않습니다. 시스템에 설치한 SDK는 관리자 권한이 필요할 수 있어 `sudo`를 사용합니다.
+`10.0.405`가 확인되면 macOS 앱 빌드에 필요한 workload만 설치합니다. 이 명령은 개발 도구를 설치하며 계정 로그인이나 앱 자동 실행 설정을 바꾸지 않습니다. 시스템에 설치한 SDK는 관리자 권한이 필요할 수 있어 `sudo`를 사용합니다.
 
 ```sh
-sudo dotnet workload install macos --version 10.0.404
+sudo dotnet workload install macos --version 10.0.405.1
 dotnet workload list
 ```
 
