@@ -61,7 +61,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 | Windows 버전 | ChatGPT | WinForms UI, `build.ps1`, Windows csproj, Windows 버전 기록 문서 |
 | macOS 버전 | 사용자 Mac의 Claude Code | `Mac/` 폴더, Mac 버전(`Mac/AiBurgerClock.Mac.csproj`), [MACOS_PORT](MACOS_PORT.md) 기록 |
 
-- macOS 버전은 PR #12로 2026-10-04 main에 병합됐습니다. 이후 Mac 작업도 main에서 새 브랜치를 만들어 PR로 올립니다. Mac 쪽 검증과 기록은 MACOS_PORT.md에 절을 이어 씁니다.
+- Mac 작업은 main에서 새 브랜치를 만들어 PR로 올립니다. Mac 쪽 검증과 기록은 MACOS_PORT.md에 절을 이어 씁니다.
 - **이력 보관(2026-12-06):** 기록 내용과 방식은 그대로 두고 위치만 돌립니다. [MACOS_PORT](MACOS_PORT.md)는 최근 20절만 두고, 그보다 오래된 절은 절 번호·제목을 바꾸지 않고 `docs/archive/MACOS_PORT_<첫절>-<끝절>.md`로 옮깁니다. `MAINTENANCE_*.md`는 최근 버전 것을 루트에 두고 오래된 것은 `docs/archive/`로 옮깁니다(2026-12-06 기준 2.14.0 이상이 루트). 옮길 때는 저장소 전체의 상대 링크·앵커를 함께 고치고, 다른 문서 PR이 열려 있지 않을 때 PR 하나로 합니다. 새 기록은 계속 루트의 MACOS_PORT.md와 새 `MAINTENANCE_*.md`에 씁니다.
 - 각 담당은 상대 버전 전용 파일을 고치지 않습니다.
 - **공통 원본은 양쪽 모두 고칠 수 있습니다.** Windows와 Mac이 함께 컴파일하는 루트의 공통 C# 원본(`Shared/SharedSources.props` 목록)과 그 검사가 대상입니다. 고칠 때는 반드시 PR로 올립니다.
