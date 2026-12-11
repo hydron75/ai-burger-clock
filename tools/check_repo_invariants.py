@@ -31,6 +31,12 @@ FORBIDDEN_PLIST_KEYS = (
     "CFBundleVersion",
 )
 
+MACOS_PORT_MAX_SECTIONS = 24
+MACOS_PORT_MAX_BYTES = 110_000
+ROOT_MAINTENANCE_MAX_FILES = 12
+ROOT_MAINTENANCE_MAX_BYTES = 90_000
+AGENTS_HISTORY_RE = re.compile(r"#\d+|병합됐|병합되었|merged in", re.IGNORECASE)
+
 DOC_WALK_SKIP_DIRS = {".git", "bin", "obj", "dist", "artifacts", "node_modules"}
 
 REFLECTION_JSON_RE = re.compile(
@@ -406,12 +412,51 @@ def check_core_docs(root, errors):
                     )
 
 
+def check_history_docs(root, errors):
+    port_path = os.path.join(root, "MACOS_PORT.md")
+    if os.path.isfile(port_path):
+        size = os.path.getsize(port_path)
+        sections = sum(
+            1 for _, line in iter_markdown_lines(read_text(port_path)) if re.match(r"^## \d+\.", line)
+        )
+        if sections > MACOS_PORT_MAX_SECTIONS or size > MACOS_PORT_MAX_BYTES:
+            errors.append(
+                f"MACOS_PORT.md has {sections} sections and {size:,} bytes "
+                f"(limit {MACOS_PORT_MAX_SECTIONS} sections, {MACOS_PORT_MAX_BYTES:,} bytes). "
+                "docs/archive로 옮기세요: move the oldest sections to docs/archive/MACOS_PORT_<first>-<last>.md "
+                "without renumbering, and fix links/anchors (AGENTS.md 이력 보관)."
+            )
+
+    maint = sorted(glob.glob(os.path.join(root, "MAINTENANCE_*.md")))
+    total = sum(os.path.getsize(p) for p in maint)
+    if len(maint) > ROOT_MAINTENANCE_MAX_FILES or total > ROOT_MAINTENANCE_MAX_BYTES:
+        errors.append(
+            f"Root MAINTENANCE_*.md has {len(maint)} files and {total:,} bytes "
+            f"(limit {ROOT_MAINTENANCE_MAX_FILES} files, {ROOT_MAINTENANCE_MAX_BYTES:,} bytes). "
+            "docs/archive로 옮기세요: move the oldest versions to docs/archive/ and fix links/anchors "
+            "(AGENTS.md 이력 보관)."
+        )
+
+    agents_path = os.path.join(root, "AGENTS.md")
+    if os.path.isfile(agents_path):
+        for lineno, line in iter_markdown_lines(read_text(agents_path)):
+            visible = INLINE_CODE_RE.sub("", line)
+            visible = re.sub(r"(!?\[[^\]]*\])\([^)]*\)", r"\1", visible)
+            for match in AGENTS_HISTORY_RE.finditer(visible):
+                errors.append(
+                    f"AGENTS.md:{lineno} contains history wording '{match.group(0)}'. "
+                    "AGENTS.md keeps current rules only: drop PR numbers and merge history "
+                    "(record them in MACOS_PORT.md or MAINTENANCE_*.md). Date labels like (2026-12-06) are fine."
+                )
+
+
 def check_repository(root):
     errors = []
     check_shared_sources(root, errors)
     check_shared_test_wiring(root, errors)
     check_versions_and_packages(root, errors)
     check_core_docs(root, errors)
+    check_history_docs(root, errors)
     return errors
 
 
@@ -427,7 +472,7 @@ def main():
         print(f"\nFound {len(errors)} repository invariant violation(s).", file=sys.stderr)
         return 1
 
-    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, and markdown links/anchors")
+    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, markdown links/anchors, and history doc limits")
     return 0
 
 

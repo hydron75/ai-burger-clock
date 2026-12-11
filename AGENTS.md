@@ -49,8 +49,10 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 - 공통 검사 실행 목록은 [SharedTestSuite.cs](SharedTestSuite.cs) 한 곳에서 관리합니다. [Shared.Tests](Shared.Tests/Program.cs)와 Windows [SelfTest.cs](SelfTest.cs)는 `SharedTestSuite.RunAllAsync()`를 각각 한 번만 호출하며, 공통 검사를 개별 호출하지 않습니다.
 - 새 공통 검사는 루트의 `*Tests.cs` 파일로 만들고 `SharedTestSuite` 목록에만 등록합니다. 두 호스트 모두 이 파일들을 자동으로 컴파일합니다. 이미 다른 검사에서 호출하는 하위 검사는 다시 등록하지 않습니다. 예: `HolidayStorageTests`는 `StorageTests`를 거쳐 호출됩니다.
 - Windows 전용 검사는 `SelfTest`에서 별도로 실행하고 `Shared.Tests/AiBurgerClock.Shared.Tests.csproj`의 공통 검사 컴파일 목록에서는 제외합니다. `SharedTestSuite`는 검사 전용 원본이므로 앱의 공통 원본 목록(`Shared/SharedSources.props`)에는 넣지 않습니다. 네이티브 UI 검사는 [SmokeTest.cs](SmokeTest.cs)에서 호출되는 경로에 연결합니다.
-- 저장소 불변 조건(공통 테스트 등록·버전·`Mac/Info.plist`·패키지 버전 일치·공통 원본 이식성·저장소에 추적 중인 모든 마크다운의 상대 링크·앵커)은 OS와 무관하게 `python3 tools/check_repo_invariants.py`로 점검합니다.
+- 저장소 불변 조건(공통 테스트 등록·버전·`Mac/Info.plist`·패키지 버전 일치·공통 원본 이식성·저장소에 추적 중인 모든 마크다운의 상대 링크·앵커·이력 문서 크기·AGENTS.md 이력 표현)은 OS와 무관하게 `python3 tools/check_repo_invariants.py`로 점검합니다.
 - 실행 명령 예시는 [CODE_GUIDE 13절](CODE_GUIDE.md#13-검사는-어떻게-실행하나요)에 있습니다.
+- **이력 문서 한도:** 루트 [MACOS_PORT](MACOS_PORT.md)가 24절 또는 110,000B를 넘거나, 루트 `MAINTENANCE_*.md`가 12개 또는 합계 90,000B를 넘으면 위 검사가 실패합니다. 아래 "이력 보관" 규칙대로 오래된 것을 `docs/archive/`로 옮깁니다.
+- **AGENTS.md 표현:** 이 문서에는 지금 지킬 규칙만 씁니다. PR 번호(`#숫자`)와 병합 이력(`병합됐`·`병합되었`·`merged in`)은 쓰지 않고 MACOS_PORT·MAINTENANCE 기록에 남깁니다. 링크 대상과 백틱 코드는 검사하지 않으며, 날짜 라벨(예: `(2026-12-06)`)은 씁니다.
 
 ## 작업 분담: Windows와 Mac
 

@@ -103,6 +103,13 @@ def build_valid_repo(root):
     write_file(root, "README.md", "# App\n")
     write_file(root, "VERSION_RECORDS.md", "# Versions\n")
     write_file(root, "Mac/README.md", "# Mac\nSee [README](../README.md).\n")
+    write_file(root, "MACOS_PORT.md", "# Port\n" + "".join(f"## {n}. 절\n본문\n" for n in range(1, 25)))
+    for n in range(12):
+        write_file(root, f"MAINTENANCE_2_{n}_0.md", f"# 2.{n}.0\n")
+
+
+def fill(size):
+    return "가" * (size // 3 + 1)
 
 
 def run_case(name, mutate, expected_substring):
@@ -278,6 +285,67 @@ def main():
             "heading inside code block is not an anchor",
             lambda r: write_file(r, "docs/fake.md", "# F\n```\n## Hidden\n```\n[x](#hidden)\n"),
             "docs/fake.md:5 links to missing anchor '#hidden'",
+        ),
+        (
+            "MACOS_PORT.md over section limit",
+            lambda r: write_file(r, "MACOS_PORT.md", "# Port\n" + "".join(f"## {n}. 절\n" for n in range(1, 26))),
+            "MACOS_PORT.md has 25 sections",
+        ),
+        (
+            "MACOS_PORT.md over byte limit",
+            lambda r: write_file(r, "MACOS_PORT.md", "# Port\n## 1. 절\n" + fill(110_000)),
+            "docs/archive로 옮기세요",
+        ),
+        (
+            "MACOS_PORT.md headings in code blocks are not sections",
+            lambda r: write_file(
+                r, "MACOS_PORT.md", "# Port\n## 1. 절\n```\n" + "".join(f"## {n}. x\n" for n in range(2, 30)) + "```\n"
+            ),
+            None,
+        ),
+        (
+            "too many root MAINTENANCE files",
+            lambda r: write_file(r, "MAINTENANCE_2_99_0.md", "# 2.99.0\n"),
+            "Root MAINTENANCE_*.md has 13 files",
+        ),
+        (
+            "root MAINTENANCE over byte limit",
+            lambda r: write_file(r, "MAINTENANCE_2_0_0.md", "# 2.0.0\n" + fill(90_000)),
+            "docs/archive로 옮기세요",
+        ),
+        (
+            "archived MAINTENANCE files are not counted",
+            lambda r: [write_file(r, f"docs/archive/MAINTENANCE_1_{n}_0.md", fill(10_000)) for n in range(20)],
+            None,
+        ),
+        (
+            "AGENTS.md PR number",
+            lambda r: write_file(r, "AGENTS.md", "# Guide\n- PR #12로 옮겼습니다.\n"),
+            "AGENTS.md:2 contains history wording '#12'",
+        ),
+        (
+            "AGENTS.md merge history (Korean)",
+            lambda r: write_file(r, "AGENTS.md", "# Guide\n- main에 병합됐습니다.\n- 이미 병합되었습니다.\n"),
+            "AGENTS.md:3 contains history wording '병합되었'",
+        ),
+        (
+            "AGENTS.md merge history (English)",
+            lambda r: write_file(r, "AGENTS.md", "# Guide\n- Merged in October.\n"),
+            "contains history wording 'Merged in'",
+        ),
+        (
+            "AGENTS.md allowed: link targets, backticks, date labels, headings",
+            lambda r: (
+                write_file(r, "README.md", "# App\n## 13. 검사\n"),
+                write_file(
+                    r,
+                    "AGENTS.md",
+                    "# Guide\n## 규칙\n- **이력 보관(2026-12-06):** [README](README.md#13-검사) 참고.\n"
+                    "- 금지어는 `#숫자`, `병합됐`, `merged in`입니다.\n"
+                    "~~~\nmerged in #12\n~~~\n",
+                ),
+            ),
+            None,
         ),
         (
             "CLAUDE.md missing @AGENTS.md",
