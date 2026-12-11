@@ -227,6 +227,59 @@ def main():
             "Mac/README.md:1 has broken relative link",
         ),
         (
+            "broken file link in non-core markdown",
+            lambda r: write_file(r, "docs/notes/old.md", "# Old\nSee [gone](../../Mac/Missing.cs).\n"),
+            "docs/notes/old.md:2 has broken relative link",
+        ),
+        (
+            "missing anchor in another markdown file",
+            lambda r: write_file(r, "AGENTS.md", "# Guide\nSee [README](README.md#no-such-section).\n"),
+            "AGENTS.md:2 links to missing anchor '#no-such-section'",
+        ),
+        (
+            "missing same-file anchor",
+            lambda r: write_file(r, "docs/a.md", "# A\n## 1. 시작\nSee [x](#2-끝).\n"),
+            "docs/a.md:3 links to missing anchor '#2-끝'",
+        ),
+        (
+            "valid anchors: Korean punctuation, duplicates, encoded, same file",
+            lambda r: (
+                write_file(
+                    r,
+                    "docs/target.md",
+                    "# T\n## 3단계: 실제 연결 — 아이폰 확인 완료\n### 4.7 Antigravity CLI 조회원 (P5)\n"
+                    "## `--check` 옵션과 **강조**\n## 반복\n## 반복\n",
+                ),
+                write_file(
+                    r,
+                    "docs/source.md",
+                    "# S\n"
+                    "[a](target.md#3단계-실제-연결--아이폰-확인-완료) "
+                    "[b](target.md#47-antigravity-cli-조회원-p5) "
+                    "[c](target.md#--check-옵션과-강조) "
+                    "[d](target.md#반복-1) "
+                    "[e](target.md#%EB%B0%98%EB%B3%B5) "
+                    "[f](#s)\n",
+                ),
+            ),
+            None,
+        ),
+        (
+            "links in code blocks and inline code are ignored",
+            lambda r: write_file(
+                r,
+                "docs/code.md",
+                "# C\n~~~markdown\n[x](missing.md)\n~~~\n```\n[y](#nope)\n```\n"
+                "Inline `[z](missing.md#nope)` stays text.\n",
+            ),
+            None,
+        ),
+        (
+            "heading inside code block is not an anchor",
+            lambda r: write_file(r, "docs/fake.md", "# F\n```\n## Hidden\n```\n[x](#hidden)\n"),
+            "docs/fake.md:5 links to missing anchor '#hidden'",
+        ),
+        (
             "CLAUDE.md missing @AGENTS.md",
             lambda r: write_file(r, "CLAUDE.md", "# Separate rules\n"),
             "CLAUDE.md must reference @AGENTS.md",

@@ -624,7 +624,6 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [Mac/MacQuotaRecoverySmoke.cs](Mac/MacQuotaRecoverySmoke.cs) | Mac native smoke의 합성 회복·조기 초기화 알림, 독립 메뉴·설정·큐·수명 시나리오 |
 | [Mac/MacEarlyResetSmoke.cs](Mac/MacEarlyResetSmoke.cs) | #73의 Mac native smoke 조기 초기화 엔진·모니터·배너 통합·최근 상세/패널 합성 검사 |
 | [Mac/MacXaiQuotaSmoke.cs](Mac/MacXaiQuotaSmoke.cs) | #123의 xAI 주간 크레딧·예약 주기·막대/대비·진단 v2·팝오버 스크롤 합성 검사 |
-| [Mac/MacGeminiModelRowSmoke.cs](Mac/MacGeminiModelRowSmoke.cs) | Mac native smoke의 Gemini 모델 행·막대 수·팝오버/스크롤·행별 설명 시나리오 |
 | [Mac/MacQuotaRowSmoke.cs](Mac/MacQuotaRowSmoke.cs) | Mac native smoke의 한도 행 이름/값 분리(값 전체 폭 보존·이름 가운데 생략·한 번 읽기·팝오버 크기 유지) 시나리오 |
 | [Mac/MacQuotaRowImages.cs](Mac/MacQuotaRowImages.cs) | 환경 변수로 폴더를 줄 때만 합성 한도 행 PNG를 저장하는 Mac smoke 도우미 |
 | [Mac/MacScreenGuard.cs](Mac/MacScreenGuard.cs) | native smoke 전용 화면 선택: 상태 항목의 화면을 우선하고 가려지면 여유 화면을 선택, 모두 가려지면 창 검사를 SKIP(창 이름·크기만 읽음) |
