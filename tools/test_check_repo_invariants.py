@@ -227,6 +227,55 @@ def main():
             "Mac/README.md:1 has broken relative link",
         ),
         (
+            "broken link in non-core doc",
+            lambda r: write_file(r, "docs/archive/OLD.md", "See [gone](../MISSING.md).\n"),
+            "docs/archive/OLD.md:1 has broken relative link '(../MISSING.md)'",
+        ),
+        (
+            "missing anchor in other doc",
+            lambda r: write_file(
+                r, "docs/GUIDE.md", "# Guide\n\n## 3단계: 실제 연결 — 확인 완료\n\nSee [app](../README.md#no-such-heading).\n"
+            ),
+            "docs/GUIDE.md:5 links to missing anchor '#no-such-heading' in 'README.md'",
+        ),
+        (
+            "missing same-file anchor",
+            lambda r: write_file(r, "docs/GUIDE.md", "# Guide\n\nJump to [top](#guide) or [gone](#nowhere).\n"),
+            "docs/GUIDE.md:3 links to missing anchor '#nowhere' in 'docs/GUIDE.md'",
+        ),
+        (
+            "valid anchors (Korean, punctuation, duplicates, html, code fence and inline code ignored)",
+            lambda r: (
+                write_file(
+                    r,
+                    "docs/GUIDE.md",
+                    "# Guide\n\n## 3단계: 실제 연결 절차 — 아이폰 표시 사용자 확인 완료\n\n"
+                    "### 4.7 Antigravity CLI 조회원 (P5)\n\n## Notes\n\n## Notes\n\n"
+                    "## `--self-test` 옵션\n\n<a id=\"custom-anchor\"></a>\n\n"
+                    "~~~markdown\n[fenced](MISSING.md)\n## Fenced heading\n~~~\n\n"
+                    "Inline `[code](MISSING.md)` is ignored.\n",
+                ),
+                write_file(
+                    r,
+                    "README.md",
+                    "# App\n"
+                    "[a](docs/GUIDE.md#3단계-실제-연결-절차--아이폰-표시-사용자-확인-완료) "
+                    "[b](docs/GUIDE.md#47-antigravity-cli-조회원-p5) "
+                    "[c](docs/GUIDE.md#notes-1) [d](docs/GUIDE.md#--self-test-옵션) "
+                    "[e](docs/GUIDE.md#custom-anchor) [f](#app) [g](https://example.com/x#y)\n",
+                ),
+            ),
+            None,
+        ),
+        (
+            "heading inside code fence is not an anchor",
+            lambda r: (
+                write_file(r, "docs/GUIDE.md", "# Guide\n\n```\n## Fenced heading\n```\n"),
+                write_file(r, "README.md", "# App\n[x](docs/GUIDE.md#fenced-heading)\n"),
+            ),
+            "README.md:2 links to missing anchor '#fenced-heading'",
+        ),
+        (
             "CLAUDE.md missing @AGENTS.md",
             lambda r: write_file(r, "CLAUDE.md", "# Separate rules\n"),
             "CLAUDE.md must reference @AGENTS.md",

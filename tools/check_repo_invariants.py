@@ -8,7 +8,10 @@ import argparse
 import glob
 import os
 import re
+import subprocess
 import sys
+import unicodedata
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,13 +31,7 @@ FORBIDDEN_PLIST_KEYS = (
     "CFBundleVersion",
 )
 
-CORE_DOCS = (
-    "AGENTS.md",
-    "CLAUDE.md",
-    "README.md",
-    "VERSION_RECORDS.md",
-    os.path.join("Mac", "README.md"),
-)
+DOC_WALK_SKIP_DIRS = {".git", "bin", "obj", "dist", "artifacts", "node_modules"}
 
 REFLECTION_JSON_RE = re.compile(
     r"\bJsonSerializer\.(?:Serialize|Deserialize|SerializeToUtf8Bytes|DeserializeAsync|SerializeAsync)\s*<"
@@ -44,6 +41,10 @@ CLASS_DECL_RE = re.compile(r"\bclass\s+(\w+)")
 SHARED_INCLUDE_RE = re.compile(r'Include="\$\(MSBuildThisFileDirectory\)\.\./([^"]+)"')
 USING_RE = re.compile(r"^\s*using\s+(?:static\s+)?([A-Za-z0-9_.]+)\s*;", re.MULTILINE)
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
+HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+HTML_ANCHOR_RE = re.compile(r"<a\s+[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 
 
 def read_text(path):
@@ -286,6 +287,73 @@ def check_versions_and_packages(root, errors):
                 )
 
 
+def list_markdown_files(root):
+    """Tracked Markdown files (`git ls-files '*.md'`), or a directory walk outside a git work tree."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--", "*.md"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        result = None
+    if result is not None and result.returncode == 0:
+        rels = [p for p in result.stdout.decode("utf-8").split("\0") if p]
+        return sorted(rel for rel in rels if os.path.isfile(os.path.join(root, rel)))
+
+    rels = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in DOC_WALK_SKIP_DIRS]
+        for name in filenames:
+            if name.endswith(".md"):
+                rels.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return sorted(rels)
+
+
+def iter_markdown_lines(text, strip_inline_code=True):
+    """Yield (lineno, line) for lines outside fenced code blocks; optionally drop inline code spans."""
+    fence = None
+    for lineno, line in enumerate(text.splitlines(), 1):
+        match = FENCE_RE.match(line)
+        if fence is None:
+            if match:
+                fence = match.group(1)
+                continue
+            yield lineno, INLINE_CODE_RE.sub("", line) if strip_inline_code else line
+        elif match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
+                and not line.strip()[len(match.group(1)):].strip():
+            fence = None
+
+
+def github_heading_slug(text):
+    """Approximate GitHub's heading anchor: rendered text, lowercased, punctuation dropped, spaces to '-'."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(`+)(.+?)\1", r"\2", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.lower()
+    kept = []
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if ch in (" ", "-", "_") or cat[0] in ("L", "M", "N"):
+            kept.append(ch)
+    return "".join(kept).replace(" ", "-")
+
+
+def markdown_anchors(text):
+    anchors = set()
+    counts = {}
+    for _, line in iter_markdown_lines(text, strip_inline_code=False):
+        heading = HEADING_RE.match(line)
+        if heading:
+            slug = github_heading_slug(heading.group(2))
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            anchors.add(slug if n == 0 else f"{slug}-{n}")
+        for match in HTML_ANCHOR_RE.finditer(line):
+            anchors.add(match.group(1))
+    return anchors
+
+
 def check_core_docs(root, errors):
     claude_path = os.path.join(root, "CLAUDE.md")
     if os.path.isfile(claude_path):
@@ -294,26 +362,44 @@ def check_core_docs(root, errors):
                 "CLAUDE.md must reference @AGENTS.md so Claude and Codex read the same workspace rules."
             )
 
-    for rel in CORE_DOCS:
+    anchor_cache = {}
+
+    def anchors_for(path):
+        if path not in anchor_cache:
+            anchor_cache[path] = markdown_anchors(read_text(path))
+        return anchor_cache[path]
+
+    for rel in list_markdown_files(root):
         full = os.path.join(root, rel)
-        if not os.path.isfile(full):
-            continue
         base_dir = os.path.dirname(full)
-        for lineno, line in enumerate(read_text(full).splitlines(), 1):
+        for lineno, line in iter_markdown_lines(read_text(full)):
             for match in MD_LINK_RE.finditer(line):
                 target = match.group(1).strip()
-                if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                if target.startswith("<") and ">" in target:
+                    target = target[1:target.index(">")]
+                else:
+                    target = target.split()[0] if target else target
+                if not target or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
                     continue
-                path_part = target.split("#", 1)[0].strip()
-                if not path_part:
-                    continue
-                resolved = os.path.normpath(os.path.join(base_dir, path_part))
+                path_part, _, fragment = target.partition("#")
+                path_part = unquote(path_part.strip())
+                fragment = unquote(fragment.strip())
+                resolved = os.path.normpath(os.path.join(base_dir, path_part)) if path_part else full
+                shown = f"{rel}:{lineno}"
                 if not os.path.exists(resolved):
                     errors.append(
-                        f"{rel.replace(os.sep, '/')}:{lineno} has broken relative link '({target})' "
+                        f"{shown} has broken relative link '({target})' "
                         f"(resolved to '{os.path.relpath(resolved, root).replace(os.sep, '/')}'). "
                         "Fix the relative path or remove the stale link."
                     )
+                    continue
+                if fragment and os.path.isfile(resolved) and resolved.endswith(".md"):
+                    if fragment.lower() not in {a.lower() for a in anchors_for(resolved)}:
+                        errors.append(
+                            f"{shown} links to missing anchor '#{fragment}' in "
+                            f"'{os.path.relpath(resolved, root).replace(os.sep, '/')}'. "
+                            "Update the anchor to match the current heading or remove it."
+                        )
 
 
 def check_repository(root):
@@ -337,7 +423,7 @@ def main():
         print(f"\nFound {len(errors)} repository invariant violation(s).", file=sys.stderr)
         return 1
 
-    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, and core doc links")
+    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, and Markdown links/anchors")
     return 0
 
 
