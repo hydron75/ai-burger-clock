@@ -2,7 +2,7 @@
 
 ## 변경 범위
 
-- #191/#192의 [Antigravity 웹 한도 조회원](../../QUOTA_SOURCES_DESIGN.md#47-antigravity-웹-조회원-p25)을 배포했습니다. 트레이의 `Gemini 사용량` 메뉴에서 별도로 켜며 기본은 꺼짐입니다. 켜면 Gemini 박스 안에 Gemini 앱과 Antigravity 두 부분이 표시됩니다. Antigravity 5시간·주간 행은 추정 리셋을 ‘약’으로 표시합니다.
+- #191/#192의 [Antigravity 웹 한도 조회원](../../QUOTA_SOURCES_DESIGN.md#47-antigravity-cli-조회원-p5)을 배포했습니다. 트레이의 `Gemini 사용량` 메뉴에서 별도로 켜며 기본은 꺼짐입니다. 켜면 Gemini 박스 안에 Gemini 앱과 Antigravity 두 부분이 표시됩니다. Antigravity 5시간·주간 행은 추정 리셋을 ‘약’으로 표시합니다.
 - Antigravity 값과 조회 이벤트는 기존 네 Provider의 모바일 송신 및 알림 대상에서 제외합니다. #191의 P0 합성 송신 9개는 Windows 2.10.0과 바이트 단위로 일치했습니다.
 - 공통 신규 파일은 `AntigravityUsagePage.cs`와 `AntigravityUsageTests.cs`, Windows 신규 파일은 `WindowsAntigravitySession.cs`입니다. `AccountQuotaMonitor.cs`·`QuotaSources.cs`·`QuotaPanelModel.cs`와 Windows 세션·설정·화면 코드가 새 조회원을 연결합니다. #193에서는 `AiBurgerClock.csproj`의 버전 필드 세 개를 올렸습니다. 이 기록 PR은 새 문서와 `README.md`, `CODE_GUIDE.md`, `BACKLOG.md`를 갱신합니다.
 
