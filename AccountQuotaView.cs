@@ -379,12 +379,8 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         {
             var credit = credits.Rows[i];
             var label = creditRows[i];
-            // The shared credit model calls OpenAI ChatGPT. Match the Windows API menu only in the label prefix.
-            string Display(string value) => credit.Provider == ApiCreditProvider.OpenAI &&
-                value.StartsWith(credit.NameText, StringComparison.Ordinal)
-                ? nameof(ApiCreditProvider.OpenAI) + value[credit.NameText.Length..] : value;
-            string detail = Display(credit.Detail);
-            ApplyLine(label, new QuotaLine(Display(credit.Text), credit.Tone, detail));
+            string detail = credit.Detail;
+            ApplyLine(label, new QuotaLine(credit.Text, credit.Tone, detail));
             if (creditTip.GetToolTip(label) != detail) creditTip.SetToolTip(label, detail);
         }
         foreach (var section in sections)

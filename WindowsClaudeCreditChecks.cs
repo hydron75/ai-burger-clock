@@ -115,6 +115,9 @@ internal static class WindowsApiCreditChecks
                 var rows = ApiCreditPanelModel.Section(both.Snapshot(), now)!.Rows;
                 Check(reader.Calls == 2 && rows.Count == 2 && rows[0].Provider == claude && rows[1].Provider == openAi &&
                     rows[1].ValueText.Contains("$8.00"), "OpenAI reads once beside restored Claude");
+                string name = ProviderNames.ApiCredit(ApiCreditProvider.OpenAI);
+                Check(rows[1].NameText == name && rows[1].Text.StartsWith(name, StringComparison.Ordinal) &&
+                    rows[1].Detail.StartsWith(name, StringComparison.Ordinal), "OpenAI row and detail use the shared name");
                 Check(rows[0].Refresh.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
                     rows[1].Refresh is { DailyCountUsed: 1, CooldownRemainingSeconds: 60 },
                     "Claude daily cap and OpenAI cooldown are independent");
@@ -167,11 +170,11 @@ internal static class WindowsApiCreditChecks
             check(labels.Length == 2 && labels[0].Bottom <= labels[1].Top && labels[1].Bottom <= box.Height,
                 "Two credit rows fit without overlap");
             for (int i = 0; i < states.Length; i++)
-                check(labels[i].Text.StartsWith(states[i].Provider.ToString(), StringComparison.Ordinal) &&
-                    labels[i].AccessibleDescription!.StartsWith(states[i].Provider.ToString(), StringComparison.Ordinal) &&
+                check(labels[i].Text.StartsWith(ProviderNames.ApiCredit(states[i].Provider), StringComparison.Ordinal) &&
+                    labels[i].AccessibleDescription!.StartsWith(ProviderNames.ApiCredit(states[i].Provider), StringComparison.Ordinal) &&
                     labels[i].AccessibleDescription!.Contains("잠시 후 다시 조회 가능"), "Provider credit label and cooldown");
             panel.UpdateQuotas([], now, credits: ApiCreditPanelModel.Section([states[1]], now));
-            check(panel.Controls["ApiCreditBox"]!.Controls.OfType<Label>().Skip(1).Single().Text.StartsWith("OpenAI"),
+            check(panel.Controls["ApiCreditBox"]!.Controls.OfType<Label>().Skip(1).Single().Text.StartsWith(ProviderNames.ApiCredit(ApiCreditProvider.OpenAI), StringComparison.Ordinal),
                 "OpenAI remains when Claude turns off");
             panel.UpdateQuotas([], now);
             check(!panel.Controls.ContainsKey("ApiCreditBox"), "credit rows hidden when off");
