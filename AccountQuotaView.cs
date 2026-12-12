@@ -27,7 +27,7 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     private bool filteringDetailInput;
     private string layoutKey = "";
     private bool sizingBoxes;
-    private Label? creditRow;
+    private readonly List<Label> creditRows = new();
     private readonly ToolTip creditTip = new() { AutoPopDelay = 20000 };
 
     public AccountQuotaView() : this(() => Cursor.Position) { }
@@ -353,27 +353,35 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
                 box.Height = Scale(rowY);
                 y += rowY + 6;
             }
-            creditRow = null;
+            creditRows.Clear();
             if (credits is not null)
             {
-                var box = new Panel { Name = "ClaudeCreditBox", Location = new Point(0, Scale(y)),
-                    Size = new Size(ClientSize.Width, Scale(50)), BackColor = Color.White };
+                var box = new Panel { Name = "ApiCreditBox", Location = new Point(0, Scale(y)),
+                    Size = new Size(ClientSize.Width, Scale(30 + 20 * credits.Rows.Count)), BackColor = Color.White };
                 Controls.Add(box);
                 var title = new Label { Text = credits.Heading, Font = headingFont, Location = new Point(Scale(8), Scale(4)),
                     Size = new Size(box.Width - Scale(16), Scale(20)) };
-                creditRow = new Label { Font = rowFont, Location = new Point(Scale(8), Scale(25)),
-                    Size = title.Size, AutoEllipsis = true, UseMnemonic = false };
-                box.Controls.AddRange([title, creditRow]);
-                y += 56;
+                box.Controls.Add(title);
+                for (int index = 0; index < credits.Rows.Count; index++)
+                {
+                    var label = new Label { Font = rowFont, Location = new Point(Scale(8), Scale(25 + 20 * index)),
+                        Size = title.Size, AutoEllipsis = true, UseMnemonic = false };
+                    creditRows.Add(label);
+                    box.Controls.Add(label);
+                }
+                y += 36 + 20 * credits.Rows.Count;
             }
             AutoScrollMinSize = new Size(0, Scale(Math.Max(0, y - 6)));
             ResumeLayout();
             PerformLayout(); // Recalculate scroll ranges after OnResize narrows the boxes.
         }
-        if (creditRow is not null && credits?.Rows.Single() is { } credit)
+        for (int i = 0; credits is not null && i < credits.Rows.Count; i++)
         {
-            ApplyLine(creditRow, new QuotaLine(credit.Text, credit.Tone, credit.Detail));
-            if (creditTip.GetToolTip(creditRow) != credit.Detail) creditTip.SetToolTip(creditRow, credit.Detail);
+            var credit = credits.Rows[i];
+            var label = creditRows[i];
+            string detail = credit.Detail;
+            ApplyLine(label, new QuotaLine(credit.Text, credit.Tone, detail));
+            if (creditTip.GetToolTip(label) != detail) creditTip.SetToolTip(label, detail);
         }
         foreach (var section in sections)
         {

@@ -56,7 +56,7 @@ namespace AiBurgerClock
         private readonly UsageStore store;
         private readonly HttpClient? ownedHttpClient; // Null when the caller supplied the client.
         private readonly StatusMonitor? monitor;
-        private readonly WindowsClaudeCredits? credits;
+        private readonly WindowsApiCredits? credits;
         private readonly AccountQuotaMonitor? quotaMonitor;
         private readonly WindowsQuotaExportService mobileExport;
         private readonly WindowsQuotaExportBridge? mobileExportBridge;
@@ -208,7 +208,8 @@ namespace AiBurgerClock
                 if (statusHttpClient is null)
                 {
                     credits = new(statusWindow, store, OnProviderChanged);
-                    menu.Items.Insert(menu.Items.IndexOf(mobileExportMenuItem), credits.CreateMenu(statusWindow));
+                    foreach (var site in CreditSite.Supported)
+                        menu.Items.Insert(menu.Items.IndexOf(mobileExportMenuItem), credits.CreateMenu(statusWindow, site.Provider));
                 }
                 monitor.Changed += OnProviderChanged;
                 quotaMonitor.Changed += OnProviderChanged;

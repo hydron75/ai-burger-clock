@@ -539,15 +539,25 @@ internal static class QuotaToolTipUiChecks
         var now = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
         const QuotaProvider provider = QuotaProvider.Gemini;
         QuotaState[] states = [new(provider, Mode: QuotaSourceMode.Off)];
-        var credits = ApiCreditPanelModel.Section([new(ApiCreditProvider.Claude, ApiCreditSourceMode.Active)], now);
+        var credits = ApiCreditPanelModel.Section([new(ApiCreditProvider.Claude, ApiCreditSourceMode.Active),
+            new(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active)], now);
         view.UpdateQuotas(states, now, credits: credits);
         var row = view.Controls["GeminiQuotaBox"]!.Controls.OfType<Label>().First();
-        var credit = view.Controls["ClaudeCreditBox"]!.Controls.OfType<Label>().Last();
+        var creditRows = view.Controls["ApiCreditBox"]!.Controls.OfType<Label>().Skip(1).ToArray();
+        var credit = creditRows.Last();
         var from = row.PointToScreen(new Point(2, 2));
         var to = credit.PointToScreen(new Point(2, 2));
         var area = view.RectangleToScreen(view.ClientRectangle);
         check(view.Visible && area.Contains(from) && area.Contains(to), "Provider and credit rows are in the visible quota view");
 
+        foreach (var label in creditRows)
+        {
+            pointer = from;
+            view.ShowDetail(provider, pointer);
+            pointer = label.PointToScreen(new Point(2, 2));
+            view.CheckDetailPointer(pointer);
+            check(area.Contains(pointer) && !view.Details.Visible, "Each API credit row excludes Provider details");
+        }
         pointer = from;
         view.ShowDetail(provider, pointer);
         check(view.Details.Visible && !view.Details.VerticalScroll.Visible, "Short Provider detail opens before moving to credits");
