@@ -257,11 +257,12 @@ internal sealed class StatusWindow : Form
     internal void UseGeminiWebQuota() => details.SetToolTip(quotaButton,
         "ChatGPT (Work/Codex) · Claude · xAI (Grok 주간 크레딧) 계정 한도와 로그인한 Gemini 앱 사용량을 표시합니다. 공식 서비스 상태는 별도로 표시합니다.");
     internal void UpdateQuotas(IReadOnlyList<QuotaState> quotas, DateTimeOffset now,
-        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
+        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null,
+        ApiCreditSectionText? credits = null)
     {
         // Refresh stays tied to the official status poll: a quota CLI read can take up to
         // 30-40s, and a click while it runs only skips the provider already refreshing.
-        quotaView.UpdateQuotas(quotas, now, recentEarlyResets);
+        quotaView.UpdateQuotas(quotas, now, recentEarlyResets, credits);
         SetQuotaCaption();
     }
 
