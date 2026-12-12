@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -6,12 +7,20 @@ namespace AiBurgerClock;
 internal sealed partial class UsageStore
 {
     internal const int ApiCreditCacheVersion = 1;
+    internal const int ApiCreditDailyCountVersion = 1;
     internal const int MaximumApiCreditCacheBytes = 64 * 1024;
+    internal const int MaximumApiCreditDailyCountBytes = 1024;
     private const string ApiCreditCacheKeyPrefix = "ApiCreditCache.v1.";
+    private const string ApiCreditDailyCountKeyPrefix = "ApiCreditDailyCount.v1.";
 
     internal static string ApiCreditCacheKey(ApiCreditProvider provider) =>
         Enum.IsDefined(provider)
             ? ApiCreditCacheKeyPrefix + provider
+            : throw new ArgumentOutOfRangeException(nameof(provider));
+
+    internal static string ApiCreditDailyCountKey(ApiCreditProvider provider) =>
+        Enum.IsDefined(provider)
+            ? ApiCreditDailyCountKeyPrefix + provider
             : throw new ArgumentOutOfRangeException(nameof(provider));
 
     internal Task WriteApiCreditCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken = default) =>
@@ -46,6 +55,7 @@ internal sealed partial class UsageStore
             return cache;
         }, cancellationToken);
 
+    // Logout removes only the cached reading; the KST daily lookup counter is intentionally preserved.
     internal Task DeleteApiCreditCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default) =>
         ExecuteAsync(connection =>
         {
@@ -55,6 +65,52 @@ internal sealed partial class UsageStore
             command.Parameters.AddWithValue("$key", key);
             return command.ExecuteNonQuery();
         }, cancellationToken);
+
+    internal Task WriteApiCreditDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(connection =>
+        {
+            ArgumentNullException.ThrowIfNull(dailyCount);
+            string key = ApiCreditDailyCountKey(provider);
+            ValidateApiCreditDailyCount(dailyCount);
+            string json = JsonSerializer.Serialize(dailyCount, ApiCreditJsonContext.Default.ApiCreditDailyCount);
+            if (Encoding.UTF8.GetByteCount(json) > MaximumApiCreditDailyCountBytes)
+                throw new InvalidDataException("Invalid API credit daily count size.");
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO AppMetadata(Key,Value) VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;";
+            command.Parameters.AddWithValue("$key", key);
+            command.Parameters.AddWithValue("$value", json);
+            command.ExecuteNonQuery();
+            return true;
+        }, cancellationToken);
+
+    internal Task<ApiCreditDailyCount?> ReadApiCreditDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default) =>
+        ExecuteAsync<ApiCreditDailyCount?>(connection =>
+        {
+            string key = ApiCreditDailyCountKey(provider);
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT Value FROM AppMetadata WHERE Key=$key;";
+            command.Parameters.AddWithValue("$key", key);
+            if (command.ExecuteScalar() is not string json) return null;
+            if (Encoding.UTF8.GetByteCount(json) > MaximumApiCreditDailyCountBytes)
+                throw new InvalidDataException("Invalid API credit daily count size.");
+            var dailyCount = JsonSerializer.Deserialize(json, ApiCreditJsonContext.Default.ApiCreditDailyCount)
+                ?? throw new InvalidDataException("Invalid API credit daily count.");
+            ValidateApiCreditDailyCount(dailyCount);
+            return dailyCount;
+        }, cancellationToken);
+
+    internal static void ValidateApiCreditDailyCount(ApiCreditDailyCount dailyCount)
+    {
+        if (dailyCount is null ||
+            dailyCount.Version != ApiCreditDailyCountVersion ||
+            dailyCount.Count is < 0 or > 10_000 ||
+            string.IsNullOrEmpty(dailyCount.DateKst) ||
+            dailyCount.DateKst.Length != 10 ||
+            !DateOnly.TryParseExact(dailyCount.DateKst, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            throw new InvalidDataException("Invalid API credit daily count.");
+        }
+    }
 
     internal static void ValidateApiCreditCache(ApiCreditCache cache, ApiCreditProvider expectedProvider)
     {

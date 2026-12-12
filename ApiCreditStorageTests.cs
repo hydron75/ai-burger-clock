@@ -19,10 +19,13 @@ internal static class ApiCreditStorageTests
         var store = new UsageStore(dbPath);
         await store.InitializeAsync();
 
-        // 1. Existing schema version remains 2 and missing cache reads null
+        // 1. Existing schema version remains 2 and missing cache/daily-count read null
         Check(UsageStore.SchemaVersion == 2, "SchemaVersion remains 2");
         foreach (var provider in ApiCreditProviders.All)
+        {
             Check(await store.ReadApiCreditCacheAsync(provider) is null, $"missing {provider} cache returns null");
+            Check(await store.ReadApiCreditDailyCountAsync(provider) is null, $"missing {provider} daily count returns null");
+        }
 
         // 2. Round-trip write/read/delete across all 3 providers
         var claudeExpiry = new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero);
@@ -82,12 +85,34 @@ internal static class ApiCreditStorageTests
               googleBack.Reading.SoonestExpiryUtc == googleExpiry,
             "Google KRW decimal cache round-trip");
 
-        // Deleting one provider cache does not affect others
+        // 3. Daily count persistence survives cache deletion (logout never resets daily count)
+        var daily = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", 7);
+        await store.WriteApiCreditDailyCountAsync(ApiCreditProvider.GoogleAi, daily);
+        var dailyBack = await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.GoogleAi);
+        Check(dailyBack == daily, "daily count round-trip");
+
         await store.DeleteApiCreditCacheAsync(ApiCreditProvider.GoogleAi);
         Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null, "Google cache deleted");
+        Check(await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.GoogleAi) == daily,
+            "deleting cache preserves KST daily lookup count");
         Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is not null, "Claude cache preserved after Google delete");
 
-        // 3. Validation rejects corrupted or inconsistent cache structures
+        // 4. Daily count validation rejects malformed entries
+        void ExpectInvalidDaily(ApiCreditDailyCount bad, string label)
+        {
+            bool threw = false;
+            try { UsageStore.ValidateApiCreditDailyCount(bad); }
+            catch (InvalidDataException) { threw = true; }
+            Check(threw, label);
+        }
+
+        ExpectInvalidDaily(new(2, "2035-04-15", 1), "reject wrong daily count version");
+        ExpectInvalidDaily(new(1, "2035-04-15", -1), "reject negative daily count");
+        ExpectInvalidDaily(new(1, "2035-04-15", 20_000), "reject out-of-range daily count");
+        ExpectInvalidDaily(new(1, "2035/04/15", 1), "reject invalid KST date format");
+        ExpectInvalidDaily(new(1, "2035-02-30", 1), "reject nonexistent calendar date");
+
+        // 5. Cache validation rejects corrupted or inconsistent cache structures
         void ExpectInvalid(ApiCreditCache bad, ApiCreditProvider expected, string label)
         {
             bool threw = false;
@@ -124,19 +149,25 @@ internal static class ApiCreditStorageTests
             }
         }, ApiCreditProvider.Claude, "reject non-UTC expiry offset");
 
-        // 4. Corrupt raw JSON and oversized (>64 KiB) rows in AppMetadata throw InvalidDataException
+        // 6. Corrupt raw JSON and oversized rows in AppMetadata fail reads
         await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), "{not-valid-json");
         bool corruptThrew = false;
         try { await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI); }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException) { corruptThrew = true; }
-        Check(corruptThrew, "corrupt JSON fails read");
+        Check(corruptThrew, "corrupt JSON fails cache read");
 
         string oversized = new string('x', UsageStore.MaximumApiCreditCacheBytes + 64);
         await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), oversized);
         bool oversizedThrew = false;
         try { await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI); }
         catch (InvalidDataException) { oversizedThrew = true; }
-        Check(oversizedThrew, "oversized (>64 KiB) JSON fails read");
+        Check(oversizedThrew, "oversized (>64 KiB) JSON fails cache read");
+
+        await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.OpenAI), new string('x', 2048));
+        bool oversizedDailyThrew = false;
+        try { await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI); }
+        catch (InvalidDataException) { oversizedDailyThrew = true; }
+        Check(oversizedDailyThrew, "oversized daily count JSON fails read");
 
         return count;
     }

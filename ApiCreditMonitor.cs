@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AiBurgerClock;
 
 internal sealed record ApiCreditState(
@@ -6,18 +8,22 @@ internal sealed record ApiCreditState(
     ApiCreditReading? Reading = null,
     DateTimeOffset? CheckedAtUtc = null,
     DateTimeOffset? LastSuccessfulCheckUtc = null,
-    DateTimeOffset? NextCheckUtc = null,
     bool IsRefreshing = false,
     bool IsPrevious = false,
     ApiCreditFailure? Failure = null,
-    string CacheError = "")
+    string CacheError = "",
+    DateTimeOffset? CooldownUntilUtc = null,
+    string? DailyCountDateKst = null,
+    int DailyCountUsed = 0)
 {
     public override string ToString() => nameof(ApiCreditState);
 }
 
 internal sealed class ApiCreditMonitor : IDisposable
 {
-    internal static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(ApiCreditPages.PollMinutes);
+    internal static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan StaleThreshold = TimeSpan.FromHours(24);
+    internal const int DailyRefreshLimit = 20;
 
     private sealed class ProviderRun(ApiCreditProvider provider, ApiCreditSourceMode mode)
     {
@@ -27,6 +33,10 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal long Generation;
         internal bool ManualRequested;
+        internal bool DailyCountLoaded;
+        internal string? DailyCountDateKst;
+        internal int DailyCountUsed;
+        internal DateTimeOffset? CooldownUntilUtc;
         internal CancellationTokenSource? ActiveRead;
         internal Task? ReadCancellation;
     }
@@ -41,7 +51,9 @@ internal sealed class ApiCreditMonitor : IDisposable
     private string? googleBillingAccountId;
     private Task? runner;
     private Task? lifetimeCancellation;
+    private int activeHolders;
     private bool disposed;
+    private bool handlesDisposed;
 
     public event Action? Changed;
 
@@ -64,6 +76,28 @@ internal sealed class ApiCreditMonitor : IDisposable
         runs = ApiCreditProviders.All.ToDictionary(
             provider => provider,
             provider => new ProviderRun(provider, InitialMode(provider, reader, initialSettings, googleBillingAccountId)));
+    }
+
+    internal static string KstDateKey(DateTimeOffset utc) =>
+        AgentSchedule.ToKst(utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    internal static ApiCreditRefreshAvailability EvaluateRefreshAvailability(ApiCreditState state, DateTimeOffset nowUtc)
+    {
+        string todayKst = KstDateKey(nowUtc);
+        int used = string.Equals(state.DailyCountDateKst, todayKst, StringComparison.Ordinal) ? state.DailyCountUsed : 0;
+
+        if (state.Mode != ApiCreditSourceMode.Active)
+            return new(false, ApiCreditRefreshBlockReason.Inactive, 0, used, DailyRefreshLimit);
+        if (state.IsRefreshing)
+            return new(false, ApiCreditRefreshBlockReason.Busy, 0, used, DailyRefreshLimit);
+        if (used >= DailyRefreshLimit)
+            return new(false, ApiCreditRefreshBlockReason.DailyLimitReached, 0, used, DailyRefreshLimit);
+        if (state.CooldownUntilUtc is { } cooldownUntil && cooldownUntil > nowUtc)
+        {
+            int remainingSeconds = Math.Max(1, (int)Math.Ceiling((cooldownUntil - nowUtc).TotalSeconds));
+            return new(false, ApiCreditRefreshBlockReason.Cooldown, remainingSeconds, used, DailyRefreshLimit);
+        }
+        return new(true, ApiCreditRefreshBlockReason.None, 0, used, DailyRefreshLimit);
     }
 
     private static ApiCreditSourceMode InitialMode(
@@ -97,55 +131,86 @@ internal sealed class ApiCreditMonitor : IDisposable
         lock (sync)
         {
             var now = utcNow().ToUniversalTime();
+            string todayKst = KstDateKey(now);
             return ApiCreditProviders.All.Select(provider =>
             {
-                var state = runs[provider].State;
-                if (state.Reading is null) return state;
-                bool stale = state.IsPrevious ||
-                    (state.NextCheckUtc is { } next && now > next.AddMinutes(5)) ||
-                    (state.LastSuccessfulCheckUtc is { } success && now < success.AddMinutes(-5));
-                return stale == state.IsPrevious ? state : state with { IsPrevious = stale };
+                var entry = runs[provider];
+                var state = entry.State;
+                int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
+                    ? entry.DailyCountUsed : 0;
+                DateTimeOffset? activeCooldown = entry.CooldownUntilUtc is { } cd && cd > now ? cd : null;
+                bool stale = state.Reading is not null && (
+                    state.IsPrevious ||
+                    state.LastSuccessfulCheckUtc is not { } success ||
+                    now - success >= StaleThreshold ||
+                    now < success.AddMinutes(-5));
+
+                return state with
+                {
+                    IsPrevious = stale,
+                    CooldownUntilUtc = activeCooldown,
+                    DailyCountDateKst = todayKst,
+                    DailyCountUsed = usedToday
+                };
             }).ToArray();
         }
+    }
+
+    public ApiCreditRefreshAvailability GetRefreshAvailability(ApiCreditProvider provider)
+    {
+        var now = utcNow().ToUniversalTime();
+        var state = Snapshot().Single(item => item.Provider == provider);
+        return EvaluateRefreshAvailability(state, now);
     }
 
     public void Start()
     {
         lock (sync)
         {
-            if (disposed || reader is null) return;
-            runner ??= Task.WhenAll(runs.Values.Select(entry => Task.Run(() => RunAsync(entry))));
-        }
-    }
-
-    public void RequestRefresh()
-    {
-        lock (sync)
-        {
-            if (disposed || lifetime.IsCancellationRequested) return;
+            if (disposed || reader is null || runner is not null) return;
+            var tasks = new List<Task>(runs.Count);
             foreach (var entry in runs.Values)
             {
-                if (entry.State.Mode != ApiCreditSourceMode.Active || entry.State.IsRefreshing) continue;
-                entry.ManualRequested = true;
-                Signal(entry);
+                activeHolders++;
+                tasks.Add(Task.Run(() => RunAsync(entry)));
             }
+            runner = Task.WhenAll(tasks);
         }
     }
 
-    internal void RequestProviderRefresh(ApiCreditProvider provider)
+    // Manual-only per-provider refresh. Never polls all providers at once.
+    public ApiCreditRefreshBlockReason RequestProviderRefresh(ApiCreditProvider provider)
     {
         lock (sync)
         {
+            if (disposed || lifetime.IsCancellationRequested)
+                return ApiCreditRefreshBlockReason.Inactive;
+
             var entry = runs[provider];
-            if (disposed || lifetime.IsCancellationRequested ||
-                entry.State.Mode != ApiCreditSourceMode.Active || entry.State.IsRefreshing)
-                return;
+            var now = utcNow().ToUniversalTime();
+            string todayKst = KstDateKey(now);
+            int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
+                ? entry.DailyCountUsed : 0;
+            var effectiveState = entry.State with
+            {
+                CooldownUntilUtc = entry.CooldownUntilUtc,
+                DailyCountDateKst = todayKst,
+                DailyCountUsed = usedToday
+            };
+
+            var availability = EvaluateRefreshAvailability(effectiveState, now);
+            if (!availability.CanRefresh) return availability.Reason;
+
             entry.ManualRequested = true;
-            Signal(entry);
+            SignalLocked(entry);
+            return ApiCreditRefreshBlockReason.None;
         }
     }
 
-    internal void SetProviderActive(ApiCreditProvider provider, string? billingAccountId = null)
+    internal void SetProviderActive(
+        ApiCreditProvider provider,
+        string? billingAccountId = null,
+        bool triggerInitialRead = true)
     {
         lock (sync)
         {
@@ -161,11 +226,19 @@ internal sealed class ApiCreditMonitor : IDisposable
             }
             if (disposed || lifetime.IsCancellationRequested) return;
 
+            bool recoveringFromLoginRequired = entry.State.Failure?.Kind == ApiCreditFailureKind.LoginRequired;
+            if (recoveringFromLoginRequired) entry.CooldownUntilUtc = null;
+
             entry.Generation++;
-            entry.State = new(provider, Mode: ApiCreditSourceMode.Active);
-            entry.ManualRequested = true;
+            entry.State = new(
+                provider,
+                Mode: ApiCreditSourceMode.Active,
+                CooldownUntilUtc: entry.CooldownUntilUtc,
+                DailyCountDateKst: entry.DailyCountDateKst,
+                DailyCountUsed: entry.DailyCountUsed);
+            entry.ManualRequested = triggerInitialRead;
             entry.ReadCancellation ??= entry.ActiveRead?.CancelAsync();
-            Signal(entry);
+            SignalLocked(entry);
         }
         RaiseChanged();
     }
@@ -180,11 +253,17 @@ internal sealed class ApiCreditMonitor : IDisposable
                 googleBillingAccountId = null;
             if (disposed || lifetime.IsCancellationRequested) return;
 
+            // Preserve daily lookup count and cooldown across Off/Logout.
             entry.Generation++;
-            entry.State = new(provider, Mode: ApiCreditSourceMode.Off);
+            entry.State = new(
+                provider,
+                Mode: ApiCreditSourceMode.Off,
+                CooldownUntilUtc: entry.CooldownUntilUtc,
+                DailyCountDateKst: entry.DailyCountDateKst,
+                DailyCountUsed: entry.DailyCountUsed);
             entry.ManualRequested = false;
             entry.ReadCancellation ??= entry.ActiveRead?.CancelAsync();
-            Signal(entry);
+            SignalLocked(entry);
         }
         RaiseChanged();
     }
@@ -199,34 +278,70 @@ internal sealed class ApiCreditMonitor : IDisposable
             if (provider == ApiCreditProvider.GoogleAi)
                 googleBillingAccountId = null;
         }
+        // Only the cached reading is deleted; the KST daily counter stays persisted.
         return store is null ? Task.CompletedTask : store.DeleteApiCreditCacheAsync(provider, cancellationToken);
     }
 
     internal async Task WaitReadAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
     {
-        var entry = runs[provider];
-        await entry.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        entry.Gate.Release();
+        if (!TryEnterHolder()) return;
+        try
+        {
+            var entry = runs[provider];
+            await entry.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entry.Gate.Release();
+        }
+        finally { ExitHolder(); }
     }
 
-    private static void Signal(ProviderRun entry)
+    private void SignalLocked(ProviderRun entry)
     {
-        if (entry.Wake.CurrentCount == 0) entry.Wake.Release();
+        if (!handlesDisposed && entry.Wake.CurrentCount == 0)
+            entry.Wake.Release();
     }
 
-    private TimeSpan? Delay(ProviderRun entry)
+    private bool TryEnterHolder()
     {
-        var state = entry.State;
-        if (state.Mode != ApiCreditSourceMode.Active) return null;
-        if (entry.ManualRequested) return TimeSpan.Zero;
-        if (state.NextCheckUtc is { } next) return next - utcNow().ToUniversalTime();
-        return state.Failure?.Kind == ApiCreditFailureKind.LoginRequired ? null : TimeSpan.Zero;
+        lock (sync)
+        {
+            if (disposed || handlesDisposed) return false;
+            activeHolders++;
+            return true;
+        }
+    }
+
+    private void ExitHolder()
+    {
+        bool shouldDisposeHandles = false;
+        lock (sync)
+        {
+            activeHolders--;
+            if (disposed && activeHolders == 0 && !handlesDisposed)
+            {
+                handlesDisposed = true;
+                shouldDisposeHandles = true;
+            }
+        }
+        if (shouldDisposeHandles) DisposeHandles();
+    }
+
+    private void DisposeHandles()
+    {
+        lifetime.Dispose();
+        foreach (var entry in runs.Values)
+        {
+            entry.Wake.Dispose();
+            entry.Gate.Dispose();
+        }
     }
 
     internal async Task RestoreCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
     {
         var entry = runs[provider];
         if (store is null) return;
+
+        await EnsureDailyCountLoadedAsync(entry, cancellationToken).ConfigureAwait(false);
+
         lock (sync)
             if (entry.Generation != 0 || entry.State.Mode != ApiCreditSourceMode.Active) return;
 
@@ -263,6 +378,50 @@ internal sealed class ApiCreditMonitor : IDisposable
         if (updated) RaiseChanged();
     }
 
+    private async Task EnsureDailyCountLoadedAsync(ProviderRun entry, CancellationToken cancellationToken)
+    {
+        if (store is null) return;
+        lock (sync)
+            if (entry.DailyCountLoaded) return;
+
+        ApiCreditDailyCount? stored = null;
+        try { stored = await store.ReadApiCreditDailyCountAsync(entry.Provider, cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { /* Treat corrupted daily count as unreadable without crashing startup. */ }
+
+        bool updated = false;
+        lock (sync)
+        {
+            if (entry.DailyCountLoaded) return;
+            entry.DailyCountLoaded = true;
+            if (stored is not null)
+            {
+                if (entry.DailyCountDateKst is null ||
+                    string.CompareOrdinal(stored.DateKst, entry.DailyCountDateKst) > 0)
+                {
+                    entry.DailyCountDateKst = stored.DateKst;
+                    entry.DailyCountUsed = stored.Count;
+                    updated = true;
+                }
+                else if (string.Equals(stored.DateKst, entry.DailyCountDateKst, StringComparison.Ordinal) &&
+                         stored.Count > entry.DailyCountUsed)
+                {
+                    entry.DailyCountUsed = stored.Count;
+                    updated = true;
+                }
+            }
+            if (updated)
+            {
+                entry.State = entry.State with
+                {
+                    DailyCountDateKst = entry.DailyCountDateKst,
+                    DailyCountUsed = entry.DailyCountUsed
+                };
+            }
+        }
+        if (updated) RaiseChanged();
+    }
+
     private async Task RunAsync(ProviderRun entry)
     {
         try
@@ -270,149 +429,221 @@ internal sealed class ApiCreditMonitor : IDisposable
             await RestoreCacheAsync(entry.Provider, lifetime.Token).ConfigureAwait(false);
             while (!lifetime.IsCancellationRequested)
             {
-                await RefreshProviderIfDueAsync(entry.Provider, lifetime.Token).ConfigureAwait(false);
-                TimeSpan? delay;
-                lock (sync) delay = Delay(entry);
-                if (delay is { } due)
-                    await entry.Wake.WaitAsync(due > TimeSpan.Zero ? due : TimeSpan.FromSeconds(1), lifetime.Token).ConfigureAwait(false);
-                else
-                    await entry.Wake.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                await RefreshProviderIfRequestedAsync(entry.Provider, lifetime.Token).ConfigureAwait(false);
+                bool hasPending;
+                lock (sync) hasPending = entry.State.Mode == ApiCreditSourceMode.Active && entry.ManualRequested;
+                if (hasPending) continue;
+                // Manual-only: sleep indefinitely until an explicit RequestProviderRefresh or lifecycle change.
+                await entry.Wake.WaitAsync(lifetime.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { ExitHolder(); }
     }
 
-    internal async Task RefreshProviderIfDueAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
+    internal async Task RefreshProviderIfRequestedAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
     {
-        if (reader is null) return;
+        if (reader is null || !TryEnterHolder()) return;
+        bool gateAcquired = false;
         var entry = runs[provider];
-        lock (sync)
-            if (entry.State.Mode != ApiCreditSourceMode.Active) return;
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
-        if (!await entry.Gate.WaitAsync(0, linked.Token).ConfigureAwait(false)) return;
-
-        bool started = false;
-        long generation = 0;
-        string? url;
-        string? googleId = null;
-
         try
         {
             lock (sync)
-            {
-                if (disposed || entry.State.Mode != ApiCreditSourceMode.Active ||
-                    Delay(entry) is not { } due || due > TimeSpan.Zero)
-                    return;
+                if (entry.State.Mode != ApiCreditSourceMode.Active || !entry.ManualRequested) return;
 
-                if (provider == ApiCreditProvider.GoogleAi)
-                {
-                    if (!ApiCreditPages.IsValidGoogleBillingAccountId(googleBillingAccountId))
-                        return;
-                    googleId = googleBillingAccountId;
-                    url = ApiCreditPages.GoogleBillingUrl(googleId!);
-                }
-                else
-                {
-                    url = provider == ApiCreditProvider.Claude
-                        ? ApiCreditPages.ClaudeUrl
-                        : ApiCreditPages.OpenAiUrl;
-                }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+            if (!await entry.Gate.WaitAsync(0, linked.Token).ConfigureAwait(false)) return;
+            gateAcquired = true;
 
-                generation = entry.Generation;
-                entry.ActiveRead = linked;
-                entry.ManualRequested = false;
-                entry.State = entry.State with { IsRefreshing = true, NextCheckUtc = null };
-                started = true;
-            }
-            RaiseChanged();
-            linked.Token.ThrowIfCancellationRequested();
+            bool started = false;
+            long generation = 0;
+            string? url = null;
+            string? googleId = null;
+            ApiCreditDailyCount? countToPersist = null;
 
-            ApiCreditPageLoad load;
             try
             {
-                load = await reader.LoadAsync(provider, url!, ApiCreditPages.ReadScript, linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (linked.IsCancellationRequested) { throw; }
-            catch
-            {
-                load = ApiCreditPageLoad.LoadFailed;
-            }
+                await EnsureDailyCountLoadedAsync(entry, linked.Token).ConfigureAwait(false);
 
-            linked.Token.ThrowIfCancellationRequested();
-            var now = utcNow().ToUniversalTime();
-            var parsed = ApiCreditPages.Parse(provider, load, now, timeZone, googleId);
+                lock (sync)
+                {
+                    if (disposed || entry.State.Mode != ApiCreditSourceMode.Active || !entry.ManualRequested)
+                        return;
 
-            Task<string>? cacheWrite = null;
-            lock (sync)
-            {
-                if (generation != entry.Generation) return;
+                    var startNow = utcNow().ToUniversalTime();
+                    string todayKst = KstDateKey(startNow);
+                    int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
+                        ? entry.DailyCountUsed : 0;
+
+                    var effectiveState = entry.State with
+                    {
+                        CooldownUntilUtc = entry.CooldownUntilUtc,
+                        DailyCountDateKst = todayKst,
+                        DailyCountUsed = usedToday
+                    };
+                    if (!EvaluateRefreshAvailability(effectiveState, startNow).CanRefresh)
+                    {
+                        entry.ManualRequested = false;
+                        return;
+                    }
+
+                    if (provider == ApiCreditProvider.GoogleAi)
+                    {
+                        if (!ApiCreditPages.IsValidGoogleBillingAccountId(googleBillingAccountId))
+                        {
+                            entry.ManualRequested = false;
+                            return;
+                        }
+                        googleId = googleBillingAccountId;
+                        url = ApiCreditPages.GoogleBillingUrl(googleId!);
+                    }
+                    else
+                    {
+                        url = provider == ApiCreditProvider.Claude
+                            ? ApiCreditPages.ClaudeUrl
+                            : ApiCreditPages.OpenAiUrl;
+                    }
+
+                    // Increment daily count at lookup start so failures and cancellations still count.
+                    usedToday++;
+                    entry.DailyCountDateKst = todayKst;
+                    entry.DailyCountUsed = usedToday;
+                    countToPersist = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, todayKst, usedToday);
+
+                    generation = entry.Generation;
+                    entry.ActiveRead = linked;
+                    entry.ManualRequested = false;
+                    entry.State = entry.State with
+                    {
+                        IsRefreshing = true,
+                        DailyCountDateKst = todayKst,
+                        DailyCountUsed = usedToday
+                    };
+                    started = true;
+                }
+                RaiseChanged();
+
+                if (store is not null && countToPersist is not null)
+                {
+                    string countError = await WriteDailyCountAsync(provider, countToPersist).ConfigureAwait(false);
+                    if (countError.Length > 0)
+                    {
+                        lock (sync)
+                            if (generation == entry.Generation) entry.State = entry.State with { CacheError = countError };
+                    }
+                }
+
                 linked.Token.ThrowIfCancellationRequested();
 
-                var old = entry.State;
-                if (parsed.Reading is { } reading)
+                ApiCreditPageLoad load;
+                try
                 {
-                    entry.State = old with
-                    {
-                        Reading = reading,
-                        CheckedAtUtc = now,
-                        LastSuccessfulCheckUtc = now,
-                        NextCheckUtc = now + PollInterval,
-                        IsPrevious = false,
-                        Failure = null
-                    };
-                    if (store is not null)
-                        cacheWrite = WriteCacheAsync(reading, now, linked.Token);
+                    load = await reader.LoadAsync(provider, url!, ApiCreditPages.ReadScript, linked.Token).ConfigureAwait(false);
                 }
-                else
+                catch (OperationCanceledException) when (linked.IsCancellationRequested) { throw; }
+                catch
                 {
-                    var failure = parsed.Failure ?? new ApiCreditFailure(ApiCreditFailureKind.Unreachable, "unknown.load");
-                    bool loginRequired = failure.Kind == ApiCreditFailureKind.LoginRequired;
-                    entry.State = old with
+                    load = ApiCreditPageLoad.LoadFailed;
+                }
+
+                linked.Token.ThrowIfCancellationRequested();
+                var now = utcNow().ToUniversalTime();
+                var parsed = ApiCreditPages.Parse(provider, load, now, timeZone, googleId);
+
+                Task<string>? storeTask = null;
+                lock (sync)
+                {
+                    if (generation != entry.Generation) return;
+                    linked.Token.ThrowIfCancellationRequested();
+
+                    var old = entry.State;
+                    if (parsed.Reading is { } reading)
                     {
-                        Reading = loginRequired ? null : old.Reading,
-                        CheckedAtUtc = now,
-                        LastSuccessfulCheckUtc = loginRequired ? null : old.LastSuccessfulCheckUtc,
-                        NextCheckUtc = loginRequired ? null : now + PollInterval,
-                        IsPrevious = !loginRequired && old.Reading is not null,
-                        Failure = failure
-                    };
+                        entry.State = old with
+                        {
+                            Reading = reading,
+                            CheckedAtUtc = now,
+                            LastSuccessfulCheckUtc = now,
+                            IsPrevious = false,
+                            Failure = null
+                        };
+                        if (store is not null)
+                            storeTask = WriteCacheAsync(reading, now, linked.Token);
+                    }
+                    else
+                    {
+                        var failure = parsed.Failure ?? new ApiCreditFailure(ApiCreditFailureKind.Unreachable, "unknown.load");
+                        bool loginRequired = failure.Kind == ApiCreditFailureKind.LoginRequired;
+                        entry.State = old with
+                        {
+                            Reading = loginRequired ? null : old.Reading,
+                            CheckedAtUtc = now,
+                            LastSuccessfulCheckUtc = loginRequired ? null : old.LastSuccessfulCheckUtc,
+                            IsPrevious = !loginRequired && old.Reading is not null,
+                            Failure = failure
+                        };
+                        if (loginRequired && store is not null)
+                            storeTask = DeleteCacheOnLoginRequiredAsync(provider);
+                    }
+                }
+
+                if (storeTask is not null)
+                {
+                    string cacheError = await storeTask.ConfigureAwait(false);
+                    lock (sync)
+                        if (generation == entry.Generation) entry.State = entry.State with { CacheError = cacheError };
                 }
             }
-
-            if (cacheWrite is not null)
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            finally
             {
-                string cacheError = await cacheWrite.ConfigureAwait(false);
-                lock (sync)
-                    if (generation == entry.Generation) entry.State = entry.State with { CacheError = cacheError };
+                Task? readCancellation = null;
+                if (started)
+                {
+                    var finishedAt = utcNow().ToUniversalTime();
+                    var cooldownUntil = finishedAt + ManualRefreshCooldown;
+                    lock (sync)
+                    {
+                        if (ReferenceEquals(entry.ActiveRead, linked))
+                        {
+                            entry.ActiveRead = null;
+                            readCancellation = entry.ReadCancellation;
+                            entry.ReadCancellation = null;
+                        }
+                        entry.CooldownUntilUtc = cooldownUntil;
+                        if (generation == entry.Generation)
+                            entry.State = entry.State with { IsRefreshing = false, CooldownUntilUtc = cooldownUntil };
+                    }
+                }
+                if (readCancellation is not null)
+                {
+                    try { await readCancellation.ConfigureAwait(false); }
+                    catch { }
+                }
+                if (gateAcquired)
+                {
+                    entry.Gate.Release();
+                    gateAcquired = false;
+                }
+                if (started) RaiseChanged();
             }
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) { }
         finally
         {
-            Task? readCancellation = null;
-            if (started)
-            {
-                lock (sync)
-                {
-                    if (ReferenceEquals(entry.ActiveRead, linked))
-                    {
-                        entry.ActiveRead = null;
-                        readCancellation = entry.ReadCancellation;
-                        entry.ReadCancellation = null;
-                    }
-                    if (generation == entry.Generation)
-                        entry.State = entry.State with { IsRefreshing = false };
-                }
-            }
-            if (readCancellation is not null)
-            {
-                try { await readCancellation.ConfigureAwait(false); }
-                catch { }
-            }
-            entry.Gate.Release();
-            if (started) RaiseChanged();
+            if (gateAcquired) entry.Gate.Release();
+            ExitHolder();
         }
+    }
+
+    private async Task<string> WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount)
+    {
+        try
+        {
+            await store!.WriteApiCreditDailyCountAsync(provider, dailyCount, CancellationToken.None).ConfigureAwait(false);
+            return "";
+        }
+        catch { return "저장된 API 크레딧 조회 횟수 저장 실패"; }
     }
 
     private async Task<string> WriteCacheAsync(ApiCreditReading reading, DateTimeOffset successfulAtUtc, CancellationToken token)
@@ -425,6 +656,16 @@ internal sealed class ApiCreditMonitor : IDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return "저장된 API 크레딧 정보 저장 실패"; }
+    }
+
+    private async Task<string> DeleteCacheOnLoginRequiredAsync(ApiCreditProvider provider)
+    {
+        try
+        {
+            await store!.DeleteApiCreditCacheAsync(provider, CancellationToken.None).ConfigureAwait(false);
+            return "";
+        }
+        catch { return "저장된 API 크레딧 정보 삭제 실패"; }
     }
 
     private void RaiseChanged()
@@ -444,7 +685,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         Task? cancel;
         lock (sync)
         {
-            if (disposed) return;
+            if (handlesDisposed) return;
             lifetimeCancellation ??= lifetime.CancelAsync();
             cancel = lifetimeCancellation;
             run = runner;
@@ -460,21 +701,28 @@ internal sealed class ApiCreditMonitor : IDisposable
 
     public void Dispose()
     {
-        Task? cancel;
+        Task? cancel = null;
+        bool shouldDisposeHandles = false;
         lock (sync)
         {
             if (disposed) return;
             disposed = true;
-            lifetimeCancellation ??= lifetime.CancelAsync();
-            cancel = lifetimeCancellation;
+            if (!handlesDisposed)
+            {
+                lifetimeCancellation ??= lifetime.CancelAsync();
+                cancel = lifetimeCancellation;
+                if (activeHolders == 0)
+                {
+                    handlesDisposed = true;
+                    shouldDisposeHandles = true;
+                }
+            }
         }
-        try { cancel.GetAwaiter().GetResult(); }
-        catch { }
-        lifetime.Dispose();
-        foreach (var entry in runs.Values)
+        if (cancel is not null)
         {
-            entry.Wake.Dispose();
-            entry.Gate.Dispose();
+            try { cancel.GetAwaiter().GetResult(); }
+            catch { }
         }
+        if (shouldDisposeHandles) DisposeHandles();
     }
 }
