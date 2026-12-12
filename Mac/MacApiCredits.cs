@@ -25,7 +25,8 @@ internal sealed class MacApiCredits
     private readonly NSMenuItem off;
     private readonly NSMenuItem logout;
     private ApiCreditProviderSettings settings;
-    // Google only: the billing account the user confirmed. Kept in that provider's setting file and nowhere else.
+    // Google only: the billing account the user confirmed, which the saved reading belongs to. Kept in that provider's
+    // setting file and nowhere else, until logout.
     private string? accountId;
     private Task action = Task.CompletedTask;
     private bool started;
@@ -122,8 +123,8 @@ internal sealed class MacApiCredits
 
     internal void Off() => Begin(() =>
     {
-        Persist(new());
-        monitor.SetProviderOff(site.Provider, clearGoogleBillingAccountId: true);
+        Persist(new(), accountId);
+        monitor.SetProviderOff(site.Provider);
         return Task.CompletedTask;
     });
 
@@ -159,6 +160,13 @@ internal sealed class MacApiCredits
             notify(ApiCreditPanelModel.FailureMessage(result.Failure!.Kind) + LoginFailedSuffix, true, true);
             return;
         }
+        // A saved reading of another billing account must not come back as this one's. (While the source is on, this is a
+        // sign-in after "login required", where the monitor has already deleted the reading.)
+        if (site.PicksAccount && signedIn.AccountId != accountId && State.Mode == ApiCreditSourceMode.Off)
+        {
+            await monitor.WaitReadAsync(site.Provider, lifetime.Token);
+            await monitor.ClearCacheAsync(site.Provider, lifetime.Token);
+        }
         Persist(new(Enabled: true), signedIn.AccountId);
         monitor.SetProviderActive(site.Provider, signedIn.AccountId, triggerInitialRead: true);
     }
@@ -177,7 +185,7 @@ internal sealed class MacApiCredits
         Persist(new());
     }
 
-    // The billing account is kept only while the source is on: off and logout drop it.
+    // Off keeps the billing account; logout drops it.
     private void Persist(ApiCreditProviderSettings value, string? account = null)
     {
         Save(site, settingsPath, value, account);
@@ -197,7 +205,10 @@ internal sealed class MacApiCredits
                 return (JsonSerializer.Deserialize(file, ApiCreditJsonContext.Default.ApiCreditProviderSettings)
                     ?? throw new InvalidDataException(), null);
             ApiCreditSettings? all = JsonSerializer.Deserialize(file, ApiCreditJsonContext.Default.ApiCreditSettings);
-            return (all?.GoogleAi ?? throw new InvalidDataException(), all.GoogleBillingAccountId);
+            if (all?.GoogleAi is not { } google ||
+                (google.Enabled && !ApiCreditPages.IsValidGoogleBillingAccountId(all.GoogleBillingAccountId)))
+                throw new InvalidDataException();
+            return (google, all.GoogleBillingAccountId);
         }
         catch (FileNotFoundException) { return (new(), null); }
         catch (DirectoryNotFoundException) { return (new(), null); }

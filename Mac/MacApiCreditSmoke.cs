@@ -253,6 +253,7 @@ internal static class MacApiCreditSmoke
     {
         internal int Loads, Deletes, Focused;
         internal bool DeleteFails;
+        internal string BillingAccount = Account;
         // Null: the sign-in window stays open until CloseLogin or cancellation.
         internal Func<MacApiCreditLogin?>? Login;
         private TaskCompletionSource<MacApiCreditLogin?>? open;
@@ -273,7 +274,7 @@ internal static class MacApiCreditSmoke
         public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
             CancellationToken cancellationToken)
         {
-            MacApiCreditSite read = site.PicksAccount ? Google : site;
+            MacApiCreditSite read = site.PicksAccount ? MacApiCreditSite.Google(BillingAccount) : site;
             Check(provider == site.Provider && url == read.PageUrl, "a provider was asked for another page.");
             Interlocked.Increment(ref Loads);
             return Task.FromResult(new ApiCreditPageLoad(url, Billing(read)));
@@ -287,9 +288,9 @@ internal static class MacApiCreditSmoke
     }
 
     // A completed sign-in as the web side reports it.
-    private static MacApiCreditLogin SignedIn(MacApiCreditSite site)
+    private static MacApiCreditLogin SignedIn(MacApiCreditSite site, string account = Account)
     {
-        MacApiCreditSite read = site.PicksAccount ? Google : site;
+        MacApiCreditSite read = site.PicksAccount ? MacApiCreditSite.Google(account) : site;
         return new(MacApiCreditPage.Parse(read, new(read.PageUrl, Billing(read))), read.AccountId);
     }
 
@@ -330,6 +331,7 @@ internal static class MacApiCreditSmoke
 
         foreach (MacApiCreditSite site in MacApiCreditSite.All) await VerifyLifecycleAsync(site);
         await VerifyIndependenceAsync();
+        await VerifyAccountChangeAsync();
         return "credit menus off/sign-in/one read/60 s notice/restart without a read/off/pending logout/quit with the window open " +
                "(both providers), and one provider's logout leaving the other alone";
     }
@@ -357,7 +359,7 @@ internal static class MacApiCreditSmoke
             string settingsPath = Path.Combine(directory, MacApiCredits.SettingsFile(site));
             ApiCreditProviderSettings Saved() => MacApiCredits.Load(site, settingsPath).Settings;
             string? expected = site.PicksAccount ? Account : null;
-            // The billing account is in the setting file only while the source is on.
+            // The billing account is in the setting file until logout.
             bool Forgotten() => !File.ReadAllText(settingsPath).Contains(Account, StringComparison.Ordinal);
             Check(Saved() == new ApiCreditProviderSettings(), "a missing setting is not off.");
             var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
@@ -409,7 +411,8 @@ internal static class MacApiCreditSmoke
             Check(web.Loads == 2 && notes.Count == 0, "a restart lost what the next read needs.");
             second.Off();
             await second.Action;
-            Check(Saved() == new ApiCreditProviderSettings() && Forgotten() &&
+            Check(Saved() == new ApiCreditProviderSettings() &&
+                  MacApiCredits.Load(site, settingsPath).AccountId == expected &&
                   MacApiCredits.Section([second], DateTimeOffset.UtcNow) is null && web.Deletes == 0,
                 "'끄기' did not switch off and keep the sign-in.");
 
@@ -446,6 +449,50 @@ internal static class MacApiCreditSmoke
             Check(broken.SettingsUnreadable && !broken.Settings.Enabled, "an unreadable setting is not off.");
             await broken.StopAsync();
             Check(Directory.GetFiles(directory, "*.tmp").Length == 0, "the setting save left a temporary file.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Google: after "끄기", another billing account must not inherit the saved reading. The read after the second sign-in
+    // is inside the 60 s wait, so only the controller decides what stays.
+    private static async Task VerifyAccountChangeAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "api-credit-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            const string other = "02AAAA-BBBBBB-CCCCCC";
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            var web = new FakeWeb(GoogleAi) { Login = () => SignedIn(GoogleAi) };
+            var google = new MacApiCredits(GoogleAi, store, web, (_, _, _) => { }, () => { });
+            google.Start();
+            google.Login();
+            await google.Action;
+            await ReadingAsync(google);
+            async Task SignInAgainAsync(string account)
+            {
+                google.Off();
+                await google.Action;
+                web.BillingAccount = account;
+                web.Login = () => SignedIn(GoogleAi, account);
+                google.Login();
+                await google.Action;
+            }
+            await SignInAgainAsync(Account);
+            Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is not null,
+                "signing in to the same billing account dropped the saved reading.");
+            await SignInAgainAsync(other);
+            Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null &&
+                  MacApiCredits.Load(GoogleAi, Path.Combine(directory, MacApiCredits.SettingsFile(GoogleAi))).AccountId == other,
+                "another billing account kept the previous account's reading.");
+            await google.StopAsync();
+
+            // On without a usable billing account is not a setting: it is reported, not silently off.
+            File.WriteAllText(Path.Combine(directory, MacApiCredits.SettingsFile(GoogleAi)), """{"googleAi":{"enabled":true}}""");
+            var broken = new MacApiCredits(GoogleAi, store, web, (_, _, _) => { }, () => { });
+            Check(broken.SettingsUnreadable && !broken.Settings.Enabled, "a setting without a billing account was accepted.");
+            await broken.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
