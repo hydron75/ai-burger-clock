@@ -17,9 +17,9 @@
     <Title>AI Burger Clock</Title>
     <Description>DST-aware AI Agent schedule, official status and local observations</Description>
     <Product>AI Burger Clock</Product>
-    <Version>2.16.4</Version>
-    <AssemblyVersion>2.16.4.0</AssemblyVersion>
-    <FileVersion>2.16.4.0</FileVersion>
+    <Version>2.17.0</Version>
+    <AssemblyVersion>2.17.0.0</AssemblyVersion>
+    <FileVersion>2.17.0.0</FileVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>embedded</DebugType>
