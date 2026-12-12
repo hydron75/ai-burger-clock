@@ -75,7 +75,7 @@ internal static class SmokeTest
                     case 0:
                         await context.Initialization;
                         await SmokeAsyncChecks.RunAsync(Check);
-                        await WindowsClaudeCreditChecks.CheckUiAsync(context.StatusWindow, testStore, Check);
+                        await WindowsApiCreditChecks.CheckUiAsync(context.StatusWindow, testStore, Check);
                         Check(!context.StatusWindow.Visible && context.TrayIcon.Visible, "Autostart opens only the native tray icon");
                         Check(context.TrayIcon.Text.Contains("BURGER TIME"), "Initial BURGER TIME tooltip");
                         Check(notifications.Count == 0, "No startup notification");
