@@ -126,7 +126,7 @@ internal static class ApiCreditPageTests
         Check(ApiCreditProviders.All.SequenceEqual([ApiCreditProvider.Claude, ApiCreditProvider.OpenAI, ApiCreditProvider.GoogleAi]),
             "provider list order");
         Check(ProviderNames.ApiCredit(ApiCreditProvider.Claude) == "Claude" &&
-              ProviderNames.ApiCredit(ApiCreditProvider.OpenAI) == "ChatGPT" &&
+              ProviderNames.ApiCredit(ApiCreditProvider.OpenAI) == "OpenAI" &&
               ProviderNames.ApiCredit(ApiCreditProvider.GoogleAi) == "Google AI",
             "provider display names");
 

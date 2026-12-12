@@ -112,7 +112,7 @@ internal static class ApiCreditPanelModelTests
             "Claude detail contains breakdown, daily count, cooldown notice, and manual-only copy");
 
         var openAiRow = section.Rows[1];
-        Check(openAiRow.NameText == "ChatGPT" &&
+        Check(openAiRow.NameText == "OpenAI" &&
               openAiRow.ValueText == "로그인 필요 · 조회 04-15 09:00" &&
               openAiRow.Tone == PanelTone.Danger &&
               !openAiRow.Detail.Contains("$50.00", StringComparison.Ordinal) &&
