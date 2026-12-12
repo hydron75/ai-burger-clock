@@ -63,11 +63,11 @@ Claude 콘솔의 API 크레딧 잔액을 팝오버에 표시합니다. 공통 �
 
 ## 0.13.0: 한도 박스 분리
 
-공통 원본의 한도 박스 분리(PR #211)와 Mac 호스트(PR #212)를 싣는 버전입니다. 팝오버의 한도 박스가 Codex → Claude → Gemini → xAI → Antigravity 다섯 개가 되고, Gemini 박스는 Gemini 앱 한도만 보입니다. xAI 박스 상세에는 조회 성공이나 로그인 필요 근거가 있을 때 `로그인 상태` 절이 생깁니다. 기록: [MACOS_PORT 99절](../MACOS_PORT.md#99-한도-박스-분리p4-pr-211의-mac-호스트), [100절](../MACOS_PORT.md#100-0130-정리-한도-박스-분리)
+공통 원본의 한도 박스 분리(PR #211)와 Mac 호스트(PR #212)를 싣는 버전입니다. 팝오버의 한도 박스가 Codex → Claude → Gemini → xAI → Antigravity 다섯 개가 되고, Gemini 박스는 Gemini 앱 한도만 보입니다. xAI 박스 상세에는 조회 성공이나 로그인 필요 근거가 있을 때 `로그인 상태` 절이 생깁니다. 기록: [MACOS_PORT 99절](../docs/archive/MACOS_PORT_97-100.md#99-한도-박스-분리p4-pr-211의-mac-호스트), [100절](../docs/archive/MACOS_PORT_97-100.md#100-0130-정리-한도-박스-분리)
 
 ## 0.12.0: 로그인 상태 표시 확대
 
-공통 원본의 로그인 상태 일반화(PR #205)와 Mac 호스트(PR #206)를 싣는 버전입니다. Codex·Gemini 앱·Antigravity 박스 상세에 `로그인 상태` 절이 생깁니다. Codex는 앱이 `codex login status`를 시작할 때, 6시간마다, 수동 Refresh 때, 한도 조회가 실패하거나 회복할 때 실행해 확인하고, Gemini 앱·Antigravity는 마지막 조회 결과로 판단합니다. Claude 로그인 만료 알림은 그대로입니다. 기록: [MACOS_PORT 96절](../docs/archive/MACOS_PORT_1-96.md#96-로그인-상태-일반화p3-pr-205의-mac-호스트), [97절](../MACOS_PORT.md#97-0120-정리-로그인-상태-일반화)
+공통 원본의 로그인 상태 일반화(PR #205)와 Mac 호스트(PR #206)를 싣는 버전입니다. Codex·Gemini 앱·Antigravity 박스 상세에 `로그인 상태` 절이 생깁니다. Codex는 앱이 `codex login status`를 시작할 때, 6시간마다, 수동 Refresh 때, 한도 조회가 실패하거나 회복할 때 실행해 확인하고, Gemini 앱·Antigravity는 마지막 조회 결과로 판단합니다. Claude 로그인 만료 알림은 그대로입니다. 기록: [MACOS_PORT 96절](../docs/archive/MACOS_PORT_1-96.md#96-로그인-상태-일반화p3-pr-205의-mac-호스트), [97절](../docs/archive/MACOS_PORT_97-100.md#97-0120-정리-로그인-상태-일반화)
 
 ## 0.11.1: 조회 간격 30분 고정
 
@@ -79,7 +79,7 @@ Claude 콘솔의 API 크레딧 잔액을 팝오버에 표시합니다. 공통 �
 
 - **켜기:** `Gemini 사용량` → `Antigravity 사용량 조회`(기본 꺼짐). Gemini 앱 조회가 켜져 있어야 하며 같은 Google 로그인을 씁니다. `끄기`는 둘 다 멈추고 선택은 남깁니다. `로그아웃`은 선택과 저장 값까지 지웁니다.
 - **읽기:** 1시간마다, 그리고 Refresh를 직접 눌렀을 때(최소 10분 간격) `antigravity.google.com`의 사용량 화면을 읽습니다. 읽는 몇 초 동안만 완전히 투명한 창을 전체 화면 앱이 없는 디스플레이에 만들고 바로 해제합니다. 화면이 잠겼거나 모든 디스플레이가 잠들었거나 전체 화면 앱에 덮여 있으면 읽지 않고 5분 뒤 다시 봅니다.
-- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../MACOS_PORT.md#99-한도-박스-분리p4-pr-211의-mac-호스트)). 0.13.1부터는 Antigravity가 네 번째, xAI가 다섯 번째입니다([MACOS_PORT 102절](../MACOS_PORT.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트)).
+- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../docs/archive/MACOS_PORT_97-100.md#99-한도-박스-분리p4-pr-211의-mac-호스트)). 0.13.1부터는 Antigravity가 네 번째, xAI가 다섯 번째입니다([MACOS_PORT 102절](../MACOS_PORT.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트)).
 
 ## 0.10.0: 한도 조회 구조 정리
 
