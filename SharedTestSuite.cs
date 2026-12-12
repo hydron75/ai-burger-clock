@@ -67,6 +67,9 @@ internal static class SharedTestSuite
             Report("recording/note limit/feedback text (Windows golden)", RecordingTests.Run());
             Report("statistics text (Windows golden)", StatisticsTextTests.Run());
             Report("API credit page parsers/URLs/privacy (synthetic)", ApiCreditPageTests.Run());
+            Report("API credit SQLite cache/validation (temporary SQLite)", await ApiCreditStorageTests.RunAsync(directory));
+            Report("API credit monitor/polling/logout/cancellation (synthetic)", await ApiCreditMonitorTests.RunAsync(directory));
+            Report("API credit panel wording/tones/details (synthetic)", ApiCreditPanelModelTests.Run());
             return total;
         }
         finally

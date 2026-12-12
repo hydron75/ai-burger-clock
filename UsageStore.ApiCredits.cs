@@ -1,0 +1,109 @@
+using System.Text;
+using System.Text.Json;
+
+namespace AiBurgerClock;
+
+internal sealed partial class UsageStore
+{
+    internal const int ApiCreditCacheVersion = 1;
+    internal const int MaximumApiCreditCacheBytes = 64 * 1024;
+    private const string ApiCreditCacheKeyPrefix = "ApiCreditCache.v1.";
+
+    internal static string ApiCreditCacheKey(ApiCreditProvider provider) =>
+        Enum.IsDefined(provider)
+            ? ApiCreditCacheKeyPrefix + provider
+            : throw new ArgumentOutOfRangeException(nameof(provider));
+
+    internal Task WriteApiCreditCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(connection =>
+        {
+            ArgumentNullException.ThrowIfNull(cache);
+            ValidateApiCreditCache(cache, cache.Reading.Provider);
+            string json = JsonSerializer.Serialize(cache, ApiCreditJsonContext.Default.ApiCreditCache);
+            if (Encoding.UTF8.GetByteCount(json) > MaximumApiCreditCacheBytes)
+                throw new InvalidDataException("Invalid API credit cache size.");
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO AppMetadata(Key,Value) VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;";
+            command.Parameters.AddWithValue("$key", ApiCreditCacheKey(cache.Reading.Provider));
+            command.Parameters.AddWithValue("$value", json);
+            command.ExecuteNonQuery();
+            return true;
+        }, cancellationToken);
+
+    internal Task<ApiCreditCache?> ReadApiCreditCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default) =>
+        ExecuteAsync<ApiCreditCache?>(connection =>
+        {
+            string key = ApiCreditCacheKey(provider);
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT Value FROM AppMetadata WHERE Key=$key;";
+            command.Parameters.AddWithValue("$key", key);
+            if (command.ExecuteScalar() is not string json) return null;
+            if (Encoding.UTF8.GetByteCount(json) > MaximumApiCreditCacheBytes)
+                throw new InvalidDataException("Invalid API credit cache size.");
+            var cache = JsonSerializer.Deserialize(json, ApiCreditJsonContext.Default.ApiCreditCache)
+                ?? throw new InvalidDataException("Invalid API credit cache.");
+            ValidateApiCreditCache(cache, provider);
+            return cache;
+        }, cancellationToken);
+
+    internal Task DeleteApiCreditCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(connection =>
+        {
+            string key = ApiCreditCacheKey(provider);
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM AppMetadata WHERE Key=$key;";
+            command.Parameters.AddWithValue("$key", key);
+            return command.ExecuteNonQuery();
+        }, cancellationToken);
+
+    internal static void ValidateApiCreditCache(ApiCreditCache cache, ApiCreditProvider expectedProvider)
+    {
+        if (cache is null ||
+            cache.Version != ApiCreditCacheVersion ||
+            !Enum.IsDefined(expectedProvider) ||
+            cache.SuccessfulAtUtc < DateTimeOffset.UnixEpoch ||
+            cache.SuccessfulAtUtc.Year > 9000 ||
+            cache.Reading is not { } reading ||
+            reading.Provider != expectedProvider ||
+            reading.AccountLabel is { Length: > 200 } ||
+            !IsValidCurrencyCode(reading.Currency) ||
+            reading.TotalAvailable < 0m ||
+            reading.Buckets is not { Count: <= 64 })
+        {
+            throw new InvalidDataException("Invalid API credit cache.");
+        }
+
+        decimal sum = 0m;
+        DateTimeOffset? expectedSoonest = null;
+        foreach (var bucket in reading.Buckets)
+        {
+            if (bucket is null ||
+                !Enum.IsDefined(bucket.Kind) ||
+                !string.Equals(bucket.Currency, reading.Currency, StringComparison.Ordinal) ||
+                bucket.RemainingAmount < 0m ||
+                bucket.GrantedAmount is < 0m ||
+                bucket.Name is { Length: > 200 } ||
+                bucket.ExpiresAtUtc is { } expiry &&
+                    (expiry.Year < 1970 || expiry.Year > 9000 || expiry.Offset != TimeSpan.Zero))
+            {
+                throw new InvalidDataException("Invalid API credit cache.");
+            }
+
+            sum += bucket.RemainingAmount;
+            if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } activeExpiry &&
+                (expectedSoonest is null || activeExpiry < expectedSoonest.Value))
+            {
+                expectedSoonest = activeExpiry;
+            }
+        }
+
+        if (sum != reading.TotalAvailable || reading.SoonestExpiryUtc != expectedSoonest)
+            throw new InvalidDataException("Invalid API credit cache.");
+    }
+
+    private static bool IsValidCurrencyCode(string? currency) =>
+        currency is { Length: 3 } &&
+        currency[0] is >= 'A' and <= 'Z' &&
+        currency[1] is >= 'A' and <= 'Z' &&
+        currency[2] is >= 'A' and <= 'Z';
+}
