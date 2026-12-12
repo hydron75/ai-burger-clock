@@ -27,6 +27,8 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     private bool filteringDetailInput;
     private string layoutKey = "";
     private bool sizingBoxes;
+    private Label? creditRow;
+    private readonly ToolTip creditTip = new() { AutoPopDelay = 20000 };
 
     public AccountQuotaView() : this(() => Cursor.Position) { }
 
@@ -207,8 +209,13 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     private QuotaProvider? ProviderAt(Point screenPoint)
     {
         if (!Visible || !RectangleToScreen(ClientRectangle).Contains(screenPoint)) return null;
-        return Controls.OfType<Panel>().Where(box => box.RectangleToScreen(box.ClientRectangle).Contains(screenPoint))
-            .Select(box => (QuotaProvider?)detailOwners[box]).FirstOrDefault();
+        foreach (var box in Controls.OfType<Panel>())
+        {
+            if (detailOwners.TryGetValue(box, out var provider) &&
+                box.RectangleToScreen(box.ClientRectangle).Contains(screenPoint))
+                return provider;
+        }
+        return null;
     }
 
     internal void ShowDetail(QuotaProvider provider, Point screenPoint)
@@ -295,16 +302,18 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     }
 
     public void UpdateQuotas(IReadOnlyList<QuotaState> states, DateTimeOffset now,
-        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
+        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null,
+        ApiCreditSectionText? credits = null)
     {
         var sections = QuotaPanelModel.Sections(states, now, recentEarlyResets);
-        string key = DeviceDpi + "|" + QuotaPanelModel.LayoutKey(sections);
+        string key = DeviceDpi + "|" + QuotaPanelModel.LayoutKey(sections) + "|" + ApiCreditPanelModel.LayoutKey(credits);
         if (key != layoutKey)
         {
             HideDetail();
             layoutKey = key;
             AutoScrollPosition = Point.Empty;
             SuspendLayout();
+            creditTip.RemoveAll();
             foreach (Control child in Controls.Cast<Control>().ToArray()) child.Dispose();
             headings.Clear(); scopes.Clear(); metadata.Clear(); rows.Clear(); bars.Clear(); detailOwners.Clear(); providerDetails.Clear();
             int y = 0;
@@ -344,9 +353,27 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
                 box.Height = Scale(rowY);
                 y += rowY + 6;
             }
+            creditRow = null;
+            if (credits is not null)
+            {
+                var box = new Panel { Name = "ClaudeCreditBox", Location = new Point(0, Scale(y)),
+                    Size = new Size(ClientSize.Width, Scale(50)), BackColor = Color.White };
+                Controls.Add(box);
+                var title = new Label { Text = credits.Heading, Font = headingFont, Location = new Point(Scale(8), Scale(4)),
+                    Size = new Size(box.Width - Scale(16), Scale(20)) };
+                creditRow = new Label { Font = rowFont, Location = new Point(Scale(8), Scale(25)),
+                    Size = title.Size, AutoEllipsis = true, UseMnemonic = false };
+                box.Controls.AddRange([title, creditRow]);
+                y += 56;
+            }
             AutoScrollMinSize = new Size(0, Scale(Math.Max(0, y - 6)));
             ResumeLayout();
             PerformLayout(); // Recalculate scroll ranges after OnResize narrows the boxes.
+        }
+        if (creditRow is not null && credits?.Rows.Single() is { } credit)
+        {
+            ApplyLine(creditRow, new QuotaLine(credit.Text, credit.Tone, credit.Detail));
+            if (creditTip.GetToolTip(creditRow) != credit.Detail) creditTip.SetToolTip(creditRow, credit.Detail);
         }
         foreach (var section in sections)
         {
@@ -486,7 +513,7 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         if (disposing)
         {
             StopDetailInput();
-            detailDelay.Dispose(); detailLifetime.Dispose(); detailLeaveDelay.Dispose(); detailPointerMonitor.Dispose(); details.Dispose();
+            creditTip.Dispose(); detailDelay.Dispose(); detailLifetime.Dispose(); detailLeaveDelay.Dispose(); detailPointerMonitor.Dispose(); details.Dispose();
         }
         base.Dispose(disposing);
         if (disposing) { headingFont.Dispose(); rowFont.Dispose(); metaFont.Dispose(); }

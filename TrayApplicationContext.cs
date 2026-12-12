@@ -56,6 +56,7 @@ namespace AiBurgerClock
         private readonly UsageStore store;
         private readonly HttpClient? ownedHttpClient; // Null when the caller supplied the client.
         private readonly StatusMonitor? monitor;
+        private readonly WindowsClaudeCredits? credits;
         private readonly AccountQuotaMonitor? quotaMonitor;
         private readonly WindowsQuotaExportService mobileExport;
         private readonly WindowsQuotaExportBridge? mobileExportBridge;
@@ -204,6 +205,11 @@ namespace AiBurgerClock
                 monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, warningLog.Write), store, this.utcNow,
                     scheduleAt: GetSchedule, aiStudioReader: aiStudio);
                 quotaMonitor = CreateWindowsQuotaMonitor(accountQuotaClient ?? new AccountQuotaClient(), geminiSession);
+                if (statusHttpClient is null)
+                {
+                    credits = new(statusWindow, store, OnProviderChanged);
+                    menu.Items.Insert(menu.Items.IndexOf(mobileExportMenuItem), credits.CreateMenu(statusWindow));
+                }
                 monitor.Changed += OnProviderChanged;
                 quotaMonitor.Changed += OnProviderChanged;
                 quotaMonitor.Succeeded += OnQuotaSucceeded;
@@ -308,6 +314,7 @@ namespace AiBurgerClock
             RefreshStatus(false); // Initial policy load is not a service recovery or a time transition.
             monitor?.Start();
             quotaMonitor?.Start();
+            credits?.Start();
             if (geminiWebAccess is { LogoutPending: true } access)
                 await RunGeminiActionAsync(access.RetryLogoutAsync, WindowsGeminiWebAccess.LogoutPendingText);
         }
@@ -470,7 +477,7 @@ namespace AiBurgerClock
                 .Where(item => item.Alert is not null).ToDictionary(item => item.Provider, item => item.Alert!);
             statusWindow.UpdateQuotas(quotaMonitor?.Snapshot() ??
                 QuotaProviders.Boxes.Select(p => new QuotaState(p,
-                    Mode: p == QuotaProvider.Gemini ? QuotaSourceMode.Unavailable : QuotaSourceMode.Active)).ToArray(), utcNow(), recent);
+                    Mode: p == QuotaProvider.Gemini ? QuotaSourceMode.Unavailable : QuotaSourceMode.Active)).ToArray(), utcNow(), recent, credits?.Section);
         }
 
         private void DeferProviderNotifications(int milliseconds) =>
@@ -954,6 +961,7 @@ namespace AiBurgerClock
             {
                 try { await initialization; }
                 catch { /* A startup failure must not block exit or surface from async void. */ }
+                if (credits is not null) await credits.StopAsync();
                 if (monitor is not null) await monitor.StopAsync();
                 if (quotaMonitor is not null) await quotaMonitor.StopAsync();
                 try { await Task.WhenAll(pendingWrites.ToArray()); }
