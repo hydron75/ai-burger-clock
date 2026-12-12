@@ -66,6 +66,7 @@ internal static class SharedTestSuite
             Report("quota pending-alert revalidation (synthetic)", QuotaPendingAlertPolicyTests.Run());
             Report("recording/note limit/feedback text (Windows golden)", RecordingTests.Run());
             Report("statistics text (Windows golden)", StatisticsTextTests.Run());
+            Report("API credit page parsers/URLs/privacy (synthetic)", ApiCreditPageTests.Run());
             return total;
         }
         finally

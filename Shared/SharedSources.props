@@ -52,5 +52,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)../FeedbackText.cs" Link="Shared/FeedbackText.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../AppPaths.cs" Link="Shared/AppPaths.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../MacCliPaths.cs" Link="Shared/MacCliPaths.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditModels.cs" Link="Shared/ApiCreditModels.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditJsonContext.cs" Link="Shared/ApiCreditJsonContext.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditPages.cs" Link="Shared/ApiCreditPages.cs" />
   </ItemGroup>
 </Project>
