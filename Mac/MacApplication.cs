@@ -22,7 +22,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
     private MacGeminiUsageReader? geminiReader;
     private MacGeminiWebController? geminiWeb;
     // Claude API credit balance: its menu, monitor and web views. Manual only, off until a sign-in.
-    private MacClaudeCredits? claudeCredits;
+    private readonly List<MacApiCredits> apiCredits = [];
     // AI Studio status page of the Google AI card (#236): its hidden reader.
     private MacAiStudioStatusReader? aiStudioReader;
     // Smoke: AI Studio link requests that reached the host (the browser is not opened in a smoke run).
@@ -85,7 +85,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             (title, body) => notifications?.Show(title, body, MacNotificationKind.ClaudeAuthExpiry, null),
             () => quotaNotifications!.DeferAfterExisting(), (text, error) => panel?.SetFeedback(text, error), pendingWrites);
         CreateGeminiWeb();
-        CreateClaudeCredits();
+        CreateApiCredits();
         CreateContextMenu();
         statusItem = NSStatusBar.SystemStatusBar.CreateStatusItem(NSStatusItemLength.Square);
         if (statusItem.Button is { } button)
@@ -121,8 +121,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
         contextMenu.AddItem(claudeAuthWarning!.MenuItem);
         // Gemini app usage: sign in / turn off / sign out. Off until the user signs in themselves.
         contextMenu.AddItem(geminiWeb!.MenuItem);
-        // Claude API credits: check now / sign in / turn off / sign out.
-        contextMenu.AddItem(claudeCredits!.MenuItem);
+        // API credits, one submenu per provider: check now / sign in / turn off / sign out.
+        foreach (MacApiCredits credits in apiCredits) contextMenu.AddItem(credits.MenuItem);
         contextMenu.AddItem(new NSMenuItem("로그인 항목 설정 열기…", (_, _) => MacAutoStart.OpenSettings()) { Enabled = !smoke });
         contextMenu.AddItem(NSMenuItem.SeparatorItem);
         contextMenu.AddItem(new NSMenuItem("종료", "q", (_, _) => NSApplication.SharedApplication.Terminate(null)));
@@ -140,16 +140,19 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             (text, error) => panel?.SetFeedback(text, error));
     }
 
-    // A smoke run keeps its files in the run's temporary folder and never starts the credit monitor or a web view.
-    private void CreateClaudeCredits()
+    // A smoke run keeps its files in the run's temporary folder and never starts a credit monitor or a web view.
+    private void CreateApiCredits()
     {
-        var web = new MacClaudeCreditWeb(Path.GetDirectoryName(store.DatabasePath)!, action => BeginInvokeOnMainThread(action));
-        claudeCredits = new(store, web, NotifyClaudeCredits, QueueDisplayRefresh);
+        foreach (MacApiCreditSite site in MacApiCreditSite.All)
+        {
+            var web = new MacApiCreditWeb(site, Path.GetDirectoryName(store.DatabasePath)!, action => BeginInvokeOnMainThread(action));
+            apiCredits.Add(new(site, store, web, NotifyApiCredits, QueueDisplayRefresh));
+        }
     }
 
     // The popover's feedback line, opening the popover after a menu action so it is seen. Queued: the menu that raised
     // it must close first.
-    private void NotifyClaudeCredits(string text, bool error, bool open) => BeginInvokeOnMainThread(() =>
+    private void NotifyApiCredits(string text, bool error, bool open) => BeginInvokeOnMainThread(() =>
     {
         if (stopping) return;
         if (open && panel?.IsShown != true) ShowPanel();
@@ -239,8 +242,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
             statusMonitor.Start();
             quotaMonitor.Start();
-            // Restores the cached credit reading only; nothing is read until a sign-in or "지금 조회".
-            claudeCredits!.Start();
+            // Restores the cached credit readings only; nothing is read until a sign-in or "지금 조회".
+            foreach (MacApiCredits credits in apiCredits) credits.Start();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error)
@@ -338,7 +341,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
     private void UpdatePanel(ScheduleSnapshot snapshot, IReadOnlyList<ProviderStatus> providers) =>
         panel?.Update(snapshot, providers, QuotaStates(), statusMonitor?.IsRefreshing ?? false,
             statusMonitor?.NextRefreshUtc, statusMonitor?.StorageError ?? "", quotaNotifications?.RecentEarlyResets(),
-            claudeCredits?.Section(DateTimeOffset.UtcNow));
+            MacApiCredits.Section(apiCredits, DateTimeOffset.UtcNow));
 
     private IReadOnlyList<QuotaState> QuotaStates() => quotaMonitor?.Snapshot() ??
         QuotaProviders.Boxes.Select(provider => new QuotaState(provider,
@@ -588,8 +591,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             // The cancelled AI Studio read releases its web view on the main thread.
             if (aiStudioReader is not null) await aiStudioReader.WaitIdleAsync(TimeSpan.FromSeconds(5));
             geminiWeb?.Shutdown();
-            // Closes its sign-in window and stops its monitor before the store goes away.
-            if (claudeCredits is not null) await claudeCredits.StopAsync();
+            // Closes the sign-in windows and stops the credit monitors before the store goes away.
+            foreach (MacApiCredits credits in apiCredits) await credits.StopAsync();
             if (quotaMonitor is not null) await quotaMonitor.StopAsync();
             await statisticsStop;
             try { await Task.WhenAll(pendingWrites.ToArray()); } catch { }
@@ -786,9 +789,9 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 !IsContextClick(Click(NSEventType.LeftMouseUp, NSEventModifierMask.ControlKeyMask)))
                 throw new InvalidOperationException("Left/right/control-click routing is wrong.");
             string[] menuTitles = contextMenu.Items.Select(item => item.IsSeparatorItem ? "-" : item.Title).ToArray();
-            if (!menuTitles.SequenceEqual(["Refresh", QuotaRecoveryText.MenuLabel, QuotaEarlyResetText.MenuLabel, ClaudeAuth.MenuLabel, GeminiWebText.MenuTitle, "API 크레딧 · Claude", "로그인 항목 설정 열기…", "-", "종료"]) ||
+            if (!menuTitles.SequenceEqual(["Refresh", QuotaRecoveryText.MenuLabel, QuotaEarlyResetText.MenuLabel, ClaudeAuth.MenuLabel, GeminiWebText.MenuTitle, "API 크레딧 · Claude", "API 크레딧 · OpenAI", "로그인 항목 설정 열기…", "-", "종료"]) ||
                 contextMenu.Items[^1].KeyEquivalent != "q")
-                throw new InvalidOperationException("Right-click menu must be Refresh / 한도 회복 알림 / 한도 조기 초기화 알림 / Claude CLI 로그인 만료 알림 / Gemini 사용량 / API 크레딧 · Claude / 로그인 항목 설정 열기… / 종료 ⌘Q.");
+                throw new InvalidOperationException("Right-click menu must be Refresh / 한도 회복 알림 / 한도 조기 초기화 알림 / Claude CLI 로그인 만료 알림 / Gemini 사용량 / API 크레딧 · Claude / API 크레딧 · OpenAI / 로그인 항목 설정 열기… / 종료 ⌘Q.");
 
             // Checks that open windows are skipped (and counted) only while another app is full screen on the display
             // they would open on: that shows the menu bar over that app (MacScreenGuard, MACOS_PORT 39). Another
@@ -1142,11 +1145,11 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             panel.Verify(Schedule(now), healthy, quotas);
             // Early reset (#70): the remembered record shows only in its Provider detail; rows and height do not change.
             string earlyResetUiResult = MacEarlyResetSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
-            // Claude API credits: popover section, read script, reading loop and menu, all synthetic.
-            string creditPanelResult = MacClaudeCreditSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
-            string creditScriptResult = await MacClaudeCreditSmoke.VerifyScriptAsync();
-            string creditLoopResult = await MacClaudeCreditSmoke.VerifyLoopAsync();
-            string creditMenuResult = await MacClaudeCreditSmoke.VerifyControllerAsync(contextMenu!, claudeCredits!);
+            // API credits (Claude, OpenAI): popover section, read scripts, reading loop and menus, all synthetic.
+            string creditPanelResult = MacApiCreditSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
+            string creditScriptResult = await MacApiCreditSmoke.VerifyScriptAsync();
+            string creditLoopResult = await MacApiCreditSmoke.VerifyLoopAsync();
+            string creditMenuResult = await MacApiCreditSmoke.VerifyControllerAsync(contextMenu!, apiCredits);
             panel.Close();
             string displayResult = VerifyDisplayDecisions();
             string permissionResult = MacNotificationPermissionSmoke.Verify();
