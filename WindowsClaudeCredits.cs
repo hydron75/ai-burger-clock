@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace AiBurgerClock;
 
@@ -9,11 +10,16 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         internal readonly WindowsCreditWeb Web = new(dispatcher, directory, site);
         internal readonly string SettingsPath = Path.Combine(directory, site.SettingsFile);
         internal ApiCreditProviderSettings Settings = new();
+        internal string? AccountId;
         internal Task Action = Task.CompletedTask;
 
-        internal void Persist(ApiCreditProviderSettings value)
+        internal void Persist(ApiCreditProviderSettings value, string? accountId = null)
         {
-            Save(SettingsPath, value);
+            if (site.Provider == ApiCreditProvider.GoogleAi)
+                SaveGoogle(SettingsPath, value, accountId);
+            else
+                Save(SettingsPath, value);
+            AccountId = accountId;
             Settings = value;
         }
     }
@@ -32,12 +38,23 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         {
             var session = new Session(dispatcher, directory, site);
             sessions.Add(site.Provider, session);
-            try { session.Settings = Load(session.SettingsPath); }
-            catch { dispatcher.BeginInvoke(() => Warn($"{site.Provider} 크레딧 설정을 읽지 못해 조회를 껐습니다.")); }
+            try
+            {
+                if (site == CreditSite.Google)
+                {
+                    var stored = LoadGoogle(session.SettingsPath);
+                    session.Settings = stored.GoogleAi ?? new();
+                    session.AccountId = stored.GoogleBillingAccountId;
+                }
+                else session.Settings = Load(session.SettingsPath);
+            }
+            catch { dispatcher.BeginInvoke(() => Warn($"{ProviderNames.ApiCredit(site.Provider)} 크레딧 설정을 읽지 못해 조회를 껐습니다.")); }
         }
+        var google = sessions[ApiCreditProvider.GoogleAi];
         monitor = new(this, store, new ApiCreditSettings(
             Claude: sessions[ApiCreditProvider.Claude].Settings,
-            OpenAI: sessions[ApiCreditProvider.OpenAI].Settings));
+            OpenAI: sessions[ApiCreditProvider.OpenAI].Settings,
+            GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId));
         monitor.Changed += changed;
     }
 
@@ -47,27 +64,44 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             ? session.Web.LoadAsync(provider, url, script, token)
             : Task.FromResult(ApiCreditPageLoad.LoadFailed);
 
-    internal static ApiCreditProviderSettings Load(string path)
+    internal static ApiCreditProviderSettings Load(string path) =>
+        Load(path, ApiCreditJsonContext.Default.ApiCreditProviderSettings, new ApiCreditProviderSettings());
+
+    internal static ApiCreditSettings LoadGoogle(string path)
+    {
+        var stored = Load(path, ApiCreditJsonContext.Default.ApiCreditSettings, new ApiCreditSettings());
+        if (stored.GoogleBillingAccountId is not null && !ApiCreditPages.IsValidGoogleBillingAccountId(stored.GoogleBillingAccountId))
+            return new(GoogleAi: new(LogoutPending: stored.GoogleAi?.LogoutPending == true));
+        return stored;
+    }
+
+    private static T Load<T>(string path, JsonTypeInfo<T> type, T fallback) where T : class
     {
         try
         {
             using var file = File.OpenRead(path);
             if (file.Length > 1024) throw new InvalidDataException();
-            return JsonSerializer.Deserialize(file, ApiCreditJsonContext.Default.ApiCreditProviderSettings)
+            return JsonSerializer.Deserialize(file, type)
                 ?? throw new InvalidDataException();
         }
-        catch (FileNotFoundException) { return new(); }
-        catch (DirectoryNotFoundException) { return new(); }
+        catch (FileNotFoundException) { return fallback; }
+        catch (DirectoryNotFoundException) { return fallback; }
     }
 
-    internal static void Save(string path, ApiCreditProviderSettings value)
+    internal static void Save(string path, ApiCreditProviderSettings value) =>
+        Save(path, value, ApiCreditJsonContext.Default.ApiCreditProviderSettings);
+
+    internal static void SaveGoogle(string path, ApiCreditProviderSettings value, string? accountId) =>
+        Save(path, new ApiCreditSettings(GoogleAi: value, GoogleBillingAccountId: accountId), ApiCreditJsonContext.Default.ApiCreditSettings);
+
+    private static void Save<T>(string path, T value, JsonTypeInfo<T> type)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(file, value, ApiCreditJsonContext.Default.ApiCreditProviderSettings);
+                JsonSerializer.Serialize(file, value, type);
                 file.Flush(true);
             }
             File.Move(temp, path, overwrite: true);
@@ -87,7 +121,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     internal ToolStripMenuItem CreateMenu(Control dispatcher, ApiCreditProvider provider)
     {
         var session = sessions[provider];
-        var root = new ToolStripMenuItem(ApiCreditMenuText.MenuTitle + " · " + provider);
+        var root = new ToolStripMenuItem(ApiCreditMenuText.MenuTitle + " · " + ProviderNames.ApiCredit(provider));
         var refresh = new ToolStripMenuItem(ApiCreditMenuText.RefreshLabel);
         var login = new ToolStripMenuItem(ApiCreditMenuText.LoginLabel);
         var off = new ToolStripMenuItem(ApiCreditMenuText.OffLabel);
@@ -119,7 +153,8 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
 
     internal void TurnOff(ApiCreditProvider provider)
     {
-        sessions[provider].Persist(new());
+        var session = sessions[provider];
+        session.Persist(new(), session.AccountId);
         monitor.SetProviderOff(provider);
     }
 
@@ -144,8 +179,8 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         {
             if (!lifetime.IsCancellationRequested)
                 Warn(sessions[provider].Settings.LogoutPending
-                    ? $"{provider} 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다."
-                    : $"{provider} 크레딧 로그인 또는 설정 처리에 실패했습니다.");
+                    ? $"{ProviderNames.ApiCredit(provider)} 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다."
+                    : $"{ProviderNames.ApiCredit(provider)} 크레딧 로그인 또는 설정 처리에 실패했습니다.");
         }
     }
 
@@ -155,14 +190,24 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     private async Task LoginAsync(ApiCreditProvider provider)
     {
         var session = sessions[provider];
-        if (session.Settings.LogoutPending || !await session.Web.LoginAsync(lifetime.Token)) return;
+        if (session.Settings.LogoutPending) return;
+        var target = await session.Web.LoginAsync(lifetime.Token);
+        if (target is null) return;
         lifetime.Token.ThrowIfCancellationRequested();
-        session.Persist(new(Enabled: true));
-        ActivateAfterLogin(monitor, provider);
+        if (provider == ApiCreditProvider.GoogleAi && session.AccountId != target.AccountId)
+        {
+            // A restored reading must never cross billing accounts, even when the first read is rate limited.
+            TurnOff(provider);
+            await monitor.WaitReadAsync(provider, lifetime.Token);
+            await monitor.ClearCacheAsync(provider, lifetime.Token);
+        }
+        lifetime.Token.ThrowIfCancellationRequested();
+        session.Persist(new(Enabled: true), target.AccountId);
+        ActivateAfterLogin(monitor, provider, target.AccountId);
     }
 
-    internal static void ActivateAfterLogin(ApiCreditMonitor monitor, ApiCreditProvider provider) =>
-        monitor.SetProviderActive(provider, triggerInitialRead: true);
+    internal static void ActivateAfterLogin(ApiCreditMonitor monitor, ApiCreditProvider provider, string? accountId = null) =>
+        monitor.SetProviderActive(provider, accountId, triggerInitialRead: true);
 
     internal static async Task CleanAsync(Func<Task> cache, Func<Task> profile)
     {
