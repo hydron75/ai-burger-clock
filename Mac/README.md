@@ -1,12 +1,12 @@
-# AI Burger Clock · macOS preview 0.15.4
+# AI Burger Clock · macOS preview 0.16.0
 
 Apple Silicon / macOS 27을 위한 C# AppKit 메뉴바 앱입니다. 함께 쓰는 Windows 배포본과 별도 앱이지만, 시간표·공식 상태·권고·한도 조회·기록·통계 계산 코드는 같은 저장소의 원본 소스를 링크해서 사용합니다. Windows 코드를 복사해 따로 유지하지 않습니다.
 
 이 폴더는 **일반 사용 검증을 진행 중인 preview 소스**입니다. 2026-10-03 KST **0.1.2의 실제 Mac 공통 검사 244,347건·Release `.app`·서명·ARM64 SQLite·native smoke PASS에 이어, 일반 실행의 커진 컬러 아이콘과 양쪽 메뉴막대 표시도 확인했습니다.** 앞선 0.1.1의 한 화면 배치·두 계정 한도 수신도 확인했습니다. 이후 이 Mac에서 직접 빌드해 보니 **이전 bundle은 `Info.plist` 버전이 0.1.0 / 1로 남아 있었습니다.** 소스 `66fb868`에서 버전을 csproj로 옮겨 0.1.2 / 3이 반영되도록 고쳤고, native smoke가 bundle 버전도 검사합니다. 절전 복귀·연결 복구 자동 조회와 재로그인 자동 실행·로그아웃 정상 종료도 실제로 확인했습니다. OS 알림·장기 사용은 남아 있습니다. [재로그인 확인](../docs/archive/MACOS_PORT_1-96.md#27-로그아웃-정상-종료와-재로그인-자동-실행-실제-확인), [절전·연결 복구 확인](../docs/archive/MACOS_PORT_1-96.md#26-연결-복구절전-복귀-실제-확인), [버전 수정과 로컬 검증](../docs/archive/MACOS_PORT_1-96.md#24-012-bundle-버전-미반영-수정과-첫-로컬-mac-검증), [실제 Mac 빌드](../docs/archive/MACOS_PORT_1-96.md#21-012-실제-mac-release-빌드-성공), [native 검사](../docs/archive/MACOS_PORT_1-96.md#22-012-아이콘-native-smoke-pass), [실제 메뉴막대](../docs/archive/MACOS_PORT_1-96.md#23-012-실제-컬러-아이콘과-양쪽-메뉴막대-확인)
 
-## 다음 버전: Claude API 크레딧
+## 0.16.0: Claude API 크레딧
 
-Claude 콘솔의 API 크레딧 잔액을 팝오버에 표시합니다. 공통 계층(PR #280)의 Mac 호스트이며 동작은 Windows(PR #281)에 맞춥니다. 버전은 아직 올리지 않았습니다. 기록: [MACOS_PORT 119절](../MACOS_PORT.md#119-claude-api-크레딧의-mac-호스트-pr-280의-mac-쪽)
+Claude 콘솔의 API 크레딧 잔액을 팝오버에 표시합니다. 공통 계층(PR #280)의 Mac 호스트(PR #282)를 싣는 버전이며 동작은 Windows(PR #281)에 맞춥니다. 기록: [MACOS_PORT 119절](../MACOS_PORT.md#119-claude-api-크레딧의-mac-호스트-pr-280의-mac-쪽)
 
 - **켜기:** 오른쪽 클릭 메뉴 `API 크레딧 · Claude` → `로그인…`. **기본 꺼짐**입니다. 로그인 창에서 결제 화면(`platform.claude.com/spending/billing`)이 읽히면 설정을 켜고 창을 닫은 뒤 한 번 조회합니다. 메일의 로그인 링크를 누르면 브라우저에 코드가 나오므로, 그 코드를 복사해 창에 ⌘V로 붙여 넣습니다. 로그인 창이 열려 있는 동안에만 `편집` 메뉴를 둡니다(메뉴바 앱에는 메뉴가 없어 ⌘V가 동작하지 않기 때문입니다).
 - **조회:** `지금 조회`를 누를 때만 읽습니다. 앱 시작·재시작·구독 한도 새로고침 때는 읽지 않고 저장해 둔 값을 `(이전)`으로 보여 줍니다. 60초 간격과 하루 20회 제한은 공통 동작입니다. 막힌 이유와 로그인·로그아웃 실패는 대화상자 대신 팝오버 아래 안내 줄에 표시합니다(종료를 막지 않기 위해서입니다).
