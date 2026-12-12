@@ -16,4 +16,12 @@ internal static class ProviderNames
     // The Codex account quota is shown under the ChatGPT product name (scope line: Work/Codex).
     internal static string Quota(QuotaProvider provider) =>
         provider == QuotaProvider.Codex ? "ChatGPT" : QuotaNames.For(provider);
+
+    internal static string ApiCredit(ApiCreditProvider provider) => provider switch
+    {
+        ApiCreditProvider.Claude => "Claude",
+        ApiCreditProvider.OpenAI => "ChatGPT",
+        ApiCreditProvider.GoogleAi => "Google AI",
+        _ => throw new ArgumentOutOfRangeException(nameof(provider))
+    };
 }
