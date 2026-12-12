@@ -1015,3 +1015,43 @@ Windows 2.16.4는 `SelfContained=false`라 앱을 다시 빌드하지 않고 설
 
 ### 미확인
 화면이 잠긴 상태의 조회, 며칠 뒤 로그인 만료와 재로그인, 프로모션 크레딧이 없는 화면 구성의 Mac 읽기, 실제 화면의 형식 불일치 안내, 운영 번들 배포.
+
+## 120. 0.16.0 배포: Claude API 크레딧 (main `b741e35`)
+
+2026-12-12. 메인 채팅의 배포 지시를 전달받고, 이 세션에서 사용자가 "smoke 후 배포"를 선택해 Claude Code가 Mac 0.15.4 / build 49를 **0.16.0 / build 50**으로 교체했다. 0.16.0은 PR #282의 Claude API 크레딧 연결을 싣는다(버전 PR #283). 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST다. 실제 계정 값은 출력하거나 기록하지 않았다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main | `b741e357d586ef98837b17ad5a8a15e4ae60116e`(PR #283 병합). 함께 들어온 PR #284는 Windows 버전 변경 |
+| 도구 | .NET SDK 10.0.405(런타임 10.0.16), workload set 10.0.405.1, Xcode 27.2(27B52) |
+
+### 임시 사본 확인 (배포 전)
+| 항목 | 결과 |
+|---|---|
+| 위치 | 세션 임시 폴더의 `git worktree`(main `b741e35`), 옵션 없는 `bash Mac/build.sh` |
+| 빌드 | 종료 코드 0. Shared.Tests 292,542 PASS, 경고 0 / 오류 0 |
+| native smoke 1·2회 | **FAIL** `AI Studio: the read showed a window.` 두 번 모두 팝오버가 두 번째 디스플레이에 열렸다 |
+| native smoke 3회 | **PASS**(사용자 승인 뒤). 임시 사본에만 보이는 창 목록을 출력하는 줄을 넣고 실행. 첫 번째 디스플레이에 열렸고, 읽기 전후 보이는 창은 8개로 같았다 |
+| 정리 | 사본 앱 `lsregister -u` 뒤 등록 수 1, worktree 삭제 |
+
+smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커서 위치가 두 번째 디스플레이의 팝오버 영역 안이어서, 커서 때문에 상세 팁 창이 떠 창 개수 비교가 실패한 것으로 추정한다. 이 검사는 크레딧 검사보다 먼저 실행되고, 같은 앱 코드는 PR #282에서 2회 통과했다.
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.15.4 / 49 앱 실행 중(PID 76744). 실행 파일·앱 DLL의 SHA-256 앞부분이 118절 기록과 같음. LaunchServices 등록 수 1. 작업 트리 깨끗한 `main` |
+| 되돌리기 준비 | 0.15.4 번들을 압축해 세션 임시 폴더에 둠(`unzip -t` 통과, SHA-256 `037ae9efa983bb7744cd79dfe4a61be24550d92e6ef67a5f64d0037f3cae4266`). 사용하지 않음 |
+| 빌드 | 20:01:36 `bash Mac/build.sh --quit-running`. 종료 요청 뒤 앱 종료 확인. Shared.Tests 292,542 PASS, 경고 0 / 오류 0, 종료 코드 0 |
+| 번들 | `CFBundleShortVersionString` **0.16.0**, `CFBundleVersion` **50**, `codesign --verify --deep --strict` 통과, 번들 CoreLib Crossgen2 10.0.1626(.NET 10.0.16) |
+| 실행 | 20:02:14 `env -i /usr/bin/open`. 프로세스 **1개**(PID 69371), 자식 프로세스 0, 앱의 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `6b850e4573af5286cd22206c89be4cc071c3023f12ce369c5d336219871c2060` |
+| SHA-256 앱 DLL | `509e69330fbda87b6c796bfc72028ae016db9ed8f90333f1bfb4d9ab437c3595`(`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+| 오른쪽 클릭 메뉴 | `API 크레딧 · Claude` 항목이 보임(사용자 확인) |
+| API 크레딧 | 설정 파일 없음(기본 꺼짐). 로그인은 사용자가 따로 한다 |
+
+### 수행하지 않은 검증 (0.16.0 배포)
+배포 번들의 native smoke, 운영 앱에서의 크레딧 로그인·조회·로그아웃, 팝오버 실제 화면 문구 확인, 장시간 주기 조회 관찰, 0.15.4로 되돌리기.
+
+이 절로 `MACOS_PORT.md`는 24절(97~120절)이 되어 이력 보관 한도에 닿았다. 다음 절을 쓰기 전에 보관 PR이 필요하다.
