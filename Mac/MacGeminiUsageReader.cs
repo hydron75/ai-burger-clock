@@ -130,42 +130,7 @@ internal sealed class MacGeminiUsageReader(Action<Action> runOnMainThread) : IGe
     // Logout: remove the app's own data store (login session, cookies, storage) by its identifier. The caller closes the
     // login window and waits for the reads first; the store cannot be removed while a web view still uses it.
     // False when the store is still listed afterwards.
-    internal async Task<bool> RemoveDataStoreAsync()
-    {
-        for (int attempt = 0; attempt < 5; attempt++)
-        {
-            // Release the managed wrappers of closed web views and stores.
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            if (!await IsListedAsync()) return true; // never created, or already gone
-            try { await WKWebsiteDataStore.RemoveAsync(MacGeminiWebKit.DataStoreId); }
-            catch (Exception) { /* still in use or a transient error: checked below */ }
-            if (!await IsListedAsync()) return true;
-            if (attempt == 2) await WipeDataAsync();
-            await Task.Delay(500);
-        }
-        return false;
-    }
-
-    private static async Task<bool> IsListedAsync()
-    {
-        // Listing the stores as the very first WebKit call of the process crashes the app (checked: SIGSEGV inside WebKit's
-        // fetchAllDataStoreIdentifiers). A throw-away in-memory store starts WebKit up first and leaves nothing on disk.
-        using (WKWebsiteDataStore.NonPersistentDataStore) { }
-        NSUuid?[] identifiers = (await WKWebsiteDataStore.FetchAllDataStoreIdentifiersAsync()).ToArray();
-        return identifiers.Any(identifier => identifier is not null && identifier.IsEqual(MacGeminiWebKit.DataStoreId));
-    }
-
-    // Fallback when the store itself will not go away: empty it, then try to remove it again.
-    private static async Task WipeDataAsync()
-    {
-        try
-        {
-            using WKWebsiteDataStore store = WKWebsiteDataStore.Create(MacGeminiWebKit.DataStoreId);
-            await store.RemoveDataOfTypesAsync(WKWebsiteDataStore.AllWebsiteDataTypes, NSDate.FromTimeIntervalSince1970(0));
-        }
-        catch (Exception) { /* the next attempt reports the outcome */ }
-    }
+    internal Task<bool> RemoveDataStoreAsync() => MacGeminiWebKit.RemoveDataStoreAsync(MacGeminiWebKit.DataStoreId);
 
     private sealed class Session : IDisposable
     {
@@ -202,20 +167,8 @@ internal sealed class MacGeminiUsageReader(Action<Action> runOnMainThread) : IGe
             return await loaded.Task;
         }
 
-        internal async Task<string?> EvaluateAsync(string script, CancellationToken cancellationToken)
-        {
-            // EvaluateJavaScript cannot be cancelled: stop waiting for it when the read is cancelled or times out.
-            Task<NSObject?> evaluation = web.EvaluateJavaScriptAsync(script)!;
-            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using CancellationTokenRegistration registration = cancellationToken.Register(() => cancelled.TrySetResult());
-            if (await Task.WhenAny(evaluation, cancelled.Task) != evaluation)
-            {
-                _ = evaluation.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            try { return (await evaluation as NSString)?.ToString(); }
-            catch (NSErrorException) { return null; }
-        }
+        internal Task<string?> EvaluateAsync(string script, CancellationToken cancellationToken) =>
+            MacGeminiWebKit.EvaluateAsync(web, script, cancellationToken);
 
         public void Dispose()
         {

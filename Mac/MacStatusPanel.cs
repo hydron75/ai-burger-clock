@@ -53,6 +53,10 @@ internal sealed class MacStatusPanel : IDisposable
     private readonly HashSet<QuotaRowView> spokenByBar = [];
     private string quotaLayoutKey = "";
     private string shownStorageError = "";
+    // API credits: a section of its own below the check times (which belong to the status checks, not to the manual
+    // credit read), above the buttons; in the panel only while a source is on.
+    private NSStackView? creditSection;
+    private readonly List<(CardView Box, NSTextField Heading, NSTextField Value)> credits = [];
 
     private sealed record Card(CardView View, NSTextField Heading, NSTextField Official, NSTextField Reason, NSMenu Menu);
     // One box per shared section; its rows and bars are cached by row ID (unique within a box, the placeholder included).
@@ -233,7 +237,8 @@ internal sealed class MacStatusPanel : IDisposable
     // change: reassigning an unchanged tooltip closes it while it is being read.
     internal void Update(ScheduleSnapshot snapshot, IReadOnlyList<ProviderStatus> states,
         IReadOnlyList<QuotaState> quotaStates, bool refreshing, DateTimeOffset? due, string storageError,
-        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null)
+        IReadOnlyDictionary<QuotaProvider, QuotaEarlyResetAlert>? recentEarlyResets = null,
+        ApiCreditSectionText? creditText = null)
     {
         var schedule = StatusPanelModel.Schedule(snapshot);
         SetText(state, schedule.State);
@@ -260,6 +265,7 @@ internal sealed class MacStatusPanel : IDisposable
         }
 
         UpdateQuotas(quotaStates, snapshot.NowUtc, recentEarlyResets);
+        UpdateCredits(creditText);
         SetText(checkedCaption, StatusPanelModel.CheckedCaption(states, refreshing, due));
         refresh.Enabled = !refreshing;
         // Show a storage error only when it changes, so it does not overwrite later save/setting
@@ -359,6 +365,65 @@ internal sealed class MacStatusPanel : IDisposable
         // The boxes got taller or shorter without a structure change: refit so no gap is left below them.
         if (metadataVisibilityChanged) FitContent();
     }
+
+    // Read-only boxes like the quota boxes: name, value and the shared detail tip. No click, menu or Provider card.
+    private void UpdateCredits(ApiCreditSectionText? section)
+    {
+        bool refit = false;
+        if (section is null || section.Rows.Count != credits.Count)
+        {
+            if (creditSection is not null)
+            {
+                root.RemoveView(creditSection);
+                creditSection.RemoveFromSuperview();
+                creditSection = null;
+                credits.Clear();
+                refit = true;
+            }
+            if (section is not null)
+            {
+                creditSection = Stack(vertical: true, spacing: 6);
+                creditSection.AddArrangedSubview(Line(section.Heading, 13, bold: true));
+                int textWidth = ContentWidth - CardPadding * 2;
+                foreach (ApiCreditRowText _ in section.Rows)
+                {
+                    var (box, lines) = Box(press: null);
+                    NSTextField heading = QuotaLine(lines, 12, bold: true);
+                    // The value line may wrap (an expired notice with its check time).
+                    NSTextField value = Line("", 11, width: textWidth);
+                    value.UsesSingleLineMode = false;
+                    value.MaximumNumberOfLines = 2;
+                    value.LineBreakMode = NSLineBreakMode.ByWordWrapping;
+                    lines.AddArrangedSubview(value);
+                    creditSection.AddArrangedSubview(box);
+                    credits.Add((box, heading, value));
+                }
+                root.InsertArrangedSubview(creditSection, Array.IndexOf(root.ArrangedSubviews, checkedCaption) + 1);
+                root.SetCustomSpacing(8, creditSection);
+                refit = true;
+            }
+        }
+        for (int i = 0; section is not null && i < section.Rows.Count; i++)
+        {
+            ApiCreditRowText row = section.Rows[i];
+            var (box, heading, value) = credits[i];
+            if (value.StringValue != row.ValueText) refit = true;
+            SetText(heading, row.NameText);
+            SetText(value, row.ValueText);
+            SetColor(value, MacControls.Color(row.Tone));
+            SetDetail(box, row.Detail);
+        }
+        if (refit) FitContent();
+    }
+
+    // Smoke: the section stays below the check times, so that they are not read as the credit's.
+    internal bool CreditBelowCheckTimes => creditSection is not null &&
+        Array.IndexOf(root.ArrangedSubviews, creditSection) > Array.IndexOf(root.ArrangedSubviews, checkedCaption);
+
+    // Smoke: the credit boxes as drawn.
+    internal IReadOnlyList<(NSView Box, string Heading, string Value, string Detail, bool Interactive)> CreditBoxes =>
+        credits.Select(item => ((NSView)item.Box, item.Heading.StringValue, item.Value.StringValue, item.Box.Detail,
+            item.Box.IsInteractive || item.Box.Menu is not null || item.Box.GestureRecognizers.Length > 0)).ToArray();
 
     private static NSTextField QuotaLine(NSStackView box, int size, bool bold = false)
     {
