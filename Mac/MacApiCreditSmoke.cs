@@ -382,7 +382,7 @@ internal static class MacApiCreditSmoke
                 await credits.Action;
                 await ReadingAsync(credits);
             }
-            Check(MacApiCredits.Section(both, DateTimeOffset.UtcNow)!.Rows.Select(row => row.NameText).SequenceEqual(["Claude", "ChatGPT"]),
+            Check(MacApiCredits.Section(both, DateTimeOffset.UtcNow)!.Rows.Select(row => row.NameText).SequenceEqual(["Claude", "OpenAI"]),
                 "the popover section does not show both providers in the shared order.");
             claude.Logout();
             await claude.Action;
@@ -390,7 +390,7 @@ internal static class MacApiCreditSmoke
                   MacApiCredits.Load(Path.Combine(directory, MacApiCredits.SettingsFile(OpenAI))) is { Enabled: true, LogoutPending: false } &&
                   await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is null &&
                   await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
-                  MacApiCredits.Section(both, DateTimeOffset.UtcNow)!.Rows.Single().NameText == "ChatGPT",
+                  MacApiCredits.Section(both, DateTimeOffset.UtcNow)!.Rows.Single().NameText == "OpenAI",
                 "logging out of Claude touched OpenAI.");
             foreach (MacApiCredits credits in both) await credits.StopAsync();
         }
@@ -413,8 +413,8 @@ internal static class MacApiCreditSmoke
         foreach (var (providers, headings) in new (ApiCreditProvider[], string[])[]
         {
             ([ApiCreditProvider.Claude], ["Claude"]),
-            ([ApiCreditProvider.Claude, ApiCreditProvider.OpenAI], ["Claude", "ChatGPT"]),
-            ([ApiCreditProvider.OpenAI], ["ChatGPT"])
+            ([ApiCreditProvider.Claude, ApiCreditProvider.OpenAI], ["Claude", "OpenAI"]),
+            ([ApiCreditProvider.OpenAI], ["OpenAI"])
         })
             foreach (DateTimeOffset expires in new[] { now.AddDays(30), now.AddMinutes(-1) })
             {

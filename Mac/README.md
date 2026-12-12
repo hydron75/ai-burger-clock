@@ -13,7 +13,7 @@ Claude 콘솔과 OpenAI 플랫폼의 API 크레딧 잔액을 팝오버에 제공
 | 오른쪽 클릭 메뉴 | `API 크레딧 · Claude` | `API 크레딧 · OpenAI` |
 | 결제 화면 | `platform.claude.com/spending/billing` | `platform.openai.com/settings/organization/billing/credit-grants` |
 | 설정 파일(DB 옆) | `claude-api-credit-settings.json` | `openai-api-credit-settings.json` |
-| 팝오버 행 이름 | `Claude` | `ChatGPT`(공통 제공사 이름) |
+| 팝오버 행 이름 | `Claude` | `OpenAI` |
 
 - **켜기:** 해당 메뉴의 `로그인…`. **기본 꺼짐**입니다. 로그인 창에서 결제 화면이 읽히면 설정을 켜고 창을 닫은 뒤 한 번 조회합니다. 로그인 창이 열려 있는 동안에만 `편집` 메뉴를 둡니다(메뉴바 앱에는 메뉴가 없어 ⌘V가 동작하지 않기 때문입니다). Claude는 메일의 로그인 링크를 누르면 브라우저에 코드가 나오므로, 그 코드를 복사해 창에 ⌘V로 붙여 넣습니다.
 - **조회:** `지금 조회`를 누를 때만 읽습니다. 앱 시작·재시작·구독 한도 새로고침 때는 읽지 않고 저장해 둔 값을 `(이전)`으로 보여 줍니다. 60초 간격과 하루 20회 제한은 제공사마다 따로 적용됩니다. 막힌 이유와 로그인·로그아웃 실패는 대화상자 대신 팝오버 아래 안내 줄에 표시합니다(종료를 막지 않기 위해서입니다).
