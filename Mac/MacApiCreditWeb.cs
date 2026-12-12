@@ -31,7 +31,7 @@ internal sealed record MacApiCreditSite(ApiCreditProvider Provider, string Name,
             ? "Google에 로그인하고 결제 계정을 연 뒤 [이 결제 계정 확인]을 눌러 주세요. 패스키·보안 키는 이 창에서 쓸 수 없으니 " +
               "'다른 방법 시도'로 로그인해 주세요. 복사한 값은 ⌘V로 붙여 넣습니다."
             // After the press the button is off: another account needs a new sign-in window.
-            : "확인한 결제 계정의 크레딧 화면을 기다립니다. 로그인을 다시 묻으면 이 창에서 해 주세요. " +
+            : "확인한 결제 계정의 크레딧 화면을 기다립니다. 로그인을 다시 물으면 이 창에서 해 주세요. " +
               "다른 계정을 고르려면 창을 닫고 '로그인…'을 다시 누릅니다.",
         accountId is null ? "null" : Script("https://console.cloud.google.com", $@"\/billing\/{accountId}\/credits\/all",
             "input[type=password]"),
