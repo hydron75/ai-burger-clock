@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace AiBurgerClock;
 
 internal static class ApiCreditMonitorTests
@@ -37,6 +39,35 @@ internal static class ApiCreditMonitorTests
         {
             Interlocked.Increment(ref Calls);
             return await handler(provider, url, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class FaultyApiCreditStore(UsageStore inner) : IApiCreditStore
+    {
+        public volatile bool FailDailyCountRead;
+        public int ReadDailyCountCalls;
+        public int WriteDailyCountCalls;
+        public Action<ApiCreditProvider>? OnReadDailyCountAttempt;
+
+        public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            inner.ReadApiCreditCacheAsync(provider, cancellationToken);
+        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
+            inner.WriteApiCreditCacheAsync(cache, cancellationToken);
+        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            inner.DeleteApiCreditCacheAsync(provider, cancellationToken);
+
+        public Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
+        {
+            if (provider == ApiCreditProvider.Claude) Interlocked.Increment(ref ReadDailyCountCalls);
+            OnReadDailyCountAttempt?.Invoke(provider);
+            if (FailDailyCountRead) throw new IOException("Simulated transient storage error.");
+            return inner.ReadApiCreditDailyCountAsync(provider, cancellationToken);
+        }
+
+        public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref WriteDailyCountCalls);
+            return inner.WriteApiCreditDailyCountAsync(provider, dailyCount, cancellationToken);
         }
     }
 
@@ -421,6 +452,178 @@ internal static class ApiCreditMonitorTests
         await inFlightTask.WaitAsync(TimeSpan.FromSeconds(5));
         Check(true, "direct Dispose during in-flight read completes without ObjectDisposedException");
 
+        // 9. Transient daily-count read failure:
+        //    - blocks lookup (LoadAsync 0, WriteDailyCount 0, no cooldown)
+        //    - clears ManualRequested so RunAsync performs strictly 1 read attempt per manual request (no spin)
+        //    - retries reading on next manual request and enforces persisted count (20 -> DailyLimitReached) upon recovery
+        now = new DateTimeOffset(2035, 4, 25, 1, 0, 0, TimeSpan.Zero); // 2035-04-25 10:00 KST
+        string transientDbPath = Path.Combine(directory, "api-credit-transient.db");
+        var transientInner = new UsageStore(transientDbPath);
+        await transientInner.InitializeAsync();
+        await transientInner.WriteApiCreditDailyCountAsync(
+            ApiCreditProvider.Claude,
+            new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-25", ApiCreditMonitor.DailyRefreshLimit));
+
+        var faultyStore = new FaultyApiCreditStore(transientInner) { FailDailyCountRead = true };
+        var transientReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+
+        var startupAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? nextReadSignal = startupAttempted;
+        faultyStore.OnReadDailyCountAttempt = p =>
+        {
+            if (p == ApiCreditProvider.Claude) Interlocked.Exchange(ref nextReadSignal, null)?.TrySetResult();
+        };
+
+        using (var transientMon = new ApiCreditMonitor(
+                   transientReader, faultyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            transientMon.Start();
+            await startupAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(60);
+
+            int attemptsAfterStartup = Volatile.Read(ref faultyStore.ReadDailyCountCalls);
+            var afterStartupState = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(attemptsAfterStartup == 1 && transientReader.Calls == 0 &&
+                  Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0 &&
+                  afterStartupState.CacheError == ApiCreditMonitor.DailyCountReadErrorText &&
+                  afterStartupState.CooldownUntilUtc is null,
+                "transient startup read error records notice without LoadAsync, writes, or cooldown");
+
+            // Manual request #1 while storage is still failing -> exactly 1 read attempt, no spin, no cooldown, 0 LoadAsync
+            var req1Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, req1Done);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual request allowed while recovering from transient read error (no cooldown)");
+            await req1Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(80);
+
+            int attemptsAfterReq1 = Volatile.Read(ref faultyStore.ReadDailyCountCalls);
+            var afterReq1 = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(attemptsAfterReq1 == attemptsAfterStartup + 1 && transientReader.Calls == 0 &&
+                  Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0 &&
+                  afterReq1.CooldownUntilUtc is null &&
+                  afterReq1.CacheError == ApiCreditMonitor.DailyCountReadErrorText &&
+                  transientMon.GetRefreshAvailability(ApiCreditProvider.Claude).CanRefresh,
+                "persistent transient failure performs strictly 1 read attempt per request with no spin or cooldown");
+
+            // Manual request #2 while still failing -> again strictly 1 read attempt
+            var req2Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, req2Done);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "second manual request allowed immediately without cooldown");
+            await req2Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(80);
+            Check(Volatile.Read(ref faultyStore.ReadDailyCountCalls) == attemptsAfterReq1 + 1 &&
+                  transientReader.Calls == 0 && Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0,
+                "second failed request still performs strictly 1 read attempt and 0 lookups");
+
+            // Storage recovers -> next manual request loads persisted count = 20, clears error, and blocks via DailyLimitReached
+            faultyStore.FailDailyCountRead = false;
+            var recoverDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, recoverDone);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual request triggers retry read after storage recovery");
+            await recoverDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await transientMon.WaitReadAsync(ApiCreditProvider.Claude);
+
+            var recovered = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var recoveredAvail = transientMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(recovered.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
+                  recovered.CacheError.Length == 0 &&
+                  !recoveredAvail.CanRefresh && recoveredAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  transientReader.Calls == 0 && Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0,
+                "after storage recovery, persisted daily limit (20) is enforced with 0 LoadAsync and 0 writes");
+
+            await transientMon.StopAsync();
+        }
+
+        // 9b. Transient failure recovery when persisted count < 20 (e.g. 5) resumes at 6
+        await transientInner.WriteApiCreditDailyCountAsync(
+            ApiCreditProvider.Claude,
+            new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-25", 5));
+        var partialFaultyStore = new FaultyApiCreditStore(transientInner) { FailDailyCountRead = true };
+        var partialReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+        using (var partialMon = new ApiCreditMonitor(
+                   partialReader, partialFaultyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            partialMon.RequestProviderRefresh(ApiCreditProvider.Claude);
+            await partialMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(partialReader.Calls == 0 && partialFaultyStore.WriteDailyCountCalls == 0,
+                "transient failure blocks lookup before recovery");
+
+            partialFaultyStore.FailDailyCountRead = false;
+            Check(partialMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "retry allowed immediately after transient failure");
+            await partialMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var resumed = partialMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(partialReader.Calls == 1 && resumed.DailyCountUsed == 6 && resumed.CacheError.Length == 0 &&
+                  (await transientInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 6,
+                "recovery with persisted count 5 increments cleanly to 6");
+        }
+
+        // 10. Corrupt persisted daily count blocks today (KST) and unlocks with a fresh counter on the next KST day
+        now = new DateTimeOffset(2035, 4, 26, 14, 30, 0, TimeSpan.Zero); // 2035-04-26 23:30 KST
+        string corruptDbPath = Path.Combine(directory, "api-credit-corrupt-count.db");
+        var corruptInner = new UsageStore(corruptDbPath);
+        await corruptInner.InitializeAsync();
+        await WriteRawMetadataAsync(corruptDbPath, UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.Claude), "{corrupt-json");
+
+        var corruptSpyStore = new FaultyApiCreditStore(corruptInner);
+        var corruptReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+
+        using (var corruptMon = new ApiCreditMonitor(
+                   corruptReader, corruptSpyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            Check(corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "initial manual request triggers corrupt daily-count load");
+            await corruptMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+
+            var todayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var todayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(corruptReader.Calls == 0 && corruptSpyStore.WriteDailyCountCalls == 0 &&
+                  todayState.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
+                  todayState.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText &&
+                  todayState.CooldownUntilUtc is null &&
+                  !todayAvail.CanRefresh && todayAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                "corrupt persisted daily count blocks today (KST) with 0 LoadAsync and 0 writes");
+
+            // Advance past KST midnight (2035-04-26 15:00:00Z = 2035-04-27 00:00:00 KST)
+            now = new DateTimeOffset(2035, 4, 26, 15, 0, 0, TimeSpan.Zero);
+            var nextDayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var nextDayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(nextDayState.DailyCountUsed == 0 && nextDayState.CacheError.Length == 0 &&
+                  nextDayAvail.CanRefresh &&
+                  corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "next KST day unblocks corrupt daily count with count 0");
+
+            await corruptMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var healed = await corruptInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude);
+            Check(corruptReader.Calls == 1 && healed == new ApiCreditDailyCount(1, "2035-04-27", 1) &&
+                  corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).CacheError.Length == 0,
+                "next KST day lookup succeeds and heals persisted counter to 1");
+        }
+
         return count;
+    }
+
+    private static async Task WriteRawMetadataAsync(string dbPath, string key, string value)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO AppMetadata(Key,Value) VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;";
+        cmd.Parameters.AddWithValue("$key", key);
+        cmd.Parameters.AddWithValue("$value", value);
+        await cmd.ExecuteNonQueryAsync();
     }
 }

@@ -19,11 +19,38 @@ internal sealed record ApiCreditState(
     public override string ToString() => nameof(ApiCreditState);
 }
 
+internal interface IApiCreditStore
+{
+    Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken);
+    Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken);
+    Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken);
+    Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken);
+    Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken);
+}
+
 internal sealed class ApiCreditMonitor : IDisposable
 {
     internal static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromSeconds(60);
     internal static readonly TimeSpan StaleThreshold = TimeSpan.FromHours(24);
     internal const int DailyRefreshLimit = 20;
+    internal const string DailyCountReadErrorText = "조회 횟수 확인 실패 · 잠시 후 다시 시도";
+    internal const string DailyCountCorruptErrorText = "저장된 API 크레딧 조회 횟수가 손상되어 오늘은 조회를 제한합니다.";
+
+    private enum DailyCountLoadStatus { Loaded, Corrupt, TransientFailure }
+
+    private sealed class UsageStoreApiCreditAdapter(UsageStore usageStore) : IApiCreditStore
+    {
+        public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            usageStore.ReadApiCreditCacheAsync(provider, cancellationToken);
+        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
+            usageStore.WriteApiCreditCacheAsync(cache, cancellationToken);
+        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            usageStore.DeleteApiCreditCacheAsync(provider, cancellationToken);
+        public Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            usageStore.ReadApiCreditDailyCountAsync(provider, cancellationToken);
+        public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken) =>
+            usageStore.WriteApiCreditDailyCountAsync(provider, dailyCount, cancellationToken);
+    }
 
     private sealed class ProviderRun(ApiCreditProvider provider, ApiCreditSourceMode mode)
     {
@@ -42,7 +69,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     }
 
     private readonly IApiCreditPageReader? reader;
-    private readonly UsageStore? store;
+    private readonly IApiCreditStore? store;
     private readonly Func<DateTimeOffset> utcNow;
     private readonly TimeZoneInfo timeZone;
     private readonly object sync = new();
@@ -63,9 +90,18 @@ internal sealed class ApiCreditMonitor : IDisposable
         ApiCreditSettings? initialSettings = null,
         Func<DateTimeOffset>? utcNow = null,
         TimeZoneInfo? timeZone = null)
+        : this(reader, store is null ? null : new UsageStoreApiCreditAdapter(store), initialSettings, utcNow, timeZone)
+    { }
+
+    internal ApiCreditMonitor(
+        IApiCreditPageReader? reader,
+        IApiCreditStore? creditStore,
+        ApiCreditSettings? initialSettings = null,
+        Func<DateTimeOffset>? utcNow = null,
+        TimeZoneInfo? timeZone = null)
     {
         this.reader = reader;
-        this.store = store;
+        store = creditStore;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.timeZone = timeZone ?? TimeZoneInfo.Local;
 
@@ -136,18 +172,20 @@ internal sealed class ApiCreditMonitor : IDisposable
             {
                 var entry = runs[provider];
                 var state = entry.State;
-                int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
-                    ? entry.DailyCountUsed : 0;
+                bool sameDay = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal);
+                int usedToday = sameDay ? entry.DailyCountUsed : 0;
                 DateTimeOffset? activeCooldown = entry.CooldownUntilUtc is { } cd && cd > now ? cd : null;
                 bool stale = state.Reading is not null && (
                     state.IsPrevious ||
                     state.LastSuccessfulCheckUtc is not { } success ||
                     now - success >= StaleThreshold ||
                     now < success.AddMinutes(-5));
+                string cacheError = !sameDay && state.CacheError == DailyCountCorruptErrorText ? "" : state.CacheError;
 
                 return state with
                 {
                     IsPrevious = stale,
+                    CacheError = cacheError,
                     CooldownUntilUtc = activeCooldown,
                     DailyCountDateKst = todayKst,
                     DailyCountUsed = usedToday
@@ -279,7 +317,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 googleBillingAccountId = null;
         }
         // Only the cached reading is deleted; the KST daily counter stays persisted.
-        return store is null ? Task.CompletedTask : store.DeleteApiCreditCacheAsync(provider, cancellationToken);
+        return store is null ? Task.CompletedTask : store.DeleteCacheAsync(provider, cancellationToken);
     }
 
     internal async Task WaitReadAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
@@ -347,7 +385,7 @@ internal sealed class ApiCreditMonitor : IDisposable
 
         ApiCreditCache? cache = null;
         string error = "";
-        try { cache = await store.ReadApiCreditCacheAsync(provider, cancellationToken).ConfigureAwait(false); }
+        try { cache = await store.ReadCacheAsync(provider, cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { error = "저장된 API 크레딧 정보 확인 실패"; }
 
@@ -365,7 +403,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     Reading = cache.Reading,
                     LastSuccessfulCheckUtc = cache.SuccessfulAtUtc,
                     IsPrevious = true,
-                    CacheError = error
+                    CacheError = error.Length > 0 ? error : state.CacheError
                 };
                 updated = true;
             }
@@ -378,21 +416,62 @@ internal sealed class ApiCreditMonitor : IDisposable
         if (updated) RaiseChanged();
     }
 
-    private async Task EnsureDailyCountLoadedAsync(ProviderRun entry, CancellationToken cancellationToken)
+    private async Task<DailyCountLoadStatus> EnsureDailyCountLoadedAsync(ProviderRun entry, CancellationToken cancellationToken)
     {
-        if (store is null) return;
+        if (store is null) return DailyCountLoadStatus.Loaded;
         lock (sync)
-            if (entry.DailyCountLoaded) return;
+            if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
 
-        ApiCreditDailyCount? stored = null;
-        try { stored = await store.ReadApiCreditDailyCountAsync(entry.Provider, cancellationToken).ConfigureAwait(false); }
+        ApiCreditDailyCount? stored;
+        try
+        {
+            stored = await store.ReadDailyCountAsync(entry.Provider, cancellationToken).ConfigureAwait(false);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { /* Treat corrupted daily count as unreadable without crashing startup. */ }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+        {
+            // Corrupt persisted counter: treat today (KST) as capped so lookups are blocked today,
+            // while automatically unblocking on the next KST date with a fresh counter.
+            string todayKst = KstDateKey(utcNow().ToUniversalTime());
+            bool updatedCorrupt = false;
+            lock (sync)
+            {
+                if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
+                entry.DailyCountLoaded = true;
+                entry.DailyCountDateKst = todayKst;
+                entry.DailyCountUsed = DailyRefreshLimit;
+                entry.State = entry.State with
+                {
+                    DailyCountDateKst = todayKst,
+                    DailyCountUsed = DailyRefreshLimit,
+                    CacheError = DailyCountCorruptErrorText
+                };
+                updatedCorrupt = true;
+            }
+            if (updatedCorrupt) RaiseChanged();
+            return DailyCountLoadStatus.Corrupt;
+        }
+        catch
+        {
+            // Transient storage error: leave DailyCountLoaded = false so the next manual request retries reading,
+            // and block the current lookup without incrementing or starting cooldown.
+            bool updatedError = false;
+            lock (sync)
+            {
+                if (entry.State.CacheError != DailyCountReadErrorText)
+                {
+                    entry.State = entry.State with { CacheError = DailyCountReadErrorText };
+                    updatedError = true;
+                }
+            }
+            if (updatedError) RaiseChanged();
+            return DailyCountLoadStatus.TransientFailure;
+        }
 
         bool updated = false;
         lock (sync)
         {
-            if (entry.DailyCountLoaded) return;
+            if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
             entry.DailyCountLoaded = true;
             if (stored is not null)
             {
@@ -410,16 +489,20 @@ internal sealed class ApiCreditMonitor : IDisposable
                     updated = true;
                 }
             }
-            if (updated)
+            bool clearedReadError = entry.State.CacheError == DailyCountReadErrorText;
+            if (updated || clearedReadError)
             {
                 entry.State = entry.State with
                 {
                     DailyCountDateKst = entry.DailyCountDateKst,
-                    DailyCountUsed = entry.DailyCountUsed
+                    DailyCountUsed = entry.DailyCountUsed,
+                    CacheError = clearedReadError ? "" : entry.State.CacheError
                 };
+                updated = true;
             }
         }
         if (updated) RaiseChanged();
+        return DailyCountLoadStatus.Loaded;
     }
 
     private async Task RunAsync(ProviderRun entry)
@@ -463,7 +546,14 @@ internal sealed class ApiCreditMonitor : IDisposable
 
             try
             {
-                await EnsureDailyCountLoadedAsync(entry, linked.Token).ConfigureAwait(false);
+                var loadStatus = await EnsureDailyCountLoadedAsync(entry, linked.Token).ConfigureAwait(false);
+                if (loadStatus != DailyCountLoadStatus.Loaded)
+                {
+                    // Clear ManualRequested so RunAsync sleeps until the next explicit manual request
+                    // instead of spinning, and skip cooldown/counter increment.
+                    lock (sync) entry.ManualRequested = false;
+                    return;
+                }
 
                 lock (sync)
                 {
@@ -526,10 +616,15 @@ internal sealed class ApiCreditMonitor : IDisposable
                 if (store is not null && countToPersist is not null)
                 {
                     string countError = await WriteDailyCountAsync(provider, countToPersist).ConfigureAwait(false);
-                    if (countError.Length > 0)
+                    lock (sync)
                     {
-                        lock (sync)
-                            if (generation == entry.Generation) entry.State = entry.State with { CacheError = countError };
+                        if (generation == entry.Generation)
+                        {
+                            if (countError.Length > 0)
+                                entry.State = entry.State with { CacheError = countError };
+                            else if (entry.State.CacheError is DailyCountReadErrorText or DailyCountCorruptErrorText)
+                                entry.State = entry.State with { CacheError = "" };
+                        }
                     }
                 }
 
@@ -640,7 +735,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     {
         try
         {
-            await store!.WriteApiCreditDailyCountAsync(provider, dailyCount, CancellationToken.None).ConfigureAwait(false);
+            await store!.WriteDailyCountAsync(provider, dailyCount, CancellationToken.None).ConfigureAwait(false);
             return "";
         }
         catch { return "저장된 API 크레딧 조회 횟수 저장 실패"; }
@@ -650,7 +745,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     {
         try
         {
-            await store!.WriteApiCreditCacheAsync(
+            await store!.WriteCacheAsync(
                 new ApiCreditCache(UsageStore.ApiCreditCacheVersion, successfulAtUtc, reading), token).ConfigureAwait(false);
             return "";
         }
@@ -662,7 +757,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     {
         try
         {
-            await store!.DeleteApiCreditCacheAsync(provider, CancellationToken.None).ConfigureAwait(false);
+            await store!.DeleteCacheAsync(provider, CancellationToken.None).ConfigureAwait(false);
             return "";
         }
         catch { return "저장된 API 크레딧 정보 삭제 실패"; }
