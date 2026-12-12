@@ -22,7 +22,7 @@ internal sealed record MacApiCreditSite(ApiCreditProvider Provider, string Name,
     // OpenAI signs in on another host (auth.openai.com), where the script returns nothing anyway.
     internal static readonly MacApiCreditSite OpenAI = new(ApiCreditProvider.OpenAI, "OpenAI", "openai",
         ApiCreditPages.OpenAiUrl,
-        "이 창에서 OpenAI 계정으로 로그인해 주세요. 복사한 코드나 비밀번호는 ⌘V로 붙여 넣을 수 있습니다.",
+        "이 창에서는 패스키·보안 키를 쓸 수 없습니다. 이메일 코드나 비밀번호로 로그인해 주세요. 복사한 값은 ⌘V로 붙여 넣습니다.",
         Script("https://platform.openai.com", @"\/settings\/organization\/billing\/credit-grants",
             "input[type=password],input[autocomplete=one-time-code]"));
 
