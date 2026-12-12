@@ -131,8 +131,11 @@ internal sealed class WindowsClaudeCredits
         if (settings.LogoutPending || !await web.LoginAsync(lifetime.Token)) return;
         lifetime.Token.ThrowIfCancellationRequested();
         Persist(new(Enabled: true));
-        monitor.SetProviderActive(Claude, triggerInitialRead: false);
+        ActivateAfterLogin(monitor);
     }
+
+    internal static void ActivateAfterLogin(ApiCreditMonitor monitor) =>
+        monitor.SetProviderActive(Claude, triggerInitialRead: true);
 
     internal static async Task CleanAsync(Func<Task> cache, Func<Task> profile)
     {

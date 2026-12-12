@@ -2,6 +2,17 @@ namespace AiBurgerClock;
 
 internal static class WindowsClaudeCreditChecks
 {
+    private sealed class SyntheticReader : IApiCreditPageReader
+    {
+        internal int Calls { get; private set; }
+
+        public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script, CancellationToken token)
+        {
+            Calls++;
+            return Task.FromResult(new ApiCreditPageLoad(url, "Billing\nCredit balance\n$2.50"));
+        }
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -31,6 +42,36 @@ internal static class WindowsClaudeCreditChecks
             Check(WindowsClaudeCredits.Load(path) == new ApiCreditProviderSettings(), "default off");
             WindowsClaudeCredits.Save(path, new(Enabled: true));
             Check(WindowsClaudeCredits.Load(path).Enabled, "restart enabled");
+            const ApiCreditProvider claude = ApiCreditProvider.Claude;
+            var reader = new SyntheticReader();
+            var now = new DateTimeOffset(2035, 4, 15, 0, 0, 0, TimeSpan.Zero);
+            var store = new UsageStore(Path.Combine(dir, "synthetic.db"));
+            await store.InitializeAsync();
+            using (var monitor = new ApiCreditMonitor(reader, store, utcNow: () => now))
+            {
+                WindowsClaudeCredits.ActivateAfterLogin(monitor);
+                await monitor.RefreshProviderIfRequestedAsync(claude);
+                var row = ApiCreditPanelModel.Section(monitor.Snapshot(), now)!.Rows.Single();
+                Check(reader.Calls == 1 && row.ValueText.Contains("$2.50"), "login reads once and displays the result");
+                Check(row.Refresh.DailyCountUsed == 1 && row.Refresh.CooldownRemainingSeconds == 60,
+                    "login read counts and starts cooldown");
+                monitor.SetProviderOff(claude);
+                WindowsClaudeCredits.ActivateAfterLogin(monitor);
+                await monitor.RefreshProviderIfRequestedAsync(claude);
+                now = now.AddMinutes(2);
+                await monitor.RefreshProviderIfRequestedAsync(claude);
+                Check(reader.Calls == 1, "cooldown blocks another login read without a deferred retry");
+                await monitor.StopAsync();
+            }
+            using (var restart = new ApiCreditMonitor(reader, store,
+                new ApiCreditSettings(Claude: WindowsClaudeCredits.Load(path)), utcNow: () => now))
+            {
+                await restart.RestoreCacheAsync(claude);
+                await restart.RefreshProviderIfRequestedAsync(claude);
+                Check(reader.Calls == 1 && restart.Snapshot().Single(s => s.Provider == claude).IsPrevious,
+                    "restart restores cache without a new read");
+                await restart.StopAsync();
+            }
             foreach (bool failCache in new[] { true, false })
             {
                 WindowsClaudeCredits.Save(path, new(LogoutPending: true));
@@ -45,7 +86,7 @@ internal static class WindowsClaudeCreditChecks
                 catch (IOException) { }
                 Check(attempted && WindowsClaudeCredits.Load(path).LogoutPending, "profile attempted and pending retained");
             }
-            Check(Directory.GetFiles(dir).Length == 1, "atomic save leaves no temporary files");
+            Check(Directory.GetFiles(dir, "settings.json*").Length == 1, "atomic save leaves no temporary files");
         }
         finally { Directory.Delete(dir, true); }
         return count;
