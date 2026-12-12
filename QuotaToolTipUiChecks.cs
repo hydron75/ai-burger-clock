@@ -60,6 +60,7 @@ internal static class QuotaToolTipUiChecks
         await CheckOverflowAsync(view, reportDirectory, check);
         await CheckNativeOverflowAsync(view.FindForm()!, reportDirectory, check);
         await CheckDismissalAsync(view.FindForm()!, check);
+        await CheckCreditPointerAsync(check);
     }
 
     internal static Task CheckGeminiAsync(AccountQuotaView view, string? reportDirectory, Action<bool, string> check) =>
@@ -525,6 +526,59 @@ internal static class QuotaToolTipUiChecks
                 System.Reflection.BindingFlags.NonPublic)!.Invoke(view, [pointer]);
             Console.WriteLine($"INFO: tooltip fixture {phase}: host={host.Visible}, view={view.Visible}, popup={view.Details.Visible}, pending={Field("pendingDetail")}, dismissed={Field("dismissedDetail")}, delay={delay.Enabled}, watchdog={watchdog.Enabled}, filter={Field("filteringDetailInput")}, pointerProvider={at}.");
         }
+    }
+
+    internal static async Task CheckCreditPointerAsync(Action<bool, string> check)
+    {
+        Point pointer = Point.Empty;
+        using var host = new DetailTestHost { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = Screen.PrimaryScreen!.WorkingArea.Location, ClientSize = new Size(360, 240) };
+        using var view = new AccountQuotaView(() => pointer) { Dock = DockStyle.Fill };
+        host.Controls.Add(view);
+        host.Show();
+        var now = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
+        const QuotaProvider provider = QuotaProvider.Gemini;
+        QuotaState[] states = [new(provider, Mode: QuotaSourceMode.Off)];
+        var credits = ApiCreditPanelModel.Section([new(ApiCreditProvider.Claude, ApiCreditSourceMode.Active)], now);
+        view.UpdateQuotas(states, now, credits: credits);
+        var row = view.Controls["GeminiQuotaBox"]!.Controls.OfType<Label>().First();
+        var credit = view.Controls["ClaudeCreditBox"]!.Controls.OfType<Label>().Last();
+        var from = row.PointToScreen(new Point(2, 2));
+        var to = credit.PointToScreen(new Point(2, 2));
+        var area = view.RectangleToScreen(view.ClientRectangle);
+        check(view.Visible && area.Contains(from) && area.Contains(to), "Provider and credit rows are in the visible quota view");
+
+        pointer = from;
+        view.ShowDetail(provider, pointer);
+        check(view.Details.Visible && !view.Details.VerticalScroll.Visible, "Short Provider detail opens before moving to credits");
+        pointer = to;
+        view.CheckDetailPointer(pointer);
+        check(!view.Details.Visible, "Moving to credits closes the short Provider detail");
+
+        pointer = from;
+        view.ShowDetail(provider, pointer);
+        view.Details.Display(host, string.Join('\n', Enumerable.Repeat("Synthetic long detail", 300)), pointer, view.DeviceDpi);
+        check(view.Details.VerticalScroll.Visible && !view.Details.CanInteractAt(to),
+            "Credit row lies outside the scrollable Provider popup");
+        pointer = to;
+        view.CheckDetailPointer(pointer);
+        check(view.Details.Visible, "Scrollable detail respects the leave grace period");
+        view.FinishDetailLeave(pointer);
+        check(!view.Details.Visible, "Moving to credits closes the scrollable Provider detail after the grace period");
+
+        pointer = from;
+        var move = typeof(Control).GetMethod("OnMouseMove",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        move.Invoke(row, [new MouseEventArgs(MouseButtons.None, 0, 2, 2, 0)]);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!view.Details.Visible && elapsed.ElapsedMilliseconds < SystemInformation.MouseHoverTime + 5000)
+            await Task.Delay(25);
+        check(view.Details.Visible && view.Details.DetailText == view.DetailFor(row),
+            "Hovering the Provider row again after credits opens the correct detail");
+        pointer = to;
+        view.UpdateQuotas(states, now.AddSeconds(1), credits: credits);
+        view.CheckDetailPointer(pointer);
+        check(!view.Details.Visible, "Refreshing over credits leaves no stale Provider detail");
     }
 
     private sealed class DetailTestHost : Form

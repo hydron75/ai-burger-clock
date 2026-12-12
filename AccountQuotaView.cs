@@ -209,8 +209,13 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     private QuotaProvider? ProviderAt(Point screenPoint)
     {
         if (!Visible || !RectangleToScreen(ClientRectangle).Contains(screenPoint)) return null;
-        return Controls.OfType<Panel>().Where(box => box.RectangleToScreen(box.ClientRectangle).Contains(screenPoint))
-            .Select(box => (QuotaProvider?)detailOwners[box]).FirstOrDefault();
+        foreach (var box in Controls.OfType<Panel>())
+        {
+            if (detailOwners.TryGetValue(box, out var provider) &&
+                box.RectangleToScreen(box.ClientRectangle).Contains(screenPoint))
+                return provider;
+        }
+        return null;
     }
 
     internal void ShowDetail(QuotaProvider provider, Point screenPoint)
