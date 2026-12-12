@@ -2,6 +2,9 @@ namespace AiBurgerClock;
 
 internal static class WindowsApiCreditChecks
 {
+    private const string GoogleId = "000000-000000-000001";
+    private const string GoogleEmpty = "Billing\nCredits\nCredit name\tStatus\tRemaining\tRemaining value\tOriginal value\tType\tCredit ID\tScope\tStart date\tEnd date\tCredit application type\nNo credits to display";
+
     private sealed class SyntheticReader : IApiCreditPageReader
     {
         internal int Calls { get; private set; }
@@ -9,6 +12,8 @@ internal static class WindowsApiCreditChecks
         public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script, CancellationToken token)
         {
             Calls++;
+            if (provider == ApiCreditProvider.GoogleAi)
+                return Task.FromResult(new ApiCreditPageLoad(url, GoogleEmpty));
             return Task.FromResult(new ApiCreditPageLoad(url, provider == ApiCreditProvider.OpenAI
                 ? "Credit Grants\nUSD\nReceived\tState\tBalance\tExpires\nApr 01, 2035\tAvailable\tUS$8.00 / US$10.00\t-"
                 : "Billing\nCredit balance\n$2.50"));
@@ -42,7 +47,15 @@ internal static class WindowsApiCreditChecks
         Check(CreditSite.OpenAI.IsReturnPage("https://platform.openai.com/dashboard") &&
             !CreditSite.OpenAI.IsReturnPage("https://platform.openai.com/login") &&
             !CreditSite.OpenAI.IsReturnPage(ApiCreditPages.OpenAiUrl), "OpenAI console return guard");
-        foreach (var site in CreditSite.Supported)
+        var googleSite = CreditSite.Google.ForAccount($"https://console.cloud.google.com/billing/{GoogleId}/overview")!;
+        Check(googleSite.AccountId == GoogleId && googleSite.Url == ApiCreditPages.GoogleBillingUrl(GoogleId) &&
+            googleSite.Parse(new(googleSite.Url, GoogleEmpty)).IsSuccess, "selected account opens its credits page");
+        Check(CreditSite.Google.ForAccount(ApiCreditPages.GoogleBillingHomeUrl) is null &&
+            CreditSite.Google.ForAccount($"https://example.org/billing/{GoogleId}") is null &&
+            CreditSite.Google.ReadBilling == "null", "no reading on the account picker or other hosts");
+        Check(!googleSite.Parse(new(ApiCreditPages.GoogleBillingUrl("000000-000000-000002"), GoogleEmpty)).IsSuccess,
+            "wrong billing account rejected");
+        foreach (var site in new[] { CreditSite.Claude, CreditSite.OpenAI, googleSite })
         {
             var other = site == CreditSite.Claude ? CreditSite.OpenAI : CreditSite.Claude;
             var uri = new Uri(site.Url);
@@ -125,6 +138,32 @@ internal static class WindowsApiCreditChecks
                     "OpenAI manual refresh respects login cooldown");
                 await both.StopAsync();
             }
+            const ApiCreditProvider google = ApiCreditProvider.GoogleAi;
+            string googlePath = Path.Combine(dir, CreditSite.Google.SettingsFile);
+            WindowsApiCredits.SaveGoogle(googlePath, new(Enabled: true), GoogleId);
+            var saved = WindowsApiCredits.LoadGoogle(googlePath);
+            Check(saved.GoogleAi?.Enabled == true && saved.GoogleBillingAccountId == GoogleId &&
+                !saved.ToString().Contains(GoogleId), "local account selection round trip and redaction");
+            var googleReader = new SyntheticReader();
+            using (var login = new ApiCreditMonitor(googleReader, store, utcNow: () => now))
+            {
+                WindowsApiCredits.ActivateAfterLogin(login, google, GoogleId);
+                await login.RefreshProviderIfRequestedAsync(google);
+                var row = ApiCreditPanelModel.Section(login.Snapshot(), now)!.Rows.Single();
+                Check(googleReader.Calls == 1 && row.NameText == "Google AI" &&
+                    row.Refresh is { DailyCountUsed: 1, CooldownRemainingSeconds: 60, DailyLimit: 20 },
+                    "Google login consumes one independent lookup");
+                Check(login.RequestProviderRefresh(google) == ApiCreditRefreshBlockReason.Cooldown, "Google cooldown");
+                await login.StopAsync();
+            }
+            using (var restored = new ApiCreditMonitor(googleReader, store, saved, utcNow: () => now))
+            {
+                await restored.RestoreCacheAsync(google);
+                await restored.RefreshProviderIfRequestedAsync(google);
+                Check(googleReader.Calls == 1 && restored.HasGoogleBillingAccountId &&
+                    restored.Snapshot().Single(s => s.Provider == google).IsPrevious, "Google restart restores without reading");
+                await restored.StopAsync();
+            }
             foreach (bool failCache in new[] { true, false })
             {
                 WindowsApiCredits.Save(path, new(LogoutPending: true));
@@ -154,7 +193,7 @@ internal static class WindowsApiCreditChecks
             foreach (var site in CreditSite.Supported)
             {
                 using var menu = host.CreateMenu(dispatcher, site.Provider);
-                check(menu.Text == $"API 크레딧 · {site.Provider}" && menu.DropDownItems.Cast<ToolStripItem>()
+                check(menu.Text == $"API 크레딧 · {ProviderNames.ApiCredit(site.Provider)}" && menu.DropDownItems.Cast<ToolStripItem>()
                     .Select(i => i.Text).SequenceEqual(new[] { "지금 조회", "로그인…", "끄기", "로그아웃" }),
                     $"{site.Provider} credit menu order");
                 check(host.Section is null && host.Refresh(site.Provider) == ApiCreditPanelModel.RefreshBlockMessage(
@@ -167,8 +206,9 @@ internal static class WindowsApiCreditChecks
             panel.UpdateQuotas([], now, credits: ApiCreditPanelModel.Section(states, now));
             var box = panel.Controls["ApiCreditBox"]!;
             var labels = box.Controls.OfType<Label>().Skip(1).ToArray();
-            check(labels.Length == 2 && labels[0].Bottom <= labels[1].Top && labels[1].Bottom <= box.Height,
-                "Two credit rows fit without overlap");
+            check(labels.Length == 3 && labels[0].Bottom <= labels[1].Top &&
+                labels[1].Bottom <= labels[2].Top && labels[2].Bottom <= box.Height,
+                "Three credit rows fit without overlap");
             for (int i = 0; i < states.Length; i++)
                 check(labels[i].Text.StartsWith(ProviderNames.ApiCredit(states[i].Provider), StringComparison.Ordinal) &&
                     labels[i].AccessibleDescription!.StartsWith(ProviderNames.ApiCredit(states[i].Provider), StringComparison.Ordinal) &&
@@ -183,7 +223,7 @@ internal static class WindowsApiCreditChecks
 
         foreach (var site in CreditSite.Supported)
         {
-            var other = site == CreditSite.Claude ? CreditSite.OpenAI : CreditSite.Claude;
+            var others = CreditSite.Supported.Where(item => item != site).ToArray();
             string dir = Directory.CreateTempSubdirectory("abc-credit-isolation-").FullName;
             try
             {
@@ -191,32 +231,43 @@ internal static class WindowsApiCreditChecks
                 await isolated.InitializeAsync();
                 foreach (var item in CreditSite.Supported)
                 {
-                    WindowsApiCredits.Save(Path.Combine(dir, item.SettingsFile), new(Enabled: true));
+                    string file = Path.Combine(dir, item.SettingsFile);
+                    if (item == CreditSite.Google) WindowsApiCredits.SaveGoogle(file, new(Enabled: true), GoogleId);
+                    else WindowsApiCredits.Save(file, new(Enabled: true));
                     Directory.CreateDirectory(Path.Combine(dir, item.Profile));
                     await isolated.WriteApiCreditCacheAsync(new(UsageStore.ApiCreditCacheVersion, DateTimeOffset.UtcNow,
                         new(item.Provider, null, "USD", 0m, [], null)));
                 }
-                var pair = new WindowsApiCredits(dispatcher, isolated, () => { });
+                var trio = new WindowsApiCredits(dispatcher, isolated, () => { });
                 try
                 {
-                    pair.Start();
-                    pair.TurnOff(site.Provider);
-                    check(pair.Section?.Rows.Single().Provider == other.Provider &&
-                        WindowsApiCredits.Load(Path.Combine(dir, other.SettingsFile)).Enabled &&
-                        Directory.Exists(Path.Combine(dir, other.Profile)) &&
-                        await isolated.ReadApiCreditCacheAsync(other.Provider) is not null &&
-                        Directory.Exists(Path.Combine(dir, site.Profile)) &&
-                        await isolated.ReadApiCreditCacheAsync(site.Provider) is not null, "Off retains profile and cache");
-                    await pair.LogoutAsync(site.Provider);
+                    trio.Start();
+                    trio.TurnOff(site.Provider);
+                    string settingsPath = Path.Combine(dir, site.SettingsFile);
+                    check(Directory.Exists(Path.Combine(dir, site.Profile)) &&
+                        await isolated.ReadApiCreditCacheAsync(site.Provider) is not null &&
+                        (site != CreditSite.Google || WindowsApiCredits.LoadGoogle(settingsPath).GoogleBillingAccountId == GoogleId),
+                        "Off retains profile, selection and cache");
+                    await trio.LogoutAsync(site.Provider);
                     check(!Directory.Exists(Path.Combine(dir, site.Profile)) &&
-                        WindowsApiCredits.Load(Path.Combine(dir, site.SettingsFile)) == new ApiCreditProviderSettings() &&
-                        await isolated.ReadApiCreditCacheAsync(site.Provider) is null, "Logout clears only selected provider");
-                    check(Directory.Exists(Path.Combine(dir, other.Profile)) &&
-                        WindowsApiCredits.Load(Path.Combine(dir, other.SettingsFile)).Enabled &&
-                        await isolated.ReadApiCreditCacheAsync(other.Provider) is not null &&
-                        pair.Section?.Rows.Single().Provider == other.Provider, "Other profile, settings and cache preserved");
+                        (site == CreditSite.Google
+                            ? WindowsApiCredits.LoadGoogle(settingsPath) == new ApiCreditSettings(GoogleAi: new())
+                            : WindowsApiCredits.Load(settingsPath) == new ApiCreditProviderSettings()) &&
+                        await isolated.ReadApiCreditCacheAsync(site.Provider) is null, "Logout clears profile, selection and cache");
+                    check(trio.Section!.Rows.Select(row => row.Provider).SequenceEqual(others.Select(item => item.Provider)),
+                        "Both other rows remain");
+                    foreach (var other in others)
+                    {
+                        string path = Path.Combine(dir, other.SettingsFile);
+                        check(Directory.Exists(Path.Combine(dir, other.Profile)) &&
+                            (other == CreditSite.Google
+                                ? WindowsApiCredits.LoadGoogle(path) is { GoogleAi.Enabled: true, GoogleBillingAccountId: GoogleId }
+                                : WindowsApiCredits.Load(path).Enabled) &&
+                            await isolated.ReadApiCreditCacheAsync(other.Provider) is not null,
+                            "Other profile, settings and cache preserved");
+                    }
                 }
-                finally { await pair.StopAsync(); }
+                finally { await trio.StopAsync(); }
             }
             finally { Directory.Delete(dir, true); }
         }

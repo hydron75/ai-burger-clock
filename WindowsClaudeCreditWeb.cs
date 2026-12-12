@@ -11,7 +11,18 @@ internal sealed class CreditSite
     internal static readonly CreditSite OpenAI = new(ApiCreditProvider.OpenAI, ApiCreditPages.OpenAiUrl,
         "OpenAiApiCreditWeb", "openai-api-credit-settings.json",
         "평소 쓰시는 방식(패스키, 이메일 코드 등)으로 로그인해 주세요.");
-    internal static IReadOnlyList<CreditSite> Supported { get; } = [Claude, OpenAI];
+    internal static readonly CreditSite Google = new(ApiCreditProvider.GoogleAi, ApiCreditPages.GoogleBillingHomeUrl,
+        "GoogleAiApiCreditWeb", "google-ai-api-credit-settings.json",
+        "Google에 로그인하고 결제 계정을 선택한 뒤 크레딧 열기를 눌러 주세요.");
+    internal static IReadOnlyList<CreditSite> Supported { get; } = [Claude, OpenAI, Google];
+
+    internal string? AccountId { get; }
+    internal CreditSite? ForAccount(string source)
+    {
+        if (Provider != ApiCreditProvider.GoogleAi ||
+            !ApiCreditPages.TryExtractGoogleBillingAccountId(source, out var id)) return null;
+        return new CreditSite(Provider, ApiCreditPages.GoogleBillingUrl(id!), Profile, SettingsFile, Guide, id);
+    }
 
     internal ApiCreditProvider Provider { get; }
     internal string Url { get; }
@@ -21,10 +32,16 @@ internal sealed class CreditSite
     internal string ReadBilling { get; }
     private readonly Uri billing;
 
-    private CreditSite(ApiCreditProvider provider, string url, string profile, string settingsFile, string guide)
+    private CreditSite(ApiCreditProvider provider, string url, string profile, string settingsFile, string guide, string? accountId = null)
     {
         (Provider, Url, Profile, SettingsFile, Guide) = (provider, url, profile, settingsFile, guide);
+        AccountId = accountId;
         billing = new Uri(url);
+        if (provider == ApiCreditProvider.GoogleAi && accountId is null)
+        {
+            ReadBilling = "null";
+            return;
+        }
         // Build one guard per fixed billing URL. Never use the navigated URL as an allowlist.
         ReadBilling = $$"""
             (() => {
@@ -39,7 +56,7 @@ internal sealed class CreditSite
     }
 
     internal ApiCreditParseResult Parse(ApiCreditPageLoad page) =>
-        ApiCreditPages.Parse(Provider, page, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+        ApiCreditPages.Parse(Provider, page, DateTimeOffset.UtcNow, TimeZoneInfo.Local, AccountId);
 
     internal bool IsReturnPage(string source) =>
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
@@ -55,7 +72,8 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
     public async Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
         CancellationToken cancellationToken)
     {
-        if (provider != site.Provider || url != site.Url) return ApiCreditPageLoad.LoadFailed;
+        var target = site == CreditSite.Google ? site.ForAccount(url) : site;
+        if (provider != site.Provider || target is null || url != target.Url) return ApiCreditPageLoad.LoadFailed;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ViewTimeout);
         var token = timeout.Token;
@@ -64,7 +82,7 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
             var read = dispatcher.InvokeAsync<ApiCreditPageLoad>(async _ =>
             {
                 using var host = new HiddenHost();
-                return await ReadAsync(host, null, token);
+                return await ReadAsync(target, host, null, token);
             }, token);
             return await WaitWithinAsync(read, token).ConfigureAwait(false);
         }
@@ -72,16 +90,18 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
         catch { return ApiCreditPageLoad.LoadFailed; }
     }
 
-    internal async Task<bool> LoginAsync(CancellationToken cancellationToken)
+    internal async Task<CreditSite?> LoginAsync(CancellationToken cancellationToken)
     {
         using var window = new Form
         {
-            Text = $"{ApiCreditMenuText.MenuTitle} · {site.Provider} 로그인", StartPosition = FormStartPosition.CenterScreen,
+            Text = $"{ApiCreditMenuText.MenuTitle} · {ProviderNames.ApiCredit(site.Provider)} 로그인", StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(960, 720), MinimumSize = new Size(480, 400), AutoScaleMode = AutoScaleMode.Dpi
         };
         var hint = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8), Text = site.Guide };
         var panel = new Panel { Dock = DockStyle.Fill };
         window.Controls.Add(panel);
+        using var select = new Button { Dock = DockStyle.Top, AutoSize = true, Text = "크레딧 열기", Enabled = false };
+        if (site == CreditSite.Google) window.Controls.Add(select);
         window.Controls.Add(hint);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // Waiting for the mail link and returning with a code has no deadline.
@@ -96,18 +116,19 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
         if (!WindowsGeminiLoginWindow.Show(window)) throw new InvalidOperationException();
         try
         {
-            var load = await WaitWithinAsync(ReadAsync(panel, hint, lifetime.Token, () => away), lifetime.Token);
+            var load = await WaitWithinAsync(ReadAsync(site, panel, hint, lifetime.Token, () => away, select), lifetime.Token);
             cancellationToken.ThrowIfCancellationRequested();
-            if (closed) return false;
-            var result = site.Parse(load);
-            if (result.IsSuccess) return true;
+            if (closed) return null;
+            var target = site == CreditSite.Google ? site.ForAccount(load.FinalUrl ?? "") ?? site : site;
+            var result = target.Parse(load);
+            if (result.IsSuccess) return target;
             MessageBox.Show(window, ApiCreditPanelModel.FailureMessage(result.Failure!.Kind) +
                 "\n결제 페이지 접근 권한을 확인한 후 다시 시도해 주세요.", window.Text);
-            return false;
+            return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return false;
+            return null;
         }
         finally { if (!closed) window.Close(); }
     }
@@ -117,8 +138,8 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https"
             ? "https://" + uri.IdnHost + "/" : null;
 
-    private async Task<ApiCreditPageLoad> ReadAsync(Control host, Label? hint, CancellationToken token,
-        Func<bool>? away = null)
+    private async Task<ApiCreditPageLoad> ReadAsync(CreditSite target, Control host, Label? hint, CancellationToken token,
+        Func<bool>? away = null, Button? select = null)
     {
         await profileUse.WaitAsync(token);
         try
@@ -157,21 +178,46 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                     ready = e.IsSuccess;
                     since = Environment.TickCount64;
                 };
-                web.Navigate(site.Url);
+                if (target == CreditSite.Google && select is not null)
+                {
+                    void UpdateSelection() => select.Enabled = ready && target == CreditSite.Google &&
+                        ApiCreditPages.TryExtractGoogleBillingAccountId(web.Source, out _);
+                    web.NavigationStarting += (_, _) => select.Enabled = false;
+                    web.SourceChanged += (_, _) => UpdateSelection();
+                    web.NavigationCompleted += (_, _) => UpdateSelection();
+                    select.Click += (_, _) =>
+                    {
+                        if (!ready || target != CreditSite.Google || site.ForAccount(web.Source) is not { } selected) return;
+                        target = selected;
+                        select.Enabled = false;
+                        hint!.Text = "선택한 결제 계정의 크레딧을 확인하고 있습니다.";
+                        since = Environment.TickCount64;
+                        generation++;
+                        if (ApiCreditPages.IsAllowedUrl(target.Provider, web.Source, target.AccountId)) return;
+                        try { web.Navigate(target.Url); }
+                        catch { failed = true; }
+                    };
+                }
+                web.Navigate(target.Url);
                 while (true)
                 {
                     await Task.Delay(500, token);
                     if (away?.Invoke() == true)
                     {
                         since = Environment.TickCount64;
-                        hint!.Text = site.Guide;
+                        if (target.AccountId is null) hint!.Text = site.Guide;
                         continue;
                     }
                     if (failed) return ApiCreditPageLoad.LoadFailed;
-                    if (!ready) continue;
+                    if (!ready || target == CreditSite.Google) continue;
                     long elapsed = Environment.TickCount64 - since;
-                    if (!ApiCreditPages.IsAllowedUrl(site.Provider, web.Source))
+                    if (!ApiCreditPages.IsAllowedUrl(target.Provider, web.Source, target.AccountId))
                     {
+                        if (target.AccountId is not null)
+                        {
+                            if (elapsed >= (hint is null ? 12000 : 30000)) return new(OutsideBilling(web.Source), null);
+                            continue;
+                        }
                         if (hint is null && elapsed >= 5000) return new(OutsideBilling(web.Source), null);
                         if (hint is not null && !reopened && elapsed >= 3000 && site.IsReturnPage(web.Source))
                         {
@@ -183,11 +229,11 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                         continue;
                     }
                     int revision = generation;
-                    var encoded = await web.ExecuteScriptAsync(site.ReadBilling).WaitAsync(token);
+                    var encoded = await web.ExecuteScriptAsync(target.ReadBilling).WaitAsync(token);
                     if (revision != generation || !ready || away?.Invoke() == true) continue;
                     var text = JsonSerializer.Deserialize(encoded, ApiCreditJsonContext.Default.String);
-                    var page = new ApiCreditPageLoad(site.Url, text);
-                    var parsed = site.Parse(page);
+                    var page = new ApiCreditPageLoad(target.Url, text);
+                    var parsed = target.Parse(page);
                     if (parsed.IsSuccess || (hint is null && elapsed >= 12000)) return page;
                     if (hint is null) continue;
                     if (parsed.Failure?.Kind == ApiCreditFailureKind.LoginRequired)
@@ -196,7 +242,9 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                         hint.Text = site.Guide;
                     }
                     else if (elapsed >= 30000) return page;
-                    else if (elapsed >= 10000) hint.Text = site.Guide + " · 결제 화면 확인 중 (30초 후 종료)";
+                    else if (elapsed >= 10000) hint.Text = target.AccountId is null
+                        ? site.Guide + " · 결제 화면 확인 중 (30초 후 종료)"
+                        : "크레딧 화면 확인 중 (30초 후 종료)";
                 }
             }
             finally { host.Resize -= Resize; controller.Close(); }
