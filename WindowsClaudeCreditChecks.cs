@@ -47,8 +47,13 @@ internal static class WindowsClaudeCreditChecks
             var now = new DateTimeOffset(2035, 4, 15, 0, 0, 0, TimeSpan.Zero);
             var store = new UsageStore(Path.Combine(dir, "synthetic.db"));
             await store.InitializeAsync();
-            using (var monitor = new ApiCreditMonitor(reader, store, utcNow: () => now))
+            var enabled = new ApiCreditSettings(Claude: WindowsClaudeCredits.Load(path));
+            using (var monitor = new ApiCreditMonitor(reader, store, enabled, utcNow: () => now))
             {
+                await monitor.RestoreCacheAsync(claude);
+                await monitor.RefreshProviderIfRequestedAsync(claude);
+                Check(reader.Calls == 0, "enabled startup does not request a read before login");
+                monitor.SetProviderOff(claude);
                 WindowsClaudeCredits.ActivateAfterLogin(monitor);
                 await monitor.RefreshProviderIfRequestedAsync(claude);
                 var row = ApiCreditPanelModel.Section(monitor.Snapshot(), now)!.Rows.Single();
@@ -63,14 +68,25 @@ internal static class WindowsClaudeCreditChecks
                 Check(reader.Calls == 1, "cooldown blocks another login read without a deferred retry");
                 await monitor.StopAsync();
             }
-            using (var restart = new ApiCreditMonitor(reader, store,
-                new ApiCreditSettings(Claude: WindowsClaudeCredits.Load(path)), utcNow: () => now))
+            using (var restart = new ApiCreditMonitor(reader, store, enabled, utcNow: () => now))
             {
                 await restart.RestoreCacheAsync(claude);
                 await restart.RefreshProviderIfRequestedAsync(claude);
                 Check(reader.Calls == 1 && restart.Snapshot().Single(s => s.Provider == claude).IsPrevious,
                     "restart restores cache without a new read");
                 await restart.StopAsync();
+            }
+            await store.WriteApiCreditDailyCountAsync(claude, new(UsageStore.ApiCreditDailyCountVersion,
+                ApiCreditMonitor.KstDateKey(now), ApiCreditMonitor.DailyRefreshLimit));
+            using (var capped = new ApiCreditMonitor(reader, store, utcNow: () => now))
+            {
+                WindowsClaudeCredits.ActivateAfterLogin(capped);
+                await capped.RefreshProviderIfRequestedAsync(claude);
+                var row = ApiCreditPanelModel.Section(capped.Snapshot(), now)!.Rows.Single();
+                Check(reader.Calls == 1 && row.Refresh.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                    row.Detail.Contains(ApiCreditPanelModel.RefreshBlockMessage(row.Refresh)),
+                    "daily cap keeps login active, skips the read and displays the shared limit message");
+                await capped.StopAsync();
             }
             foreach (bool failCache in new[] { true, false })
             {
