@@ -15,6 +15,8 @@ internal static class WindowsClaudeCreditChecks
         Check(WindowsClaudeCreditWeb.Parse(new(billing, "Billing\nCredit balance\n$2.50")).IsSuccess, "billing parsed");
         foreach (string? text in new[] { null, "Sign in", "Verify you are human", "Billing\nAccess denied" })
             Check(!WindowsClaudeCreditWeb.Parse(new(billing, text)).IsSuccess, "billing address alone never signs in");
+        Check(!WindowsClaudeCreditWeb.IsReturnPage("https://platform.claude.com/check-email"), "wait for the mail link");
+        Check(!WindowsClaudeCreditWeb.IsReturnPage("https://platform.claude.com/enter-code"), "wait for pasted code");
         Check(!WindowsClaudeCreditWeb.IsReturnPage(billing), "billing stays open");
         Check(!WindowsClaudeCreditWeb.IsReturnPage("https://platform.claude.com/login"), "login stays open");
         Check(!WindowsClaudeCreditWeb.IsReturnPage("https://platform.claude.com/auth/callback"), "auth stays open");

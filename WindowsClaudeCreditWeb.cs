@@ -8,14 +8,14 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
 {
     internal const string Profile = "ClaudeApiCreditWeb";
     private const ApiCreditProvider Claude = ApiCreditProvider.Claude;
-    private const string Guide = "메일의 링크 대신 코드를 이 창에 입력해 주세요";
+    private const string Guide = "메일의 로그인 링크를 누르면 브라우저에 코드가 나옵니다. 그 코드를 복사해 이 창에 붙여넣어 주세요.";
     // Only visible billing text crosses the WebView boundary. Do not forward
     // location.href, query parameters, or sign-in form contents to the host.
     private const string ReadBilling = """
         (() => {
           if (location.origin !== 'https://platform.claude.com' || !/^\/spending\/billing\/?$/.test(location.pathname))
             return null;
-          if (document.querySelector('input[type=password],input[type=email],input[autocomplete=one-time-code]'))
+          if (document.querySelector('input[type=password],input[type=email],input[autocomplete=one-time-code],input[inputmode=numeric],input[name*=code i]'))
             return 'Sign in';
           return document.body?.innerText ?? null;
         })()
@@ -53,13 +53,19 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
         window.Controls.Add(panel);
         window.Controls.Add(hint);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        lifetime.CancelAfter(TimeSpan.FromMinutes(10));
+        // Waiting for the mail link and returning with a code has no deadline.
+        bool away = false;
+        window.Deactivate += (_, _) => away = true;
+        window.Activated += (_, _) => away = false;
+        void WrapGuide() => hint.MaximumSize = new Size(window.ClientSize.Width, 0);
+        window.ClientSizeChanged += (_, _) => WrapGuide();
+        WrapGuide();
         bool closed = false;
         window.FormClosed += (_, _) => { closed = true; lifetime.Cancel(); };
         if (!WindowsGeminiLoginWindow.Show(window)) throw new InvalidOperationException();
         try
         {
-            var load = await WaitWithinAsync(ReadAsync(panel, hint, lifetime.Token), lifetime.Token);
+            var load = await WaitWithinAsync(ReadAsync(panel, hint, lifetime.Token, () => away), lifetime.Token);
             cancellationToken.ThrowIfCancellationRequested();
             if (closed) return false;
             var result = Parse(load);
@@ -70,7 +76,6 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            if (!closed) MessageBox.Show(window, "로그인 확인 시간이 지났습니다. 다시 시도해 주세요.", window.Text);
             return false;
         }
         finally { if (!closed) window.Close(); }
@@ -88,10 +93,11 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
         uri.Host == "platform.claude.com" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
         !ApiCreditPages.IsAllowedUrl(Claude, source) &&
-        !new[] { "login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso" }
+        !new[] { "login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso", "check-email", "enter-code" }
             .Any(part => uri.AbsolutePath.Contains(part, StringComparison.OrdinalIgnoreCase));
 
-    private async Task<ApiCreditPageLoad> ReadAsync(Control host, Label? hint, CancellationToken token)
+    private async Task<ApiCreditPageLoad> ReadAsync(Control host, Label? hint, CancellationToken token,
+        Func<bool>? away = null)
     {
         await profileUse.WaitAsync(token);
         try
@@ -134,6 +140,12 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
                 while (true)
                 {
                     await Task.Delay(500, token);
+                    if (away?.Invoke() == true)
+                    {
+                        since = Environment.TickCount64;
+                        hint!.Text = Guide;
+                        continue;
+                    }
                     if (failed) return ApiCreditPageLoad.LoadFailed;
                     if (!ready) continue;
                     long elapsed = Environment.TickCount64 - since;
@@ -151,7 +163,7 @@ internal sealed class WindowsClaudeCreditWeb(Control dispatcher, string director
                     }
                     int revision = generation;
                     var encoded = await web.ExecuteScriptAsync(ReadBilling).WaitAsync(token);
-                    if (revision != generation || !ready) continue;
+                    if (revision != generation || !ready || away?.Invoke() == true) continue;
                     var text = JsonSerializer.Deserialize(encoded, ApiCreditJsonContext.Default.String);
                     var page = new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, text);
                     var parsed = Parse(page);
