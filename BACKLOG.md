@@ -1,8 +1,12 @@
 # 다음 개선 항목
 
+## Windows 2.19.0에 반영 · Google AI API 크레딧
+
+- #294에서 결제 계정 선택과 크레딧 조회를 연결했습니다. 계정 전환 시 이전 잔액 캐시를 삭제합니다. [Windows 2.19.0 배포 기록](MAINTENANCE_2_19_0.md)
+
 ## Windows 2.18.0에 반영 · OpenAI API 크레딧
 
-- #290·#291에서 OpenAI 행을 추가하고 Claude와 설정·로그인·조회 제한·로그아웃을 분리했습니다. 운영 OpenAI 로그인은 사용자가 직접 진행합니다. [Windows 2.18.0 배포 기록](MAINTENANCE_2_18_0.md)
+- #290·#291에서 OpenAI 행을 추가하고 Claude와 설정·로그인·조회 제한·로그아웃을 분리했습니다. 사용자가 OpenAI 로그인과 행 표시, Claude 재로그인 없는 재조회를 확인했습니다. [Windows 2.18.0 배포 기록](MAINTENANCE_2_18_0.md)
 
 ## Windows 2.17.0에 반영 · Claude API 크레딧
 
