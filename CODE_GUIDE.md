@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.17.0 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)가 트레이의 Claude API 크레딧 메뉴와 로그인 직후 조회를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 조회 사이의 60초 대기와 하루 20회 제한을 적용합니다. [2.17.0 배포 기록](MAINTENANCE_2_17_0.md)
+
 **Windows 2.16.4 기준**으로 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)와 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)가 주간 조기 초기화 판정과 대기 알림의 재검증에 새 주간 창 조건을 적용합니다. [2.16.4 배포 기록](MAINTENANCE_2_16_4.md)
 
 **Windows 2.16.2 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 검증된 RSS·JSON 해결 표시를 같은 공개 ID의 미해결 추적에 반영합니다. 사건의 제품 경로가 새로워도 적용합니다. 합성 RSS·JSON과 재시작 복원 검사는 [XaiStatusTests.cs](XaiStatusTests.cs)에 있습니다. [2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
@@ -408,7 +410,14 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.16.4 소스 커밋의 추적 C#은 루트·Properties 166개, Mac 35개, 공통 검사 입구 1개로 총 202개입니다. 공통 제품 원본 50개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.17.0 소스 커밋의 추적 C#은 루트·Properties 180개, Mac 38개, 공통 검사 입구 1개로 총 219개입니다. 공통 제품 원본 56개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+| Claude API 크레딧에서 찾을 파일 | 맡은 일 |
+|---|---|
+| [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs), [WindowsClaudeCreditWeb.cs](WindowsClaudeCreditWeb.cs), [WindowsWebProfile.cs](WindowsWebProfile.cs) | 트레이 명령, 로그인 창과 숨은 조회, 전용 프로필 정리 |
+| [ApiCreditPages.cs](ApiCreditPages.cs), [ApiCreditMonitor.cs](ApiCreditMonitor.cs), [UsageStore.ApiCredits.cs](UsageStore.ApiCredits.cs) | 화면 문구 판정, 조회 제한과 캐시 복원 |
+| [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs), [AccountQuotaView.cs](AccountQuotaView.cs) | 안내 문구와 크레딧 행 표시 |
+| [WindowsClaudeCreditChecks.cs](WindowsClaudeCreditChecks.cs), [QuotaToolTipUiChecks.cs](QuotaToolTipUiChecks.cs) | 로그인 직후 및 재시작 조회 횟수, 포인터 이동 검사 |
 
 | Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
 |---|---|
