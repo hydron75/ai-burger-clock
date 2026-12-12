@@ -20,7 +20,6 @@ internal static partial class ApiCreditPages
     internal const string OpenAiUrl = "https://platform.openai.com/settings/organization/billing/credit-grants";
     internal const string GoogleBillingHomeUrl = "https://console.cloud.google.com/billing?hl=en";
     internal const string ReadScript = "JSON.stringify({ url: location.href, text: (document.body || {}).innerText ?? null })";
-    internal const int PollMinutes = 120;
 
     private static readonly string[] BotChallengeMarkers =
     [

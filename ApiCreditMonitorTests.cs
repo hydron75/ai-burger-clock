@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace AiBurgerClock;
 
 internal static class ApiCreditMonitorTests
@@ -40,6 +42,35 @@ internal static class ApiCreditMonitorTests
         }
     }
 
+    private sealed class FaultyApiCreditStore(UsageStore inner) : IApiCreditStore
+    {
+        public volatile bool FailDailyCountRead;
+        public int ReadDailyCountCalls;
+        public int WriteDailyCountCalls;
+        public Action<ApiCreditProvider>? OnReadDailyCountAttempt;
+
+        public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            inner.ReadApiCreditCacheAsync(provider, cancellationToken);
+        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
+            inner.WriteApiCreditCacheAsync(cache, cancellationToken);
+        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
+            inner.DeleteApiCreditCacheAsync(provider, cancellationToken);
+
+        public Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
+        {
+            if (provider == ApiCreditProvider.Claude) Interlocked.Increment(ref ReadDailyCountCalls);
+            OnReadDailyCountAttempt?.Invoke(provider);
+            if (FailDailyCountRead) throw new IOException("Simulated transient storage error.");
+            return inner.ReadApiCreditDailyCountAsync(provider, cancellationToken);
+        }
+
+        public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref WriteDailyCountCalls);
+            return inner.WriteApiCreditDailyCountAsync(provider, dailyCount, cancellationToken);
+        }
+    }
+
     internal static async Task<int> RunAsync(string directory)
     {
         int count = 0;
@@ -49,6 +80,7 @@ internal static class ApiCreditMonitorTests
             count++;
         }
 
+        // 2035-04-15 01:00 UTC = 2035-04-15 10:00 KST
         var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
         DateTimeOffset Clock() => now;
 
@@ -57,6 +89,8 @@ internal static class ApiCreditMonitorTests
         {
             Check(unavailable.Snapshot().All(s => s.Mode == ApiCreditSourceMode.Unavailable),
                 "null reader marks all providers Unavailable");
+            Check(unavailable.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.Inactive,
+                "Unavailable provider rejects manual refresh");
         }
 
         var noopReader = new FakePageReader((_, _, _) => Task.FromResult(ApiCreditPageLoad.LoadFailed));
@@ -64,117 +98,256 @@ internal static class ApiCreditMonitorTests
         {
             Check(defaultOff.Snapshot().All(s => s.Mode == ApiCreditSourceMode.Off),
                 "all providers default to Off");
-            await defaultOff.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
+            Check(defaultOff.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.Inactive,
+                "Off provider rejects manual refresh");
+            await defaultOff.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
             Check(noopReader.Calls == 0, "Off provider is never polled");
         }
 
-        // 2. Google AI requires a valid billingAccountId both at startup and on activation
-        using (var badGoogleInit = new ApiCreditMonitor(noopReader,
-                   initialSettings: new ApiCreditSettings(GoogleAi: new(Enabled: true), GoogleBillingAccountId: "invalid-id"),
-                   utcNow: Clock, timeZone: Kst))
-        {
-            Check(badGoogleInit.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi).Mode == ApiCreditSourceMode.Off &&
-                  !badGoogleInit.HasGoogleBillingAccountId,
-                "Google AI stays Off when initial billingAccountId is invalid");
+        // 2. Manual-only guarantee: Enabled startup (without cache AND with cache) performs 0 automatic LoadAsync calls
+        string noAutoDbPath = Path.Combine(directory, "api-credit-no-auto.db");
+        var noAutoStore = new UsageStore(noAutoDbPath);
+        await noAutoStore.InitializeAsync();
 
-            bool threwBadId = false;
-            try { badGoogleInit.SetProviderActive(ApiCreditProvider.GoogleAi, "bad"); }
-            catch (ArgumentException) { threwBadId = true; }
-            Check(threwBadId, "SetProviderActive rejects invalid Google billingAccountId");
-        }
+        var noAutoReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
 
-        // 3. Full lifecycle: initial read -> 120m fixed schedule -> Unreachable preserves previous -> LoginRequired stops polling
-        string dbPath = Path.Combine(directory, "api-credit-monitor.db");
-        var store = new UsageStore(dbPath);
-        await store.InitializeAsync();
-
-        ApiCreditPageLoad nextClaude = new(ApiCreditPages.ClaudeUrl, ClaudeOkText);
-        var claudeReader = new FakePageReader((_, _, _) => Task.FromResult(nextClaude));
-
-        using (var monitor = new ApiCreditMonitor(
-                   claudeReader, store,
+        // 2a. Enabled startup WITHOUT cache: advance clock far forward -> 0 calls
+        using (var enabledNoCache = new ApiCreditMonitor(
+                   noAutoReader, noAutoStore,
                    initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
                    utcNow: Clock, timeZone: Kst))
         {
-            await monitor.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
+            enabledNoCache.Start();
+            await Task.Delay(50);
+            now = now.AddHours(12);
+            await enabledNoCache.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            await Task.Delay(50);
+            Check(noAutoReader.Calls == 0, "Enabled startup without cache performs 0 automatic LoadAsync calls");
+            await enabledNoCache.StopAsync();
+        }
+
+        // 2b. Enabled startup WITH cache: restores cache as IsPrevious = true, advances clock far forward -> 0 calls
+        await noAutoStore.WriteApiCreditCacheAsync(new ApiCreditCache(
+            UsageStore.ApiCreditCacheVersion,
+            now,
+            new ApiCreditReading(ApiCreditProvider.Claude, null, "USD", 12.00m,
+                [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 12.00m, null, null)], null)));
+
+        using (var enabledWithCache = new ApiCreditMonitor(
+                   noAutoReader, noAutoStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            var restoredSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            enabledWithCache.Changed += () =>
+            {
+                if (enabledWithCache.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).Reading is not null)
+                    restoredSignal.TrySetResult();
+            };
+            enabledWithCache.Start();
+            await restoredSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            now = now.AddHours(48);
+            await Task.Delay(50);
+            await enabledWithCache.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var restoredState = enabledWithCache.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(noAutoReader.Calls == 0 && restoredState.Reading is { TotalAvailable: 12.00m } && restoredState.IsPrevious,
+                "Enabled startup with cache restores IsPrevious reading and performs 0 automatic LoadAsync calls");
+            await enabledWithCache.StopAsync();
+        }
+
+        // 3. No automatic follow-up after success, failure, or cancellation; per-provider isolation
+        now = new DateTimeOffset(2035, 4, 16, 1, 0, 0, TimeSpan.Zero); // 2035-04-16 10:00 KST
+        string lifecycleDbPath = Path.Combine(directory, "api-credit-lifecycle.db");
+        var lifecycleStore = new UsageStore(lifecycleDbPath);
+        await lifecycleStore.InitializeAsync();
+
+        ApiCreditPageLoad nextClaude = new(ApiCreditPages.ClaudeUrl, ClaudeOkText);
+        var claudeCalls = 0;
+        var openAiCalls = 0;
+        var multiReader = new FakePageReader((provider, _, _) =>
+        {
+            if (provider == ApiCreditProvider.Claude) { Interlocked.Increment(ref claudeCalls); return Task.FromResult(nextClaude); }
+            Interlocked.Increment(ref openAiCalls);
+            return Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.OpenAiUrl, OpenAiOkText));
+        });
+
+        using (var monitor = new ApiCreditMonitor(
+                   multiReader, lifecycleStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true), OpenAI: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            // Per-provider refresh only queries Claude, never OpenAI
+            Check(monitor.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual Claude refresh accepted");
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(claudeCalls == 1 && openAiCalls == 0, "per-provider refresh does not query other Active providers");
+
             var s1 = monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
             Check(s1.Reading is { TotalAvailable: 12.00m, Currency: "USD" } &&
-                  s1.LastSuccessfulCheckUtc == now &&
-                  s1.NextCheckUtc == now + TimeSpan.FromMinutes(120) &&
-                  !s1.IsPrevious && s1.Failure is null && s1.CacheError.Length == 0,
-                "successful read populates reading, 120m NextCheckUtc, and persists cache");
+                  s1.LastSuccessfulCheckUtc == now && !s1.IsPrevious && s1.Failure is null &&
+                  s1.DailyCountUsed == 1 && s1.CooldownUntilUtc == now.AddSeconds(60),
+                "successful manual read sets reading, 60s cooldown, and daily count = 1");
 
-            // Not due yet at +60m
-            now = now.AddMinutes(60);
-            int callsBefore = claudeReader.Calls;
-            await monitor.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
-            Check(claudeReader.Calls == callsBefore, "does not poll before 120m interval elapses");
+            // Cooldown blocks immediate and +59s retries
+            Check(monitor.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.Cooldown,
+                "immediate retry blocked by 60s cooldown");
+            now = now.AddSeconds(59);
+            var avail59 = monitor.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(!avail59.CanRefresh && avail59.Reason == ApiCreditRefreshBlockReason.Cooldown && avail59.CooldownRemainingSeconds == 1,
+                "cooldown reports 1 second remaining at +59s");
 
-            // Due at +120m -> Unreachable keeps previous reading and sets IsPrevious = true
-            now = now.AddMinutes(60);
+            // At +60s cooldown expires, but no automatic lookup happens unless explicitly requested
+            now = now.AddSeconds(1);
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(claudeCalls == 1, "no automatic retry after success when time advances");
+
+            // 24-hour staleness threshold on Snapshot()
+            now = s1.LastSuccessfulCheckUtc!.Value.AddHours(23).AddMinutes(59);
+            Check(!monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).IsPrevious,
+                "reading at +23h59m is still current");
+            now = s1.LastSuccessfulCheckUtc!.Value.AddHours(24);
+            Check(monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).IsPrevious,
+                "reading at +24h00m becomes IsPrevious");
+
+            // Manual Unreachable failure preserves previous reading, sets IsPrevious, increments daily count, no auto-retry
             nextClaude = ApiCreditPageLoad.LoadFailed;
-            await monitor.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
-            var s2 = monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
-            Check(s2.Reading is { TotalAvailable: 12.00m } && s2.IsPrevious &&
-                  s2.Failure == new ApiCreditFailure(ApiCreditFailureKind.Unreachable, "claude.load") &&
-                  s2.NextCheckUtc == now + TimeSpan.FromMinutes(120),
-                "Unreachable preserves previous reading, marks IsPrevious, and schedules 120m retry");
+            Check(monitor.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual refresh allowed after cooldown");
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var sFail = monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(claudeCalls == 2 && sFail.Reading is { TotalAvailable: 12.00m } && sFail.IsPrevious &&
+                  sFail.Failure == new ApiCreditFailure(ApiCreditFailureKind.Unreachable, "claude.load") &&
+                  sFail.DailyCountUsed == 1, // Next day (+24h), so count reset to 1 on new KST day!
+                "Unreachable failure preserves reading, counts toward daily quota, and resets on new KST day");
 
-            // Due at +120m -> Cloudflare challenge triggers LoginRequired, clears reading, stops automatic polling
-            now = now.AddMinutes(120);
-            nextClaude = new(ApiCreditPages.ClaudeUrl, "Just a moment...\nVerify you are human");
-            await monitor.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
-            var s3 = monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
-            Check(s3.Reading is null && s3.LastSuccessfulCheckUtc is null && !s3.IsPrevious &&
-                  s3.NextCheckUtc is null &&
-                  s3.Failure == new ApiCreditFailure(ApiCreditFailureKind.LoginRequired, "claude.challenge"),
-                "LoginRequired hides previous reading and sets NextCheckUtc = null");
-
-            // Advancing clock does not resume automatic polling after LoginRequired
             now = now.AddHours(6);
-            int callsAfterLoginReq = claudeReader.Calls;
-            await monitor.RefreshProviderIfDueAsync(ApiCreditProvider.Claude);
-            Check(claudeReader.Calls == callsAfterLoginReq, "LoginRequired halts automatic polling");
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(claudeCalls == 2, "no automatic retry after Unreachable failure");
+
+            // Manual LoginRequired clears in-memory reading AND deletes persisted SQLite cache (preserving daily count)
+            nextClaude = new(ApiCreditPages.ClaudeUrl, "Just a moment...\nVerify you are human");
+            Check(monitor.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual refresh accepted before LoginRequired");
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var sLogin = monitor.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(sLogin.Reading is null && sLogin.LastSuccessfulCheckUtc is null && !sLogin.IsPrevious &&
+                  sLogin.Failure == new ApiCreditFailure(ApiCreditFailureKind.LoginRequired, "claude.challenge") &&
+                  sLogin.DailyCountUsed == 2 &&
+                  await lifecycleStore.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is null &&
+                  (await lifecycleStore.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 2,
+                "LoginRequired clears in-memory reading, deletes SQLite cache, and keeps daily count");
+
+            now = now.AddHours(6);
+            await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(claudeCalls == 3, "no automatic retry after LoginRequired");
         }
 
-        // 4. Restart restores cached reading as IsPrevious = true for Active provider (not Off)
-        using (var restarted = new ApiCreditMonitor(
-                   claudeReader, store,
-                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true), OpenAI: new(Enabled: false)),
+        // 4. Restart after LoginRequired must NOT resurrect deleted cached balance, while preserving daily count
+        using (var restartedAfterLoginReq = new ApiCreditMonitor(
+                   multiReader, lifecycleStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
                    utcNow: Clock, timeZone: Kst))
         {
-            await restarted.RestoreCacheAsync(ApiCreditProvider.Claude);
-            await restarted.RestoreCacheAsync(ApiCreditProvider.OpenAI);
-            var restored = restarted.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
-            Check(restored.Reading is { TotalAvailable: 12.00m } && restored.IsPrevious &&
-                  restored.LastSuccessfulCheckUtc is not null,
-                "restart restores cached reading with IsPrevious = true");
+            await restartedAfterLoginReq.RestoreCacheAsync(ApiCreditProvider.Claude);
+            var sRestart = restartedAfterLoginReq.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(sRestart.Reading is null && sRestart.LastSuccessfulCheckUtc is null && sRestart.DailyCountUsed == 2,
+                "restart after LoginRequired keeps Reading null and preserves persisted daily count");
         }
 
-        // 5. Overdue Snapshot() marks IsPrevious = true when clock advances >5m past NextCheckUtc
-        now = new DateTimeOffset(2035, 4, 16, 0, 0, 0, TimeSpan.Zero);
-        var openAiReader = new FakePageReader((_, _, _) =>
-            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.OpenAiUrl, OpenAiOkText)));
-        using (var overdueMon = new ApiCreditMonitor(
-                   openAiReader,
-                   initialSettings: new ApiCreditSettings(OpenAI: new(Enabled: true)),
-                   utcNow: Clock, timeZone: Kst))
+        // 5. Daily cap (20/day), start-time increment on cancellation, post-login 1st read included, logout does not reset, KST midnight resets
+        now = new DateTimeOffset(2035, 4, 20, 14, 0, 0, TimeSpan.Zero); // 2035-04-20 23:00 KST (1h before KST midnight)
+        string capDbPath = Path.Combine(directory, "api-credit-cap.db");
+        var capStore = new UsageStore(capDbPath);
+        await capStore.InitializeAsync();
+
+        var cancelEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool hangNext = true;
+        var capReader = new FakePageReader(async (_, _, token) =>
         {
-            await overdueMon.RefreshProviderIfDueAsync(ApiCreditProvider.OpenAI);
-            Check(!overdueMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.OpenAI).IsPrevious,
-                "fresh reading is not previous");
-            now = now.AddMinutes(126);
-            Check(overdueMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.OpenAI).IsPrevious,
-                "reading >5m past NextCheckUtc is marked IsPrevious by Snapshot");
+            if (hangNext)
+            {
+                hangNext = false;
+                cancelEntered.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(30), token);
+            }
+            return new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText);
+        });
+
+        using (var capMon = new ApiCreditMonitor(capReader, capStore, utcNow: Clock, timeZone: Kst))
+        {
+            // Post-login initial read starts and gets cancelled mid-flight -> still increments and persists count = 1!
+            capMon.SetProviderActive(ApiCreditProvider.Claude, triggerInitialRead: true);
+            using var cancelCts = new CancellationTokenSource();
+            var cancelledTask = capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude, cancelCts.Token);
+            await cancelEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancelCts.Cancel();
+            await cancelledTask;
+
+            Check((await capStore.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 1 &&
+                  capMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).DailyCountUsed == 1,
+                "cancelled lookup still increments and persists daily count at lookup start");
+
+            // No automatic follow-up after cancellation
+            now = now.AddSeconds(61);
+            await capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(capReader.Calls == 1, "no automatic retry after cancellation");
+
+            // Logout does NOT reset daily count
+            capMon.SetProviderOff(ApiCreditProvider.Claude);
+            await capMon.ClearCacheAsync(ApiCreditProvider.Claude);
+            Check((await capStore.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 1,
+                "logout and ClearCacheAsync do not reset daily count");
+
+            // Re-activate (login initial read counts as #2) and advance to 20/20
+            capMon.SetProviderActive(ApiCreditProvider.Claude, triggerInitialRead: true);
+            await capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(capMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).DailyCountUsed == 2,
+                "post-login initial read is included in daily count and cooldown");
+
+            for (int i = 3; i <= ApiCreditMonitor.DailyRefreshLimit; i++)
+            {
+                now = now.AddSeconds(61);
+                Check(capMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                    $"lookup #{i} accepted before cap");
+                await capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            }
+
+            now = now.AddSeconds(61);
+            int callsAtCap = capReader.Calls;
+            var capAvail = capMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(!capAvail.CanRefresh && capAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  capAvail.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
+                  capMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  capReader.Calls == callsAtCap,
+                "20th lookup enforces DailyLimitReached even after cooldown expires");
+
+            // Even logout + re-login cannot bypass the 20/day limit
+            capMon.SetProviderOff(ApiCreditProvider.Claude);
+            capMon.SetProviderActive(ApiCreditProvider.Claude, triggerInitialRead: true);
+            await capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(capReader.Calls == callsAtCap, "logout and re-login cannot bypass daily limit");
+
+            // Advance past KST midnight (2035-04-20 15:00:00Z = 2035-04-21 00:00:00 KST) -> resets to 0!
+            now = new DateTimeOffset(2035, 4, 20, 15, 0, 0, TimeSpan.Zero);
+            var afterMidnight = capMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(afterMidnight.CanRefresh && afterMidnight.DailyCountUsed == 0 &&
+                  capMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "KST midnight resets daily counter and re-enables lookup");
+            await capMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(capReader.Calls == callsAtCap + 1 &&
+                  capMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).DailyCountUsed == 1,
+                "first lookup on new KST day sets count = 1");
         }
 
-        // 6. Manual RequestRefresh does not duplicate an in-flight read
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 6. Manual refresh deduplication during in-flight read
+        now = new DateTimeOffset(2035, 4, 22, 1, 0, 0, TimeSpan.Zero);
+        var inFlightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inFlightRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var slowReader = new FakePageReader(async (_, _, token) =>
         {
-            entered.TrySetResult();
-            await release.Task.WaitAsync(token);
+            inFlightEntered.TrySetResult();
+            await inFlightRelease.Task.WaitAsync(token);
             return new ApiCreditPageLoad(ApiCreditPages.OpenAiUrl, OpenAiOkText);
         });
         using (var dedupMon = new ApiCreditMonitor(
@@ -182,39 +355,47 @@ internal static class ApiCreditMonitorTests
                    initialSettings: new ApiCreditSettings(OpenAI: new(Enabled: true)),
                    utcNow: Clock, timeZone: Kst))
         {
-            var first = dedupMon.RefreshProviderIfDueAsync(ApiCreditProvider.OpenAI);
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            Check(dedupMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.OpenAI).IsRefreshing,
-                "in-flight read sets IsRefreshing = true");
+            Check(dedupMon.RequestProviderRefresh(ApiCreditProvider.OpenAI) == ApiCreditRefreshBlockReason.None,
+                "initial manual refresh queued");
+            var first = dedupMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.OpenAI);
+            await inFlightEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(dedupMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.OpenAI).IsRefreshing &&
+                  dedupMon.RequestProviderRefresh(ApiCreditProvider.OpenAI) == ApiCreditRefreshBlockReason.Busy,
+                "in-flight read reports Busy and rejects duplicate refresh");
 
-            dedupMon.RequestRefresh();
-            dedupMon.RequestProviderRefresh(ApiCreditProvider.OpenAI);
-            await dedupMon.RefreshProviderIfDueAsync(ApiCreditProvider.OpenAI);
-            Check(slowReader.Calls == 1, "manual Refresh during in-flight read does not duplicate calls");
-
-            release.SetResult();
+            inFlightRelease.SetResult();
             await first;
             Check(slowReader.Calls == 1 && !dedupMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.OpenAI).IsRefreshing,
                 "in-flight read finishes cleanly with single call");
         }
 
-        // 7. Google AI activation, read, logout cache/ID clear, and Active-guard on ClearCacheAsync
+        // 7. Google AI billingAccountId guard + logout cleanup
+        using (var badGoogle = new ApiCreditMonitor(noopReader,
+                   initialSettings: new ApiCreditSettings(GoogleAi: new(Enabled: true), GoogleBillingAccountId: "invalid-id"),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            Check(badGoogle.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi).Mode == ApiCreditSourceMode.Off &&
+                  !badGoogle.HasGoogleBillingAccountId,
+                "Google AI stays Off when initial billingAccountId is invalid");
+            bool threw = false;
+            try { badGoogle.SetProviderActive(ApiCreditProvider.GoogleAi, "bad"); }
+            catch (ArgumentException) { threw = true; }
+            Check(threw, "SetProviderActive rejects invalid Google billingAccountId");
+        }
+
         string? seenGoogleUrl = null;
         var googleReader = new FakePageReader((_, url, _) =>
         {
             seenGoogleUrl = url;
             return Task.FromResult(new ApiCreditPageLoad(url, GoogleOkText));
         });
-        using (var googleMon = new ApiCreditMonitor(googleReader, store, utcNow: Clock, timeZone: Kst))
+        using (var googleMon = new ApiCreditMonitor(googleReader, lifecycleStore, utcNow: Clock, timeZone: Kst))
         {
-            googleMon.SetProviderActive(ApiCreditProvider.GoogleAi, SyntheticGoogleId);
-            Check(googleMon.HasGoogleBillingAccountId, "Google billing ID stored on activation");
-
-            await googleMon.RefreshProviderIfDueAsync(ApiCreditProvider.GoogleAi);
+            googleMon.SetProviderActive(ApiCreditProvider.GoogleAi, SyntheticGoogleId, triggerInitialRead: true);
+            await googleMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
             Check(seenGoogleUrl == ApiCreditPages.GoogleBillingUrl(SyntheticGoogleId) &&
-                  googleMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi).Reading?.TotalAvailable == 65.00m &&
-                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is not null,
-                "Google AI polls configured billing URL and caches reading");
+                  googleMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi).Reading?.TotalAvailable == 65.00m,
+                "Google AI reads configured billing URL after activation");
 
             bool clearWhileActiveThrew = false;
             try { await googleMon.ClearCacheAsync(ApiCreditProvider.GoogleAi); }
@@ -224,30 +405,225 @@ internal static class ApiCreditMonitorTests
             googleMon.SetProviderOff(ApiCreditProvider.GoogleAi, clearGoogleBillingAccountId: true);
             await googleMon.ClearCacheAsync(ApiCreditProvider.GoogleAi);
             Check(!googleMon.HasGoogleBillingAccountId &&
-                  googleMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi).Mode == ApiCreditSourceMode.Off &&
-                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null,
-                "logout clears Mode, Google billing ID, and SQLite cache");
+                  await lifecycleStore.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null,
+                "logout clears Google billing ID and SQLite cache");
         }
 
-        // 8. Start() and StopAsync() cleanly cancel background loop
-        var bgEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var bgReader = new FakePageReader(async (_, _, token) =>
+        // 8. Clean StopAsync() before Dispose() AND safe direct Dispose() while a read is in-flight
+        var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopReader = new FakePageReader(async (_, _, token) =>
         {
-            bgEntered.TrySetResult();
+            stopEntered.TrySetResult();
             await Task.Delay(TimeSpan.FromSeconds(30), token);
             return ApiCreditPageLoad.LoadFailed;
         });
-        using (var bgMon = new ApiCreditMonitor(
-                   bgReader,
+        using (var stopMon = new ApiCreditMonitor(
+                   stopReader,
                    initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
                    utcNow: Clock, timeZone: Kst))
         {
-            bgMon.Start();
-            await bgEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await bgMon.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            Check(true, "Start and StopAsync cancel in-flight read cleanly");
+            stopMon.Start();
+            Check(stopMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "start background read for StopAsync test");
+            await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await stopMon.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Check(true, "StopAsync cancels in-flight read cleanly before Dispose");
+        }
+
+        var disposeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeUnwound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var directDisposeReader = new FakePageReader(async (_, _, token) =>
+        {
+            disposeEntered.TrySetResult();
+            try { await Task.Delay(TimeSpan.FromSeconds(30), token); }
+            finally { disposeUnwound.TrySetResult(); }
+            return ApiCreditPageLoad.LoadFailed;
+        });
+        var directDisposeMon = new ApiCreditMonitor(
+            directDisposeReader,
+            initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+            utcNow: Clock, timeZone: Kst);
+        directDisposeMon.RequestProviderRefresh(ApiCreditProvider.Claude);
+        var inFlightTask = directDisposeMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+        await disposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // Call Dispose() directly WITHOUT StopAsync() while Gate is held by inFlightTask.
+        directDisposeMon.Dispose();
+        await disposeUnwound.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await inFlightTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(true, "direct Dispose during in-flight read completes without ObjectDisposedException");
+
+        // 9. Transient daily-count read failure:
+        //    - blocks lookup (LoadAsync 0, WriteDailyCount 0, no cooldown)
+        //    - clears ManualRequested so RunAsync performs strictly 1 read attempt per manual request (no spin)
+        //    - retries reading on next manual request and enforces persisted count (20 -> DailyLimitReached) upon recovery
+        now = new DateTimeOffset(2035, 4, 25, 1, 0, 0, TimeSpan.Zero); // 2035-04-25 10:00 KST
+        string transientDbPath = Path.Combine(directory, "api-credit-transient.db");
+        var transientInner = new UsageStore(transientDbPath);
+        await transientInner.InitializeAsync();
+        await transientInner.WriteApiCreditDailyCountAsync(
+            ApiCreditProvider.Claude,
+            new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-25", ApiCreditMonitor.DailyRefreshLimit));
+
+        var faultyStore = new FaultyApiCreditStore(transientInner) { FailDailyCountRead = true };
+        var transientReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+
+        var startupAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? nextReadSignal = startupAttempted;
+        faultyStore.OnReadDailyCountAttempt = p =>
+        {
+            if (p == ApiCreditProvider.Claude) Interlocked.Exchange(ref nextReadSignal, null)?.TrySetResult();
+        };
+
+        using (var transientMon = new ApiCreditMonitor(
+                   transientReader, faultyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            transientMon.Start();
+            await startupAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(60);
+
+            int attemptsAfterStartup = Volatile.Read(ref faultyStore.ReadDailyCountCalls);
+            var afterStartupState = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(attemptsAfterStartup == 1 && transientReader.Calls == 0 &&
+                  Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0 &&
+                  afterStartupState.CacheError == ApiCreditMonitor.DailyCountReadErrorText &&
+                  afterStartupState.CooldownUntilUtc is null,
+                "transient startup read error records notice without LoadAsync, writes, or cooldown");
+
+            // Manual request #1 while storage is still failing -> exactly 1 read attempt, no spin, no cooldown, 0 LoadAsync
+            var req1Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, req1Done);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual request allowed while recovering from transient read error (no cooldown)");
+            await req1Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(80);
+
+            int attemptsAfterReq1 = Volatile.Read(ref faultyStore.ReadDailyCountCalls);
+            var afterReq1 = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(attemptsAfterReq1 == attemptsAfterStartup + 1 && transientReader.Calls == 0 &&
+                  Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0 &&
+                  afterReq1.CooldownUntilUtc is null &&
+                  afterReq1.CacheError == ApiCreditMonitor.DailyCountReadErrorText &&
+                  transientMon.GetRefreshAvailability(ApiCreditProvider.Claude).CanRefresh,
+                "persistent transient failure performs strictly 1 read attempt per request with no spin or cooldown");
+
+            // Manual request #2 while still failing -> again strictly 1 read attempt
+            var req2Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, req2Done);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "second manual request allowed immediately without cooldown");
+            await req2Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(80);
+            Check(Volatile.Read(ref faultyStore.ReadDailyCountCalls) == attemptsAfterReq1 + 1 &&
+                  transientReader.Calls == 0 && Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0,
+                "second failed request still performs strictly 1 read attempt and 0 lookups");
+
+            // Storage recovers -> next manual request loads persisted count = 20, clears error, and blocks via DailyLimitReached
+            faultyStore.FailDailyCountRead = false;
+            var recoverDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextReadSignal, recoverDone);
+            Check(transientMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "manual request triggers retry read after storage recovery");
+            await recoverDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await transientMon.WaitReadAsync(ApiCreditProvider.Claude);
+
+            var recovered = transientMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var recoveredAvail = transientMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(recovered.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
+                  recovered.CacheError.Length == 0 &&
+                  !recoveredAvail.CanRefresh && recoveredAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  transientReader.Calls == 0 && Volatile.Read(ref faultyStore.WriteDailyCountCalls) == 0,
+                "after storage recovery, persisted daily limit (20) is enforced with 0 LoadAsync and 0 writes");
+
+            await transientMon.StopAsync();
+        }
+
+        // 9b. Transient failure recovery when persisted count < 20 (e.g. 5) resumes at 6
+        await transientInner.WriteApiCreditDailyCountAsync(
+            ApiCreditProvider.Claude,
+            new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-25", 5));
+        var partialFaultyStore = new FaultyApiCreditStore(transientInner) { FailDailyCountRead = true };
+        var partialReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+        using (var partialMon = new ApiCreditMonitor(
+                   partialReader, partialFaultyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            partialMon.RequestProviderRefresh(ApiCreditProvider.Claude);
+            await partialMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            Check(partialReader.Calls == 0 && partialFaultyStore.WriteDailyCountCalls == 0,
+                "transient failure blocks lookup before recovery");
+
+            partialFaultyStore.FailDailyCountRead = false;
+            Check(partialMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "retry allowed immediately after transient failure");
+            await partialMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var resumed = partialMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(partialReader.Calls == 1 && resumed.DailyCountUsed == 6 && resumed.CacheError.Length == 0 &&
+                  (await transientInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 6,
+                "recovery with persisted count 5 increments cleanly to 6");
+        }
+
+        // 10. Corrupt persisted daily count blocks today (KST) and unlocks with a fresh counter on the next KST day
+        now = new DateTimeOffset(2035, 4, 26, 14, 30, 0, TimeSpan.Zero); // 2035-04-26 23:30 KST
+        string corruptDbPath = Path.Combine(directory, "api-credit-corrupt-count.db");
+        var corruptInner = new UsageStore(corruptDbPath);
+        await corruptInner.InitializeAsync();
+        await WriteRawMetadataAsync(corruptDbPath, UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.Claude), "{corrupt-json");
+
+        var corruptSpyStore = new FaultyApiCreditStore(corruptInner);
+        var corruptReader = new FakePageReader((_, _, _) =>
+            Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+
+        using (var corruptMon = new ApiCreditMonitor(
+                   corruptReader, corruptSpyStore,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst))
+        {
+            Check(corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "initial manual request triggers corrupt daily-count load");
+            await corruptMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+
+            var todayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var todayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(corruptReader.Calls == 0 && corruptSpyStore.WriteDailyCountCalls == 0 &&
+                  todayState.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
+                  todayState.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText &&
+                  todayState.CooldownUntilUtc is null &&
+                  !todayAvail.CanRefresh && todayAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                "corrupt persisted daily count blocks today (KST) with 0 LoadAsync and 0 writes");
+
+            // Advance past KST midnight (2035-04-26 15:00:00Z = 2035-04-27 00:00:00 KST)
+            now = new DateTimeOffset(2035, 4, 26, 15, 0, 0, TimeSpan.Zero);
+            var nextDayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            var nextDayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
+            Check(nextDayState.DailyCountUsed == 0 && nextDayState.CacheError.Length == 0 &&
+                  nextDayAvail.CanRefresh &&
+                  corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+                "next KST day unblocks corrupt daily count with count 0");
+
+            await corruptMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
+            var healed = await corruptInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude);
+            Check(corruptReader.Calls == 1 && healed == new ApiCreditDailyCount(1, "2035-04-27", 1) &&
+                  corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).CacheError.Length == 0,
+                "next KST day lookup succeeds and heals persisted counter to 1");
         }
 
         return count;
+    }
+
+    private static async Task WriteRawMetadataAsync(string dbPath, string key, string value)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO AppMetadata(Key,Value) VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;";
+        cmd.Parameters.AddWithValue("$key", key);
+        cmd.Parameters.AddWithValue("$value", value);
+        await cmd.ExecuteNonQueryAsync();
     }
 }

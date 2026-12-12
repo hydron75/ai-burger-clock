@@ -82,3 +82,24 @@ internal sealed record ApiCreditSettings(
     // Never expose the stored Google billing account ID in logs or exception messages.
     public override string ToString() => nameof(ApiCreditSettings);
 }
+
+internal sealed record ApiCreditDailyCount(
+    int Version,
+    string DateKst,
+    int Count);
+
+internal enum ApiCreditRefreshBlockReason
+{
+    None,
+    Inactive,
+    Busy,
+    Cooldown,
+    DailyLimitReached
+}
+
+internal readonly record struct ApiCreditRefreshAvailability(
+    bool CanRefresh,
+    ApiCreditRefreshBlockReason Reason,
+    int CooldownRemainingSeconds = 0,
+    int DailyCountUsed = 0,
+    int DailyLimit = ApiCreditMonitor.DailyRefreshLimit);
