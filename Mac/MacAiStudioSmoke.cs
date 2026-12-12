@@ -47,19 +47,80 @@ internal static class MacAiStudioSmoke
         web.LoadHtmlString(content, address);
     }
 
-    private static int VisibleWindows()
+    private static int VisibleWindows() => ShownWindows().Count;
+
+    // One visible window of this app as text, taken while it is up: a window that closes later is not touched again.
+    private readonly record struct Shown(nint Handle, string Text);
+
+    private static List<Shown> ShownWindows()
     {
-        int visible = 0;
+        NSScreen[] screens = NSScreen.Screens;
+        CGPoint pointer = NSEvent.CurrentMouseLocation;
+        var shown = new List<Shown>();
         foreach (NSWindow window in NSApplication.SharedApplication.DangerousWindows)
-            if (window.IsVisible) visible++;
-        return visible;
+        {
+            if (!window.IsVisible) continue;
+            CGRect frame = window.Frame;
+            shown.Add(new(window.Handle,
+                $"display={Display(screens, window.Screen)} level={(long)window.Level} " +
+                $"frame={frame.Width:0}x{frame.Height:0}@{frame.X:0},{frame.Y:0} under-pointer={(frame.Contains(pointer) ? "yes" : "no")} " +
+                $"class={window.Class.Name} title=\"{window.Title}\""));
+        }
+        return shown;
+    }
+
+    // 1-based index of a display, 0 when there is none.
+    private static int Display(NSScreen[] screens, NSScreen? screen) =>
+        screen is null ? 0 : Array.FindIndex(screens, item => item.Frame == screen.Frame) + 1;
+
+    // A failed window count alone does not say which window came or went, so the failure prints them all first.
+    private static void CheckWindows(bool condition, string message, IReadOnlyList<Shown> expected,
+        NSWindow? statusItemWindow, bool? readingShown)
+    {
+        if (condition) return;
+        Console.WriteLine(DescribeWindows(message, expected, ShownWindows(), statusItemWindow, readingShown));
+        Check(false, message);
+    }
+
+    // Expected: the windows visible before the reads; counted: the ones visible now. Only the app's own windows are
+    // listed (class, title, frame, level, display): no page text and no account value.
+    private static string DescribeWindows(string message, IReadOnlyList<Shown> expected, IReadOnlyList<Shown> counted,
+        NSWindow? statusItemWindow, bool? readingShown)
+    {
+        NSScreen[] screens = NSScreen.Screens;
+        CGPoint pointer = NSEvent.CurrentMouseLocation;
+        var lines = new List<string>
+        {
+            $"WINDOWS: {message} expected {expected.Count}, counted {counted.Count}; status item on display " +
+            $"{Display(screens, statusItemWindow?.Screen)} of {screens.Length}; pointer on display " +
+            $"{Array.FindIndex(screens, item => item.Frame.Contains(pointer)) + 1}; reading window shown at load: " +
+            (readingShown?.ToString() ?? "unknown")
+        };
+        lines.AddRange(expected.Where(window => counted.All(other => other.Handle != window.Handle))
+            .Select(window => "WINDOWS:   missing " + window.Text));
+        lines.AddRange(counted.Select(window =>
+            $"WINDOWS:   {(expected.Any(other => other.Handle == window.Handle) ? "same   " : "new    ")} {window.Text}"));
+        return string.Join('\n', lines);
+    }
+
+    // The report is printed only after a failure, so every run checks once what it would say.
+    private static void VerifyWindowReport(NSWindow? statusItemWindow)
+    {
+        List<Shown> counted = ShownWindows();
+        string report = DescribeWindows("self-check", [new(0, "synthetic")], counted, statusItemWindow, false);
+        string[] lines = report.Split('\n');
+        Check(lines.Length == counted.Count + 2 && lines[0].Contains($"expected 1, counted {counted.Count}", StringComparison.Ordinal) &&
+              lines[1] == "WINDOWS:   missing synthetic" && lines.Skip(2).All(line => line.StartsWith("WINDOWS:   new ", StringComparison.Ordinal)),
+            "the window report is wrong:\n" + report);
     }
 
     // The real reader and web view against synthetic pages: read, refused moves, cancellation, release, no window.
-    internal static async Task<string> VerifyReaderAsync()
+    internal static async Task<string> VerifyReaderAsync(NSWindow? statusItemWindow)
     {
         static void OnMain(Action action) => NSApplication.SharedApplication.BeginInvokeOnMainThread(action);
-        int visible = VisibleWindows();
+        VerifyWindowReport(statusItemWindow);
+        List<Shown> expected = ShownWindows();
+        int visible = expected.Count;
         bool? windowShown = null;
 
         var healthy = new MacAiStudioStatusReader(OnMain, web =>
@@ -78,7 +139,8 @@ internal static class MacAiStudioSmoke
         Check(assessment.Status == OfficialStatus.Operational, $"the synthetic healthy page was judged {assessment.Status}.");
         Check(healthy.RefusedNavigations >= 2, $"the redirect and the foreign frame were not both refused ({healthy.RefusedNavigations}).");
         Check(healthy.Sessions == 1 && healthy.Active == 0, "the web view of a finished read was not released.");
-        Check(windowShown == false && VisibleWindows() == visible, "the read showed a window.");
+        CheckWindows(windowShown == false && VisibleWindows() == visible, "the read showed a window.",
+            expected, statusItemWindow, windowShown);
 
         // A page that never becomes ready: the caller's limit stops the read and releases the web view.
         var pending = new MacAiStudioStatusReader(OnMain,
@@ -107,7 +169,7 @@ internal static class MacAiStudioSmoke
         using var otherLimit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         Check(await other.ReadAsync(otherLimit.Token) is null && other.RefusedNavigations == 1 && other.Active == 0,
             "a load of another address was not refused.");
-        Check(VisibleWindows() == visible, "the reads left a window on screen.");
+        CheckWindows(VisibleWindows() == visible, "the reads left a window on screen.", expected, statusItemWindow, windowShown);
         return $"AI Studio reader (synthetic page in the real web view: read in {seconds:0.0}s, redirect and foreign frame refused, " +
                "cancel at the limit, pre-cancelled and foreign address make no read, web view released every time, no window)";
     }
