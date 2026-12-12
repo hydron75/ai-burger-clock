@@ -160,10 +160,12 @@ internal sealed class MacApiCredits
             notify(ApiCreditPanelModel.FailureMessage(result.Failure!.Kind) + LoginFailedSuffix, true, true);
             return;
         }
-        // A saved reading of another billing account must not come back as this one's. (While the source is on, this is a
-        // sign-in after "login required", where the monitor has already deleted the reading.)
-        if (site.PicksAccount && signedIn.AccountId != accountId && State.Mode == ApiCreditSourceMode.Off)
+        // A saved reading of another billing account must not come back as this one's, even when the first read is not
+        // run (same order as Windows: off, wait for a running read, delete, on).
+        if (site.PicksAccount && signedIn.AccountId != accountId)
         {
+            Persist(new(), accountId);
+            monitor.SetProviderOff(site.Provider);
             await monitor.WaitReadAsync(site.Provider, lifetime.Token);
             await monitor.ClearCacheAsync(site.Provider, lifetime.Token);
         }
