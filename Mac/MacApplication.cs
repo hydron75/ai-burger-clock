@@ -1135,7 +1135,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
             panel.Verify(Schedule(now), healthy, quotas);
             // AI Studio status page (#236): the reader against synthetic pages, then the Google AI card and its link.
-            string aiStudioReaderResult = await MacAiStudioSmoke.VerifyReaderAsync();
+            string aiStudioReaderResult = await MacAiStudioSmoke.VerifyReaderAsync(statusItem?.Button?.Window);
             string aiStudioPanelResult = await MacAiStudioSmoke.VerifyPanelAsync(panel, Schedule(now), healthy, quotas, now,
                 () => aiStudioPageRequests);
             panel.Update(Schedule(now), healthy, quotas, false, now.AddMinutes(5), "");
