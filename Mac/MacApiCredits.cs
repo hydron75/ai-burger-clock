@@ -3,20 +3,17 @@ using AppKit;
 
 namespace AiBurgerClock;
 
-// The "API 크레딧 · Claude" submenu of the menu-bar (right-click) menu, its monitor and its setting file. Manual only
-// (the shared monitor): off until the user signs in, one read right after a completed sign-in, then only "지금 조회".
-// Same behaviour as the Windows host (#281); the messages go to the popover's feedback line instead of a dialog, so
-// nothing modal can hold up quitting.
-internal sealed class MacClaudeCredits
+// One provider's "API 크레딧 · …" submenu of the menu-bar (right-click) menu, its monitor and its setting file. Manual
+// only (the shared monitor): off until the user signs in, one read right after a completed sign-in, then only
+// "지금 조회". Same behaviour as the Windows host (#281); the messages go to the popover's feedback line instead of a
+// dialog, so nothing modal can hold up quitting. Every provider has its own instance, so none touches another's sign-in,
+// setting or saved reading.
+internal sealed class MacApiCredits
 {
-    internal const string SettingsFile = "claude-api-credit-settings.json";
-    internal const string PendingText = "Claude 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
-    internal const string FailedText = "Claude 크레딧 로그인 또는 설정 처리에 실패했습니다.";
-    internal const string SettingsUnreadableText = "Claude 크레딧 설정을 읽지 못해 조회를 껐습니다.";
     internal const string LoginFailedSuffix = "\n결제 페이지 접근 권한을 확인한 후 다시 시도해 주세요.";
-    private const ApiCreditProvider Claude = ApiCreditProvider.Claude;
 
-    private readonly IMacClaudeCreditWeb web;
+    private readonly MacApiCreditSite site;
+    private readonly IMacApiCreditWeb web;
     private readonly ApiCreditMonitor monitor;
     private readonly string settingsPath;
     // (text, is an error, open the popover so it is seen)
@@ -32,18 +29,27 @@ internal sealed class MacClaudeCredits
     private bool started;
     private bool stopped;
 
-    internal MacClaudeCredits(UsageStore store, IMacClaudeCreditWeb web, Action<string, bool, bool> notify, Action changed)
+    // The Claude names are those of 0.16.0, so its setting survives the update.
+    internal static string SettingsFile(MacApiCreditSite site) => site.Key + "-api-credit-settings.json";
+    internal static string PendingText(MacApiCreditSite site) => site.Name + " 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
+    internal static string FailedText(MacApiCreditSite site) => site.Name + " 크레딧 로그인 또는 설정 처리에 실패했습니다.";
+    internal static string SettingsUnreadableText(MacApiCreditSite site) => site.Name + " 크레딧 설정을 읽지 못해 조회를 껐습니다.";
+
+    internal MacApiCredits(MacApiCreditSite site, UsageStore store, IMacApiCreditWeb web, Action<string, bool, bool> notify,
+        Action changed)
     {
+        this.site = site;
         this.web = web;
         this.notify = notify;
-        settingsPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!, SettingsFile);
+        settingsPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!, SettingsFile(site));
         try { settings = Load(settingsPath); }
         catch (Exception)
         {
             settings = new();
             SettingsUnreadable = true;
         }
-        monitor = new(web, store, new ApiCreditSettings(Claude: settings));
+        monitor = new(web, store, site.Provider == ApiCreditProvider.OpenAI
+            ? new ApiCreditSettings(OpenAI: settings) : new ApiCreditSettings(Claude: settings));
         monitor.Changed += changed;
 
         refresh = new NSMenuItem(ApiCreditMenuText.RefreshLabel, (_, _) => Refresh());
@@ -51,7 +57,7 @@ internal sealed class MacClaudeCredits
         off = new NSMenuItem(ApiCreditMenuText.OffLabel, (_, _) => Off());
         logout = new NSMenuItem(ApiCreditMenuText.LogoutLabel, (_, _) => Logout());
         updater = new(UpdateMenu);
-        string title = ApiCreditMenuText.MenuTitle + " · " + ProviderNames.ApiCredit(Claude);
+        string title = ApiCreditMenuText.MenuTitle + " · " + site.Name;
         var submenu = new NSMenu(title) { AutoEnablesItems = false, Delegate = updater };
         foreach (NSMenuItem item in new[] { refresh, login, off, logout }) submenu.AddItem(item);
         MenuItem = new NSMenuItem(title) { Submenu = submenu };
@@ -64,7 +70,12 @@ internal sealed class MacClaudeCredits
     // The running menu action (sign-in, off or logout); completed when idle.
     internal Task Action => action;
 
-    internal ApiCreditSectionText? Section(DateTimeOffset now) => ApiCreditPanelModel.Section(monitor.Snapshot(), now);
+    internal MacApiCreditSite Site => site;
+    internal ApiCreditState State => monitor.Snapshot().Single(item => item.Provider == site.Provider);
+
+    // One popover section for every provider that is on, in the shared provider order.
+    internal static ApiCreditSectionText? Section(IEnumerable<MacApiCredits> sources, DateTimeOffset now) =>
+        ApiCreditPanelModel.Section(sources.Select(source => source.State).ToArray(), now);
 
     internal (bool Refresh, bool Login, bool Off, bool Logout) Items => (refresh.Enabled, login.Enabled, off.Enabled, logout.Enabled);
 
@@ -74,7 +85,7 @@ internal sealed class MacClaudeCredits
         if (stopped || started) return;
         monitor.Start();
         started = true;
-        if (SettingsUnreadable) notify(SettingsUnreadableText, true, false);
+        if (SettingsUnreadable) notify(SettingsUnreadableText(site), true, false);
         if (settings.LogoutPending) action = ExecuteAsync(LogoutCoreAsync, openOnFailure: false);
         UpdateMenu();
     }
@@ -83,7 +94,7 @@ internal sealed class MacClaudeCredits
     internal void UpdateMenu()
     {
         bool ready = started && action.IsCompleted && !stopped;
-        ApiCreditState state = monitor.Snapshot().Single(item => item.Provider == Claude);
+        ApiCreditState state = State;
         bool active = state.Mode == ApiCreditSourceMode.Active;
         refresh.Enabled = off.Enabled = ready && active;
         login.Enabled = web.LoginOpen || (ready && !settings.LogoutPending &&
@@ -94,9 +105,9 @@ internal sealed class MacClaudeCredits
     internal void Refresh()
     {
         if (stopped) return;
-        ApiCreditRefreshBlockReason reason = monitor.RequestProviderRefresh(Claude);
+        ApiCreditRefreshBlockReason reason = monitor.RequestProviderRefresh(site.Provider);
         if (reason != ApiCreditRefreshBlockReason.None)
-            notify(ApiCreditPanelModel.RefreshBlockMessage(monitor.GetRefreshAvailability(Claude) with { Reason = reason }),
+            notify(ApiCreditPanelModel.RefreshBlockMessage(monitor.GetRefreshAvailability(site.Provider) with { Reason = reason }),
                 false, true);
     }
 
@@ -109,7 +120,7 @@ internal sealed class MacClaudeCredits
     internal void Off() => Begin(() =>
     {
         Persist(new());
-        monitor.SetProviderOff(Claude);
+        monitor.SetProviderOff(site.Provider);
         return Task.CompletedTask;
     });
 
@@ -129,7 +140,7 @@ internal sealed class MacClaudeCredits
         catch (Exception)
         {
             if (!lifetime.IsCancellationRequested)
-                notify(settings.LogoutPending ? PendingText : FailedText, true, openOnFailure);
+                notify(settings.LogoutPending ? PendingText(site) : FailedText(site), true, openOnFailure);
         }
     }
 
@@ -145,18 +156,18 @@ internal sealed class MacClaudeCredits
             return;
         }
         Persist(new(Enabled: true));
-        monitor.SetProviderActive(Claude, triggerInitialRead: true);
+        monitor.SetProviderActive(site.Provider, triggerInitialRead: true);
     }
 
     // LogoutPending is saved first and stays until both the cached reading and the sign-in data are gone.
     private async Task LogoutCoreAsync()
     {
         Persist(new(LogoutPending: true));
-        monitor.SetProviderOff(Claude);
+        monitor.SetProviderOff(site.Provider);
         try
         {
-            await monitor.WaitReadAsync(Claude, lifetime.Token);
-            await monitor.ClearCacheAsync(Claude, lifetime.Token);
+            await monitor.WaitReadAsync(site.Provider, lifetime.Token);
+            await monitor.ClearCacheAsync(site.Provider, lifetime.Token);
         }
         finally { await web.DeleteStoreAsync(); }
         Persist(new());
