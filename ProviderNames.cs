@@ -20,7 +20,7 @@ internal static class ProviderNames
     internal static string ApiCredit(ApiCreditProvider provider) => provider switch
     {
         ApiCreditProvider.Claude => "Claude",
-        ApiCreditProvider.OpenAI => "ChatGPT",
+        ApiCreditProvider.OpenAI => "OpenAI",
         ApiCreditProvider.GoogleAi => "Google AI",
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
