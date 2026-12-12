@@ -55,5 +55,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditModels.cs" Link="Shared/ApiCreditModels.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditJsonContext.cs" Link="Shared/ApiCreditJsonContext.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditPages.cs" Link="Shared/ApiCreditPages.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../UsageStore.ApiCredits.cs" Link="Shared/UsageStore.ApiCredits.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditMonitor.cs" Link="Shared/ApiCreditMonitor.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../ApiCreditPanelModel.cs" Link="Shared/ApiCreditPanelModel.cs" />
   </ItemGroup>
 </Project>

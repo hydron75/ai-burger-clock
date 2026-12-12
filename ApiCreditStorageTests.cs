@@ -1,0 +1,154 @@
+using Microsoft.Data.Sqlite;
+
+namespace AiBurgerClock;
+
+internal static class ApiCreditStorageTests
+{
+    private static readonly DateTimeOffset Now = new(2035, 4, 15, 0, 0, 0, TimeSpan.Zero);
+
+    internal static async Task<int> RunAsync(string directory)
+    {
+        int count = 0;
+        void Check(bool condition, string label)
+        {
+            if (!condition) throw new InvalidOperationException("API credit storage: " + label);
+            count++;
+        }
+
+        string dbPath = Path.Combine(directory, "api-credit-storage.db");
+        var store = new UsageStore(dbPath);
+        await store.InitializeAsync();
+
+        // 1. Existing schema version remains 2 and missing cache reads null
+        Check(UsageStore.SchemaVersion == 2, "SchemaVersion remains 2");
+        foreach (var provider in ApiCreditProviders.All)
+            Check(await store.ReadApiCreditCacheAsync(provider) is null, $"missing {provider} cache returns null");
+
+        // 2. Round-trip write/read/delete across all 3 providers
+        var claudeExpiry = new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero);
+        var claudeCache = new ApiCreditCache(
+            UsageStore.ApiCreditCacheVersion,
+            Now,
+            new ApiCreditReading(
+                ApiCreditProvider.Claude,
+                "Synthetic Org",
+                "USD",
+                42.15m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 0m, null, null),
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 42.15m, 100.00m, claudeExpiry, "Synthetic Grant")
+                ],
+                claudeExpiry));
+
+        var openAiCache = new ApiCreditCache(
+            UsageStore.ApiCreditCacheVersion,
+            Now,
+            new ApiCreditReading(ApiCreditProvider.OpenAI, null, "USD", 0m, [], null));
+
+        var googleExpiry = new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero);
+        var googleCache = new ApiCreditCache(
+            UsageStore.ApiCreditCacheVersion,
+            Now,
+            new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "KRW",
+                130000.75m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 120000.50m, 150000m, googleExpiry, "합성 크레딧 A"),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000.25m, 20000m, googleExpiry.AddDays(90), "합성 크레딧 B")
+                ],
+                googleExpiry));
+
+        await store.WriteApiCreditCacheAsync(claudeCache);
+        await store.WriteApiCreditCacheAsync(openAiCache);
+        await store.WriteApiCreditCacheAsync(googleCache);
+
+        var claudeBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude);
+        Check(claudeBack is not null && claudeBack.SuccessfulAtUtc == Now &&
+              claudeBack.Reading.TotalAvailable == 42.15m && claudeBack.Reading.Buckets.Count == 2 &&
+              claudeBack.Reading.SoonestExpiryUtc == claudeExpiry &&
+              claudeBack.Reading.AccountLabel == "Synthetic Org",
+            "Claude cache round-trip");
+
+        var openAiBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI);
+        Check(openAiBack is not null && openAiBack.Reading.TotalAvailable == 0m &&
+              openAiBack.Reading.Buckets.Count == 0 && openAiBack.Reading.SoonestExpiryUtc is null,
+            "OpenAI zero-balance cache round-trip");
+
+        var googleBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi);
+        Check(googleBack is not null && googleBack.Reading.Currency == "KRW" &&
+              googleBack.Reading.TotalAvailable == 130000.75m &&
+              googleBack.Reading.SoonestExpiryUtc == googleExpiry,
+            "Google KRW decimal cache round-trip");
+
+        // Deleting one provider cache does not affect others
+        await store.DeleteApiCreditCacheAsync(ApiCreditProvider.GoogleAi);
+        Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null, "Google cache deleted");
+        Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is not null, "Claude cache preserved after Google delete");
+
+        // 3. Validation rejects corrupted or inconsistent cache structures
+        void ExpectInvalid(ApiCreditCache bad, ApiCreditProvider expected, string label)
+        {
+            bool threw = false;
+            try { UsageStore.ValidateApiCreditCache(bad, expected); }
+            catch (InvalidDataException) { threw = true; }
+            Check(threw, label);
+        }
+
+        ExpectInvalid(claudeCache with { Version = 2 }, ApiCreditProvider.Claude, "reject wrong version");
+        ExpectInvalid(claudeCache, ApiCreditProvider.OpenAI, "reject provider mismatch");
+        ExpectInvalid(claudeCache with { Reading = claudeCache.Reading with { TotalAvailable = 99.99m } },
+            ApiCreditProvider.Claude, "reject total mismatch");
+        ExpectInvalid(claudeCache with { Reading = claudeCache.Reading with { SoonestExpiryUtc = null } },
+            ApiCreditProvider.Claude, "reject SoonestExpiryUtc mismatch");
+        ExpectInvalid(claudeCache with { Reading = claudeCache.Reading with { Currency = "usd" } },
+            ApiCreditProvider.Claude, "reject lowercase currency code");
+        ExpectInvalid(claudeCache with
+        {
+            Reading = claudeCache.Reading with
+            {
+                Buckets = [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", -1m, null, null)],
+                TotalAvailable = -1m,
+                SoonestExpiryUtc = null
+            }
+        }, ApiCreditProvider.Claude, "reject negative balance");
+        ExpectInvalid(claudeCache with
+        {
+            Reading = claudeCache.Reading with
+            {
+                Buckets = [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 10m, 20m,
+                    new DateTimeOffset(2035, 5, 20, 9, 0, 0, TimeSpan.FromHours(9)))],
+                TotalAvailable = 10m,
+                SoonestExpiryUtc = new DateTimeOffset(2035, 5, 20, 9, 0, 0, TimeSpan.FromHours(9))
+            }
+        }, ApiCreditProvider.Claude, "reject non-UTC expiry offset");
+
+        // 4. Corrupt raw JSON and oversized (>64 KiB) rows in AppMetadata throw InvalidDataException
+        await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), "{not-valid-json");
+        bool corruptThrew = false;
+        try { await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI); }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException) { corruptThrew = true; }
+        Check(corruptThrew, "corrupt JSON fails read");
+
+        string oversized = new string('x', UsageStore.MaximumApiCreditCacheBytes + 64);
+        await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), oversized);
+        bool oversizedThrew = false;
+        try { await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI); }
+        catch (InvalidDataException) { oversizedThrew = true; }
+        Check(oversizedThrew, "oversized (>64 KiB) JSON fails read");
+
+        return count;
+    }
+
+    private static async Task WriteRawMetadataAsync(string dbPath, string key, string value)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO AppMetadata(Key,Value) VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;";
+        cmd.Parameters.AddWithValue("$key", key);
+        cmd.Parameters.AddWithValue("$value", value);
+        await cmd.ExecuteNonQueryAsync();
+    }
+}
