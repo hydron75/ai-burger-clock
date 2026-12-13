@@ -634,7 +634,8 @@ internal static class MacApiCreditSmoke
 
         var googleBars = panel.CreditBars(ApiCreditProvider.GoogleAi);
         Check(googleBars.Count == 1 &&
-              googleBars[0].VisibleName == "Synthetic monthly credit" &&
+              googleBars[0].FullText.StartsWith("Synthetic monthly credit  ", StringComparison.Ordinal) &&
+              googleBars[0].ValueFits && googleBars[0].VisibleName.Length > 0 &&
               googleBars[0].VisibleValue.Contains("(3건)", StringComparison.Ordinal) &&
               Math.Abs(googleBars[0].Fraction - 0.4375) < 1e-6 &&
               googleBars[0].ElapsedPercent is { } googleElapsed && Math.Abs(googleElapsed - 43.75) < 1e-6 &&
