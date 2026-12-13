@@ -325,13 +325,14 @@ internal static partial class ApiCreditPages
             headerCells.Add(cell);
         }
 
-        int nameCol = -1, balanceCol = -1, expiresCol = -1;
+        int nameCol = -1, balanceCol = -1, expiresCol = -1, grantedCol = -1;
         for (int i = 0; i < headerCells.Count; i++)
         {
             string h = headerCells[i];
             if (IsExactAny(h, "이름", "Name")) nameCol = i;
             else if (IsExactAny(h, "잔액", "Balance")) balanceCol = i;
             else if (IsExactAny(h, "만료일", "Expires", "Expiration", "Expiration date")) expiresCol = i;
+            else if (IsExactAny(h, "부여 날짜", "Date granted", "Granted", "Granted date")) grantedCol = i;
         }
         if (nameCol < 0 || balanceCol < 0 || expiresCol < 0)
             return Fail(ApiCreditFailureKind.FormatChanged, "claude.missing-promo-columns");
@@ -354,10 +355,14 @@ internal static partial class ApiCreditPages
                 return Fail(ApiCreditFailureKind.FormatChanged, "claude.invalid-amount");
             if (!TryParseOptionalExpiry(row[expiresCol], timeZone, out DateTimeOffset? expiresUtc))
                 return Fail(ApiCreditFailureKind.FormatChanged, "claude.invalid-expiry");
+            DateTimeOffset? grantedAtUtc = grantedCol >= 0 &&
+                TryParseOptionalExpiry(row[grantedCol], timeZone, out DateTimeOffset? parsedGranted)
+                ? parsedGranted
+                : null;
 
             string? name = string.IsNullOrWhiteSpace(row[nameCol]) ? null : row[nameCol];
             buckets.Add(new ApiCreditBucket(
-                ApiCreditBucketKind.Promotional, currency, remaining, granted, expiresUtc, name));
+                ApiCreditBucketKind.Promotional, currency, remaining, granted, expiresUtc, name, grantedAtUtc));
             rowCount++;
         }
 
@@ -478,7 +483,7 @@ internal static partial class ApiCreditPages
             string balance = cols[2].Trim();
             string expires = cols[3].Trim();
 
-            if (!TryParseDateOnly(received, timeZone, out _))
+            if (!TryParseDateOnly(received, timeZone, out DateTimeOffset receivedUtc))
                 return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-date");
             if (!TryParseMoneyPair(balance, out string currency, out decimal remaining, out decimal granted))
                 return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-amount");
@@ -490,7 +495,7 @@ internal static partial class ApiCreditPages
                 if (!TryParseOptionalExpiry(expires, timeZone, out DateTimeOffset? expiresUtc))
                     return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-expiry");
                 activeBuckets.Add(new ApiCreditBucket(
-                    ApiCreditBucketKind.Purchased, currency, remaining, granted, expiresUtc));
+                    ApiCreditBucketKind.Purchased, currency, remaining, granted, expiresUtc, GrantedAtUtc: receivedUtc));
             }
             else if (IsExactAny(state, "Expired", "Inactive", "Used", "Voided", "만료됨", "비활성"))
             {
@@ -545,7 +550,7 @@ internal static partial class ApiCreditPages
         if (!TryReadGoogleTable(tableText, out var headers, out var rows, out bool sawEmptyNotice))
             return Fail(ApiCreditFailureKind.FormatChanged, "google.invalid-row");
 
-        int nameCol = -1, statusCol = -1, remainingCol = -1, originalCol = -1, endDateCol = -1;
+        int nameCol = -1, statusCol = -1, remainingCol = -1, originalCol = -1, startDateCol = -1, endDateCol = -1;
         for (int i = 0; i < headers.Count; i++)
         {
             string h = headers[i];
@@ -553,6 +558,7 @@ internal static partial class ApiCreditPages
             else if (IsExactAny(h, "상태", "Status")) statusCol = i;
             else if (IsExactAny(h, "잔액", "Remaining value", "Current value", "Balance")) remainingCol = i;
             else if (IsExactAny(h, "원래 값", "Original value")) originalCol = i;
+            else if (IsExactAny(h, "시작일", "Start date")) startDateCol = i;
             else if (IsExactAny(h, "종료일", "End date", "Expiration date")) endDateCol = i;
             // Credit ID column is intentionally ignored so account/credit identifiers are never stored.
         }
@@ -584,10 +590,14 @@ internal static partial class ApiCreditPages
 
                 if (!TryParseOptionalExpiry(row[endDateCol], timeZone, out DateTimeOffset? expiresUtc))
                     return Fail(ApiCreditFailureKind.FormatChanged, "google.invalid-expiry");
+                DateTimeOffset? grantedAtUtc = startDateCol >= 0 &&
+                    TryParseOptionalExpiry(row[startDateCol], timeZone, out DateTimeOffset? parsedStart)
+                    ? parsedStart
+                    : null;
 
                 string? name = string.IsNullOrWhiteSpace(row[nameCol]) ? null : row[nameCol];
                 activeBuckets.Add(new ApiCreditBucket(
-                    ApiCreditBucketKind.CloudCredit, currency, remaining, original, expiresUtc, name));
+                    ApiCreditBucketKind.CloudCredit, currency, remaining, original, expiresUtc, name, grantedAtUtc));
                 fallbackCurrency ??= currency;
             }
             else if (IsExactAny(status, "만료됨", "Expired", "소진됨", "Exhausted", "Depleted", "Used",

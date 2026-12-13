@@ -22,7 +22,8 @@ internal sealed record ApiCreditBucket(
     decimal RemainingAmount,
     decimal? GrantedAmount,
     DateTimeOffset? ExpiresAtUtc,
-    string? Name = null)
+    string? Name = null,
+    DateTimeOffset? GrantedAtUtc = null)
 {
     // Never include balances, currency or credit names in diagnostics or exception messages.
     public override string ToString() => nameof(ApiCreditBucket);

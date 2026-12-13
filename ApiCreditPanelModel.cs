@@ -14,6 +14,19 @@ internal static class ApiCreditMenuText
     public const string LogoutLabel = "로그아웃";
 }
 
+internal sealed record ApiCreditBarText(
+    string BarId,
+    string LabelText,
+    string ValueText,
+    string Text,
+    string ReadingText,
+    double UsedPercent,
+    double? ElapsedPercent,
+    string? ComparisonText,
+    PanelTone Tone,
+    int BucketCount = 1,
+    DateTimeOffset? SoonestExpiryUtc = null);
+
 internal sealed record ApiCreditRowText(
     ApiCreditProvider Provider,
     string NameText,
@@ -21,7 +34,10 @@ internal sealed record ApiCreditRowText(
     string Text,
     PanelTone Tone,
     string Detail,
-    ApiCreditRefreshAvailability Refresh);
+    ApiCreditRefreshAvailability Refresh,
+    IReadOnlyList<ApiCreditBarText> Bars,
+    int OverflowBarCount = 0,
+    string CheckedText = "");
 
 internal sealed record ApiCreditSectionText(
     string Heading,
@@ -37,6 +53,7 @@ internal static class ApiCreditPanelModel
     public const string FormatChangedValue = "형식 변경 · 조회 불가";
     public const string RefreshingValue = "확인 중";
     public const string WaitingValue = "조회 대기";
+    public const int MaximumVisibleBarsPerProvider = 3;
 
     private static readonly TimeSpan ExpiryCautionWindow = TimeSpan.FromDays(3);
 
@@ -52,13 +69,22 @@ internal static class ApiCreditPanelModel
         return rows.Count == 0 ? null : new(SectionHeading, Array.AsReadOnly(rows.ToArray()));
     }
 
+    // Tracks structural UI shape (active providers, visible bar count per provider, and overflow notice presence)
+    // so hosts automatically relayout when buckets appear, merge, or disappear without flickering on value updates.
     internal static string LayoutKey(ApiCreditSectionText? section)
     {
         if (section is null) return "0";
         var key = new StringBuilder();
         key.Append(section.Rows.Count.ToString(CultureInfo.InvariantCulture));
         foreach (var row in section.Rows)
-            key.Append(':').Append(((int)row.Provider).ToString(CultureInfo.InvariantCulture));
+        {
+            key.Append(':')
+                .Append(((int)row.Provider).ToString(CultureInfo.InvariantCulture))
+                .Append('/')
+                .Append(row.Bars.Count.ToString(CultureInfo.InvariantCulture))
+                .Append('/')
+                .Append(row.OverflowBarCount > 0 ? '1' : '0');
+        }
         return key.ToString();
     }
 
@@ -94,6 +120,19 @@ internal static class ApiCreditPanelModel
 
     internal static string FormatShortExpiry(DateTimeOffset expiresAtUtc) =>
         "만료 " + AgentSchedule.ToKst(expiresAtUtc).ToString("M/d", CultureInfo.InvariantCulture);
+
+    internal static string FormatRemainingTime(DateTimeOffset expiresAtUtc, DateTimeOffset now)
+    {
+        TimeSpan remaining = expiresAtUtc - now;
+        if (remaining <= TimeSpan.Zero) return "만료 경과";
+        if (remaining < TimeSpan.FromHours(1)) return "1시간 미만 남음";
+        if (remaining < TimeSpan.FromDays(1))
+            return $"{(int)remaining.TotalHours}시간 남음";
+        return $"{(int)remaining.TotalDays}일 남음";
+    }
+
+    internal static string FormatOverflowText(int overflowCount) =>
+        overflowCount > 0 ? $"외 {overflowCount}건 · 자세히 보기" : "";
 
     internal static string FormatCheckedStamp(DateTimeOffset checkedAtUtc) =>
         "조회 " + AgentSchedule.ToKst(checkedAtUtc).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -136,29 +175,31 @@ internal static class ApiCreditPanelModel
 
         var refresh = ApiCreditMonitor.EvaluateRefreshAvailability(visibleState, now);
         string name = ProviderNames.ApiCredit(visibleState.Provider);
-        string detail = BuildDetail(visibleState, now, refresh);
 
         string valueText;
+        string checkedText;
         PanelTone tone;
+        IReadOnlyList<ApiCreditBarText> bars = Array.Empty<ApiCreditBarText>();
+        int overflowBarCount = 0;
 
         if (loginRequired)
         {
-            string checkedSuffix = visibleState.CheckedAtUtc is { } checkedAt
-                ? " · " + FormatCheckedStamp(checkedAt)
+            checkedText = visibleState.CheckedAtUtc is { } checkedAt
+                ? FormatCheckedStamp(checkedAt)
                 : "";
-            valueText = LoginRequiredValue + checkedSuffix;
+            valueText = checkedText.Length > 0 ? $"{LoginRequiredValue} · {checkedText}" : LoginRequiredValue;
             tone = PanelTone.Danger;
         }
         else if (visibleState.Reading is { } reading)
         {
-            string checkedStamp = (visibleState.LastSuccessfulCheckUtc ?? visibleState.CheckedAtUtc) is { } stamp
+            checkedText = (visibleState.LastSuccessfulCheckUtc ?? visibleState.CheckedAtUtc) is { } stamp
                 ? FormatCheckedStamp(stamp)
                 : "조회 시각 미상";
 
             if (HasExpiredActiveBucket(reading, now))
             {
                 // Never recalculate or present stale totals that include expired items as currently available.
-                valueText = $"{ExpiredItemValue} · {checkedStamp}";
+                valueText = $"{ExpiredItemValue} · {checkedText}";
                 tone = PanelTone.Caution;
             }
             else
@@ -168,8 +209,9 @@ internal static class ApiCreditPanelModel
                 string expirySuffix = reading.SoonestExpiryUtc is { } soonest
                     ? " · " + FormatShortExpiry(soonest)
                     : "";
-                valueText = $"{amount}{prevSuffix}{expirySuffix} · {checkedStamp}";
+                valueText = $"{amount}{prevSuffix}{expirySuffix} · {checkedText}";
                 tone = ToneForReading(reading, visibleState.IsPrevious, now);
+                (bars, overflowBarCount) = BuildBars(reading, visibleState.LastSuccessfulCheckUtc, visibleState.IsPrevious, now);
             }
         }
         else if (visibleState.Failure is { } failure)
@@ -177,20 +219,243 @@ internal static class ApiCreditPanelModel
             string baseFailure = failure.Kind == ApiCreditFailureKind.FormatChanged
                 ? FormatChangedValue
                 : UnreachableValue;
-            string checkedSuffix = visibleState.CheckedAtUtc is { } checkedAt
-                ? " · " + FormatCheckedStamp(checkedAt)
+            checkedText = visibleState.CheckedAtUtc is { } checkedAt
+                ? FormatCheckedStamp(checkedAt)
                 : "";
-            valueText = baseFailure + checkedSuffix;
+            valueText = checkedText.Length > 0 ? $"{baseFailure} · {checkedText}" : baseFailure;
             tone = PanelTone.Caution;
         }
         else
         {
+            checkedText = "";
             valueText = visibleState.IsRefreshing ? RefreshingValue : WaitingValue;
             tone = PanelTone.Muted;
         }
 
+        string detail = BuildDetail(visibleState, now, refresh, bars, overflowBarCount);
         string text = $"{name}   {valueText}";
-        return new(visibleState.Provider, name, valueText, text, tone, detail, refresh);
+        return new(visibleState.Provider, name, valueText, text, tone, detail, refresh, bars, overflowBarCount, checkedText);
+    }
+
+    private sealed class BucketGroup
+    {
+        public required ApiCreditBucketKind Kind { get; init; }
+        public required string Currency { get; init; }
+        public string? Name { get; init; }
+        public required int FirstIndex { get; init; }
+        public List<ApiCreditBucket> Buckets { get; } = [];
+        public DateTimeOffset? SoonestExpiryUtc { get; set; }
+    }
+
+    // Group active granted buckets that share the same non-empty (Kind, Name, Currency) so recurring
+    // monthly credits (e.g. Google Developer Program monthly benefit) roll up into one bar, while
+    // unnamed grants (e.g. OpenAI) remain separate per grant.
+    private static (IReadOnlyList<ApiCreditBarText> Bars, int OverflowCount) BuildBars(
+        ApiCreditReading reading,
+        DateTimeOffset? lastSuccessfulCheckUtc,
+        bool isPrevious,
+        DateTimeOffset now)
+    {
+        var groups = new List<BucketGroup>();
+        var namedIndex = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency), BucketGroup>();
+
+        for (int i = 0; i < reading.Buckets.Count; i++)
+        {
+            var bucket = reading.Buckets[i];
+            if (bucket.RemainingAmount <= 0m ||
+                bucket.GrantedAmount is not { } granted ||
+                granted <= 0m ||
+                bucket.RemainingAmount > granted)
+            {
+                continue;
+            }
+
+            BucketGroup group;
+            if (!string.IsNullOrWhiteSpace(bucket.Name))
+            {
+                string trimmedName = bucket.Name.Trim();
+                var key = (bucket.Kind, trimmedName, bucket.Currency);
+                if (!namedIndex.TryGetValue(key, out group!))
+                {
+                    group = new BucketGroup
+                    {
+                        Kind = bucket.Kind,
+                        Currency = bucket.Currency,
+                        Name = trimmedName,
+                        FirstIndex = i
+                    };
+                    namedIndex[key] = group;
+                    groups.Add(group);
+                }
+            }
+            else
+            {
+                group = new BucketGroup
+                {
+                    Kind = bucket.Kind,
+                    Currency = bucket.Currency,
+                    Name = null,
+                    FirstIndex = i
+                };
+                groups.Add(group);
+            }
+
+            group.Buckets.Add(bucket);
+            if (bucket.ExpiresAtUtc is { } exp &&
+                (group.SoonestExpiryUtc is null || exp < group.SoonestExpiryUtc.Value))
+            {
+                group.SoonestExpiryUtc = exp;
+            }
+        }
+
+        if (groups.Count == 0)
+            return (Array.Empty<ApiCreditBarText>(), 0);
+
+        groups.Sort((a, b) =>
+        {
+            bool aHasExp = a.SoonestExpiryUtc.HasValue;
+            bool bHasExp = b.SoonestExpiryUtc.HasValue;
+            if (aHasExp != bHasExp) return aHasExp ? -1 : 1;
+            if (aHasExp && bHasExp)
+            {
+                int cmp = a.SoonestExpiryUtc!.Value.CompareTo(b.SoonestExpiryUtc!.Value);
+                if (cmp != 0) return cmp;
+            }
+            return a.FirstIndex.CompareTo(b.FirstIndex);
+        });
+
+        int visibleCount = Math.Min(groups.Count, MaximumVisibleBarsPerProvider);
+        int overflowCount = groups.Count - visibleCount;
+
+        var unnamedKindTotals = new Dictionary<ApiCreditBucketKind, int>();
+        for (int i = 0; i < visibleCount; i++)
+        {
+            if (groups[i].Name is null)
+                unnamedKindTotals[groups[i].Kind] = unnamedKindTotals.GetValueOrDefault(groups[i].Kind) + 1;
+        }
+        var unnamedKindOrdinal = new Dictionary<ApiCreditBucketKind, int>();
+
+        var result = new ApiCreditBarText[visibleCount];
+        for (int i = 0; i < visibleCount; i++)
+        {
+            var group = groups[i];
+            decimal totalRemaining = 0m;
+            decimal totalGranted = 0m;
+            foreach (var bucket in group.Buckets)
+            {
+                totalRemaining += bucket.RemainingAmount;
+                totalGranted += bucket.GrantedAmount!.Value;
+            }
+
+            double usedPercent = Math.Clamp(
+                (double)((totalGranted - totalRemaining) / totalGranted * 100m),
+                0.0,
+                100.0);
+
+            var (elapsedPercent, comparisonText) = CalculateGroupPacing(
+                group.Buckets, usedPercent, lastSuccessfulCheckUtc, isPrevious, now);
+
+            PanelTone barTone = isPrevious
+                ? PanelTone.Muted
+                : totalRemaining <= 0m
+                    ? PanelTone.Danger
+                    : group.SoonestExpiryUtc is { } soonest && soonest <= now + ExpiryCautionWindow
+                        ? PanelTone.Caution
+                        : PanelTone.Good;
+
+            string labelText;
+            if (group.Name is not null)
+            {
+                labelText = group.Name;
+            }
+            else if (unnamedKindTotals.GetValueOrDefault(group.Kind) > 1)
+            {
+                int ordinal = unnamedKindOrdinal.GetValueOrDefault(group.Kind) + 1;
+                unnamedKindOrdinal[group.Kind] = ordinal;
+                labelText = $"{BucketKindLabel(group.Kind)} {ordinal}";
+            }
+            else
+            {
+                labelText = BucketKindLabel(group.Kind);
+            }
+
+            string money = FormatMoney(group.Currency, totalRemaining);
+            string countSuffix = group.Buckets.Count > 1 ? $" ({group.Buckets.Count}건)" : "";
+            string prevSuffix = isPrevious ? " (이전)" : "";
+            string usedText = Math.Round(usedPercent, 1, MidpointRounding.AwayFromZero)
+                .ToString("0.#", CultureInfo.InvariantCulture) + "% 사용";
+            string remainingSuffix = group.SoonestExpiryUtc is { } barExpiry
+                ? " · " + FormatRemainingTime(barExpiry, now)
+                : "";
+            string barValueText = $"{money}{countSuffix}{prevSuffix} · {usedText}{remainingSuffix}";
+            string barText = $"{labelText}  {barValueText}";
+            string readingText = comparisonText is null ? barText : barText + ". " + comparisonText;
+
+            result[i] = new ApiCreditBarText(
+                BarId: "b" + i.ToString(CultureInfo.InvariantCulture),
+                LabelText: labelText,
+                ValueText: barValueText,
+                Text: barText,
+                ReadingText: readingText,
+                UsedPercent: usedPercent,
+                ElapsedPercent: elapsedPercent,
+                ComparisonText: comparisonText,
+                Tone: barTone,
+                BucketCount: group.Buckets.Count,
+                SoonestExpiryUtc: group.SoonestExpiryUtc);
+        }
+
+        return (Array.AsReadOnly(result), overflowCount);
+    }
+
+    // Display-only period elapsed reference pinned to the successful lookup time.
+    // For a merged group, computes the grant-weighted average elapsed ratio across member buckets
+    // so the marker matches uniform spend over the combined granted denominator.
+    private static (double? ElapsedPercent, string? ComparisonText) CalculateGroupPacing(
+        IReadOnlyList<ApiCreditBucket> buckets,
+        double usedPercent,
+        DateTimeOffset? lastSuccessfulCheckUtc,
+        bool isPrevious,
+        DateTimeOffset now)
+    {
+        if (isPrevious || lastSuccessfulCheckUtc is not { } success || success > now)
+            return (null, null);
+
+        double weightedElapsedSum = 0.0;
+        double totalWeight = 0.0;
+        foreach (var bucket in buckets)
+        {
+            if (bucket.GrantedAmount is not { } granted || granted <= 0m ||
+                bucket.GrantedAtUtc is not { } start ||
+                bucket.ExpiresAtUtc is not { } end ||
+                start >= end ||
+                end <= now ||
+                success < start ||
+                success > end)
+            {
+                return (null, null);
+            }
+
+            double elapsed = 100.0 * (success - start).Ticks / (end - start).Ticks;
+            double weight = (double)granted;
+            weightedElapsedSum += weight * elapsed;
+            totalWeight += weight;
+        }
+
+        if (!(totalWeight > 0.0))
+            return (null, null);
+
+        double groupElapsed = Math.Clamp(weightedElapsedSum / totalWeight, 0.0, 100.0);
+        double difference = usedPercent - groupElapsed;
+        double shownDifference = Math.Round(difference, 1, MidpointRounding.AwayFromZero);
+        string comparison = shownDifference == 0
+            ? "균등 사용 기준과 비슷함"
+            : "균등 사용 기준보다 " + Math.Abs(shownDifference).ToString("0.#", CultureInfo.InvariantCulture) +
+              "%p " + (shownDifference > 0 ? "빠름" : "느림");
+        string detail = "시간 경과 " + Math.Round(groupElapsed, 1, MidpointRounding.AwayFromZero)
+            .ToString("0.#", CultureInfo.InvariantCulture) + "% · " + comparison +
+            " · " + QuotaPacing.ReferenceAge(success, now);
+        return (groupElapsed, detail);
     }
 
     private static PanelTone ToneForReading(ApiCreditReading reading, bool isPrevious, DateTimeOffset now)
@@ -202,7 +467,12 @@ internal static class ApiCreditPanelModel
         return PanelTone.Good;
     }
 
-    private static string BuildDetail(ApiCreditState state, DateTimeOffset now, ApiCreditRefreshAvailability refresh)
+    private static string BuildDetail(
+        ApiCreditState state,
+        DateTimeOffset now,
+        ApiCreditRefreshAvailability refresh,
+        IReadOnlyList<ApiCreditBarText> bars,
+        int overflowBarCount)
     {
         string name = ProviderNames.ApiCredit(state.Provider);
         var lines = new List<string>
@@ -246,9 +516,21 @@ internal static class ApiCreditPanelModel
                         ? " · 만료 " + AgentSchedule.ToKst(exp).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " KST" +
                           (bucket.RemainingAmount > 0m && exp <= now ? " (만료 경과)" : "")
                         : "";
-                    lines.Add($"{label}: {amount}{expiry}");
+                    string started = bucket.GrantedAtUtc is { } grantedAt
+                        ? " · 시작 " + AgentSchedule.ToKst(grantedAt).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " KST"
+                        : "";
+                    lines.Add($"{label}: {amount}{expiry}{started}");
                 }
             }
+
+            foreach (var bar in bars)
+            {
+                if (bar.ComparisonText is null) continue;
+                string prefix = bars.Count == 1 ? "진행 비교: " : $"{bar.LabelText} 진행 비교: ";
+                lines.Add(prefix + bar.ComparisonText);
+            }
+            if (overflowBarCount > 0)
+                lines.Add($"표시 제한: 상위 {MaximumVisibleBarsPerProvider}건 표시 ({FormatOverflowText(overflowBarCount)})");
         }
         else
         {

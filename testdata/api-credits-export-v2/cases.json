@@ -1,0 +1,655 @@
+{
+  "description": "Synthetic only. All IDs, timestamps, currencies and credit amounts are invented for cross-host v2 contract tests.",
+  "cases": [
+    {
+      "id": "normal-three",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.00,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.00,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.50,
+                "grantedAmount": 150000.00,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.00,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.00,
+                "grantedAmount": 20000.00,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "mixed-states-and-zero-balance",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 2,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:00:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "loginRequired",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:50:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 0,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 0,
+                "grantedAmount": null,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "all-none",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 3,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "invalid-v2-missing-granted-at",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 4,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "groupId": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-missing-group-id",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 5,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-naive-granted-at",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 6,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": "2035-04-01T00:00:00",
+                "groupId": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-group-id-zero",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 7,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": 0
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-group-id-out-of-range",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 8,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": 65
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-group-id-string",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 9,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": "1"
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v1-with-v2-fields",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 1,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 10,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-schema-version-3",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 11,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-extra-bucket-name",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 12,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 10.00,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 10.00,
+                "grantedAmount": 10.00,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": null,
+                "name": "Must Not Appear"
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    }
+  ]
+}

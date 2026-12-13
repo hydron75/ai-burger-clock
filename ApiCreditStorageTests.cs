@@ -29,6 +29,7 @@ internal static class ApiCreditStorageTests
 
         // 2. Round-trip write/read/delete across all 3 providers
         var claudeExpiry = new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero);
+        var claudeGranted = new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero);
         var claudeCache = new ApiCreditCache(
             UsageStore.ApiCreditCacheVersion,
             Now,
@@ -39,7 +40,7 @@ internal static class ApiCreditStorageTests
                 42.15m,
                 [
                     new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 0m, null, null),
-                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 42.15m, 100.00m, claudeExpiry, "Synthetic Grant")
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 42.15m, 100.00m, claudeExpiry, "Synthetic Grant", claudeGranted)
                 ],
                 claudeExpiry));
 
@@ -70,9 +71,10 @@ internal static class ApiCreditStorageTests
         var claudeBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude);
         Check(claudeBack is not null && claudeBack.SuccessfulAtUtc == Now &&
               claudeBack.Reading.TotalAvailable == 42.15m && claudeBack.Reading.Buckets.Count == 2 &&
+              claudeBack.Reading.Buckets[1].GrantedAtUtc == claudeGranted &&
               claudeBack.Reading.SoonestExpiryUtc == claudeExpiry &&
               claudeBack.Reading.AccountLabel == "Synthetic Org",
-            "Claude cache round-trip");
+            "Claude cache round-trip preserves GrantedAtUtc");
 
         var openAiBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI);
         Check(openAiBack is not null && openAiBack.Reading.TotalAvailable == 0m &&
@@ -84,6 +86,16 @@ internal static class ApiCreditStorageTests
               googleBack.Reading.TotalAvailable == 130000.75m &&
               googleBack.Reading.SoonestExpiryUtc == googleExpiry,
             "Google KRW decimal cache round-trip");
+
+        // Legacy v1 cache rows written before GrantedAtUtc existed deserialize with GrantedAtUtc == null.
+        const string legacyCacheJson = """
+            {"version":1,"successfulAtUtc":"2035-04-15T00:00:00+00:00","reading":{"provider":1,"accountLabel":null,"currency":"USD","totalAvailable":12.50,"buckets":[{"kind":0,"currency":"USD","remainingAmount":12.50,"grantedAmount":20.00,"expiresAtUtc":"2035-06-01T00:00:00+00:00","name":null}],"soonestExpiryUtc":"2035-06-01T00:00:00+00:00"}}
+            """;
+        await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), legacyCacheJson);
+        var legacyBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI);
+        Check(legacyBack is not null && legacyBack.Reading.TotalAvailable == 12.50m &&
+              legacyBack.Reading.Buckets.Single().GrantedAtUtc is null,
+            "legacy v1 cache JSON without grantedAtUtc reads cleanly");
 
         // 3. Daily count persistence survives cache deletion (logout never resets daily count)
         var daily = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", 7);
@@ -148,6 +160,16 @@ internal static class ApiCreditStorageTests
                 SoonestExpiryUtc = new DateTimeOffset(2035, 5, 20, 9, 0, 0, TimeSpan.FromHours(9))
             }
         }, ApiCreditProvider.Claude, "reject non-UTC expiry offset");
+        ExpectInvalid(claudeCache with
+        {
+            Reading = claudeCache.Reading with
+            {
+                Buckets = [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 10m, 20m, claudeExpiry,
+                    GrantedAtUtc: new DateTimeOffset(2035, 4, 1, 9, 0, 0, TimeSpan.FromHours(9)))],
+                TotalAvailable = 10m,
+                SoonestExpiryUtc = claudeExpiry
+            }
+        }, ApiCreditProvider.Claude, "reject non-UTC grantedAt offset");
 
         // 6. Corrupt raw JSON and oversized rows in AppMetadata fail reads
         await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), "{not-valid-json");
