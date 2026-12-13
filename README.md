@@ -1,8 +1,8 @@
-# AI Burger Clock 2.20.0
+# AI Burger Clock 2.21.0
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.20.0(2026-12-13 KST)**에서 API 크레딧을 모바일 사이트로 보내는 옵션을 추가했습니다. 기본은 꺼짐입니다. [최신 변경·검사·배포](MAINTENANCE_2_20_0.md)
+**Windows 2.21.0(2026-12-13 KST)**에서 API 크레딧 사용률과 조회 시점의 기간 경과율을 한도 화면에 표시합니다. [최신 변경·검사·배포](MAINTENANCE_2_21_0.md)
 
 **Windows 2.19.0(2026-12-13 KST)**에서 Google AI API 크레딧을 추가했습니다. 트레이에서 결제 계정을 선택하면 한도 화면에서 Claude·OpenAI와 함께 확인할 수 있습니다. [2.19.0 변경·검사·배포](MAINTENANCE_2_19_0.md)
 
@@ -195,7 +195,9 @@ Provider는 여기서 **ChatGPT·Claude·Gemini 같은 서비스 구분**을 뜻
 
 공식 페이지는 Windows 기본 브라우저로 열립니다. 미리 정해 둔 공식 주소만 사용하며, 가져온 공지 속 임의의 링크를 실행하지 않습니다.
 
-**Claude·OpenAI·Google AI API 크레딧(Windows 2.20.0)**
+**Claude·OpenAI·Google AI API 크레딧(Windows 2.21.0)**
+
+막대의 채움은 사용률, 세로선은 마지막 조회 시점까지 지난 기간의 비율입니다. 이전 값이거나 기간을 계산할 수 없으면 세로선을 숨깁니다. 만료가 가까운 순서로 최대 3개까지 보여 줍니다. 나머지는 해당 행에 마우스를 올려 확인하세요. 만료 경고가 보이면 **지금 조회**로 갱신하세요.
 
 Claude는 메일의 로그인 링크를 눌러 브라우저에 나온 코드를 앱의 로그인 창에 붙여넣으세요. OpenAI는 패스키 등 평소 쓰는 방식으로 로그인하세요. OpenAI 조회는 기본으로 꺼져 있습니다.
 
@@ -428,6 +430,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_21_0.md](MAINTENANCE_2_21_0.md)는 API 크레딧 바와 송신 계약 v2, Windows 2.21.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_20_0.md](MAINTENANCE_2_20_0.md)는 API 크레딧 선택 송신과 Windows 2.20.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_19_0.md](MAINTENANCE_2_19_0.md)는 Google AI 결제 계정 선택, 크레딧 검사와 Windows 배포 결과를 설명합니다.
 - [MAINTENANCE_2_18_0.md](MAINTENANCE_2_18_0.md)는 OpenAI API 크레딧 추가와 제공사별 분리, 검사·배포 결과를 설명합니다.
