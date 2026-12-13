@@ -586,10 +586,169 @@ internal static class MacApiCreditSmoke
             panel.FitFor(usable);
             panel.Verify(snapshot, states, quotas);
         }
+
+        // Credit bars: single bar + pacing, merged same-name monthly credits, unnamed OpenAI separate bars, overflow cap.
+        var claudeSingle = new ApiCreditState(ApiCreditProvider.Claude, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.Claude, null, "USD", 60m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 60m, 100m, now.AddDays(30), "Synthetic grant", now.AddDays(-10))],
+                now.AddDays(30)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        var openAiTwo = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.OpenAI, null, "USD", 110m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 20m, 100m, now.AddDays(15), null, now.AddDays(-15)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 90m, 100m, now.AddDays(45), null, now.AddDays(-5))],
+                now.AddDays(15)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        var googleMerged = new ApiCreditState(ApiCreditProvider.GoogleAi, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.GoogleAi, null, "KRW", 225000m,
+                [new(ApiCreditBucketKind.CloudCredit, "KRW", 50000m, 100000m, now.AddDays(20), "Synthetic monthly credit", now.AddDays(-20)),
+                 new(ApiCreditBucketKind.CloudCredit, "KRW", 150000m, 200000m, now.AddDays(30), "Synthetic monthly credit", now.AddDays(-10)),
+                 new(ApiCreditBucketKind.CloudCredit, "KRW", 25000m, 100000m, now.AddDays(10), "Synthetic monthly credit", now.AddDays(-30))],
+                now.AddDays(10)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+
+        ApiCreditSectionText barSection = ApiCreditPanelModel.Section([claudeSingle, openAiTwo, googleMerged], now)!;
+        Show(barSection);
+        panel.FitFor(1200);
+        panel.Verify(snapshot, states, quotas);
+
+        var claudeBars = panel.CreditBars(ApiCreditProvider.Claude);
+        Check(claudeBars.Count == 1 &&
+              Math.Abs(claudeBars[0].Fraction - 0.40) < 1e-6 &&
+              claudeBars[0].ElapsedPercent is { } claudeElapsed && Math.Abs(claudeElapsed - 25.0) < 1e-6 &&
+              claudeBars[0].BarWidth > 0 && claudeBars[0].MarkerWidth == 1 &&
+              claudeBars[0].MarkerLeft >= 0 && claudeBars[0].MarkerLeft + claudeBars[0].MarkerWidth <= claudeBars[0].BarWidth + 0.01 &&
+              claudeBars[0].ElapsedWidth > 0 && claudeBars[0].FilledWidth > 0 &&
+              claudeBars[0].FillColor.Equals(MacControls.QuotaBarColor(QuotaProvider.Claude)) &&
+              claudeBars[0].Split && claudeBars[0].ValueFits && claudeBars[0].RowHiddenFromAccessibility && !claudeBars[0].Interactive &&
+              claudeBars[0].SpokenLabel == barSection.Rows[0].Bars[0].ReadingText &&
+              claudeBars[0].Help == barSection.Rows[0].Detail,
+            "single Claude credit bar (used%, pacing marker, color or VoiceOver) is wrong.");
+
+        var openAiBars = panel.CreditBars(ApiCreditProvider.OpenAI);
+        Check(openAiBars.Count == 2 &&
+              openAiBars[0].VisibleName == "프로모션 1" && openAiBars[1].VisibleName == "프로모션 2" &&
+              Math.Abs(openAiBars[0].Fraction - 0.80) < 1e-6 && Math.Abs(openAiBars[1].Fraction - 0.10) < 1e-6 &&
+              openAiBars.All(bar => bar.FillColor.Equals(MacControls.QuotaBarColor(QuotaProvider.Codex)) && bar.RowHiddenFromAccessibility && !bar.Interactive),
+            "unnamed OpenAI credit buckets did not render as two separate Codex-colored bars.");
+
+        var googleBars = panel.CreditBars(ApiCreditProvider.GoogleAi);
+        Check(googleBars.Count == 1 &&
+              googleBars[0].FullText.StartsWith("Synthetic monthly credit  ", StringComparison.Ordinal) &&
+              googleBars[0].ValueFits && googleBars[0].VisibleName.Length > 0 &&
+              googleBars[0].VisibleValue.Contains("(3건)", StringComparison.Ordinal) &&
+              Math.Abs(googleBars[0].Fraction - 0.4375) < 1e-6 &&
+              googleBars[0].ElapsedPercent is { } googleElapsed && Math.Abs(googleElapsed - 43.75) < 1e-6 &&
+              googleBars[0].MarkerWidth == 1 &&
+              googleBars[0].FillColor.Equals(MacControls.QuotaBarColor(QuotaProvider.Gemini)) &&
+              panel.CreditOverflowText(ApiCreditProvider.GoogleAi) is null,
+            "merged Google AI monthly credits did not render as one (3건) bar with weighted elapsed pacing.");
+
+        // Overflow cap (4 -> 3 bars + "외 1건 · 자세히 보기") and middle-ellipsis for a long bar label, then shrink 4 -> 3.
+        // FitFor(1200) is already active, so subsequent Show(...) calls verify automatic FitContent() height shrinkage.
+        var claudeFour = new ApiCreditState(ApiCreditProvider.Claude, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.Claude, null, "USD", 20m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(10), "Very Long Synthetic Promotional Credit Name For Middle Ellipsis Check", now.AddDays(-10)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(20), "Synthetic Grant B", now.AddDays(-5)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(30), "Synthetic Grant C", now.AddDays(-5)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(40), "Synthetic Grant D", now.AddDays(-5))],
+                now.AddDays(10)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        Show(ApiCreditPanelModel.Section([claudeFour], now));
+        CGSize withOverflow = panel.Verify(snapshot, states, quotas).Size;
+        string keyWithOverflow = panel.CreditLayoutKey;
+        var cappedBars = panel.CreditBars(ApiCreditProvider.Claude);
+        Check(cappedBars.Count == 3 &&
+              cappedBars[0].VisibleName.Contains('…') && cappedBars[0].ValueFits &&
+              panel.CreditOverflowText(ApiCreditProvider.Claude) == "외 1건 · 자세히 보기" &&
+              keyWithOverflow.EndsWith("/3/1", StringComparison.Ordinal),
+            "four buckets did not cap at 3 bars with overflow notice and middle ellipsis.");
+
+        var claudeThree = new ApiCreditState(ApiCreditProvider.Claude, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.Claude, null, "USD", 15m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(10), "Synthetic Grant A", now.AddDays(-10)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(20), "Synthetic Grant B", now.AddDays(-5)),
+                 new(ApiCreditBucketKind.Promotional, "USD", 5m, 10m, now.AddDays(30), "Synthetic Grant C", now.AddDays(-5))],
+                now.AddDays(10)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        Show(ApiCreditPanelModel.Section([claudeThree], now));
+        CGSize withoutOverflow = panel.Verify(snapshot, states, quotas).Size;
+        Check(panel.CreditOverflowText(ApiCreditProvider.Claude) is null &&
+              panel.CreditLayoutKey != keyWithOverflow &&
+              panel.CreditLayoutKey.EndsWith("/3/0", StringComparison.Ordinal) &&
+              withoutOverflow.Height < withOverflow.Height,
+            "removing overflow notice did not rebuild credit section or shrink popover height.");
+
+        // Shrinking buckets 2 -> 1 -> 0 changes LayoutKey and automatically shrinks popover height with no blank gap.
+        Show(ApiCreditPanelModel.Section([openAiTwo], now));
+        CGSize height2 = panel.Verify(snapshot, states, quotas).Size;
+        string key2 = panel.CreditLayoutKey;
+
+        var openAiOne = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.OpenAI, null, "USD", 20m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 20m, 100m, now.AddDays(15), null, now.AddDays(-15))],
+                now.AddDays(15)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        Show(ApiCreditPanelModel.Section([openAiOne], now));
+        CGSize height1 = panel.Verify(snapshot, states, quotas).Size;
+        string key1 = panel.CreditLayoutKey;
+
+        var openAiZeroBars = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.OpenAI, null, "USD", 20m,
+                [new(ApiCreditBucketKind.Purchased, "USD", 20m, null, null)],
+                null),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        Show(ApiCreditPanelModel.Section([openAiZeroBars], now));
+        CGSize height0 = panel.Verify(snapshot, states, quotas).Size;
+        string key0 = panel.CreditLayoutKey;
+        Check(key2 != key1 && key1 != key0 &&
+              panel.CreditBars(ApiCreditProvider.OpenAI).Count == 0 &&
+              height2.Height > height1.Height && height1.Height > height0.Height,
+            $"shrinking credit bars 2 -> 1 -> 0 did not relayout cleanly ({height2.Height} -> {height1.Height} -> {height0.Height}).");
+
+        // Expired, LoginRequired, and Previous (Muted, pacing hidden) bar states.
+        var claudeExpired = new ApiCreditState(ApiCreditProvider.Claude, ApiCreditSourceMode.Active,
+            new(ApiCreditProvider.Claude, null, "USD", 10m,
+                [new(ApiCreditBucketKind.Promotional, "USD", 10m, 20m, now.AddMinutes(-1), "Synthetic grant", now.AddDays(-10))],
+                now.AddMinutes(-1)),
+            CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
+        var openAiLoginReq = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
+            CheckedAtUtc: now, Failure: new(ApiCreditFailureKind.LoginRequired, "remote.loginRequired"));
+        var googlePrevious = googleMerged with { IsPrevious = true };
+        Show(ApiCreditPanelModel.Section([claudeExpired, openAiLoginReq, googlePrevious], now));
+        panel.FitFor(1200);
+        panel.Verify(snapshot, states, quotas);
+        var mutedGoogleBars = panel.CreditBars(ApiCreditProvider.GoogleAi);
+        Check(panel.CreditBars(ApiCreditProvider.Claude).Count == 0 &&
+              panel.CreditBoxes[0].Value.Contains(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal) &&
+              panel.CreditBars(ApiCreditProvider.OpenAI).Count == 0 &&
+              panel.CreditBoxes[1].Value.StartsWith(ApiCreditPanelModel.LoginRequiredValue, StringComparison.Ordinal) &&
+              mutedGoogleBars.Count == 1 &&
+              mutedGoogleBars[0].FillColor.Equals(MacControls.QuotaBarPreviousColor(QuotaProvider.Gemini)) &&
+              mutedGoogleBars[0].ElapsedPercent is null && mutedGoogleBars[0].ElapsedWidth == 0 && mutedGoogleBars[0].MarkerWidth == 0 &&
+              mutedGoogleBars[0].VisibleValue.Contains("(이전)", StringComparison.Ordinal),
+            "expired, login-required, or previous (muted/no-pacing) credit bar state is wrong.");
+
+        // All three providers with bars (including overflow) on short screens (776, 616) fit/scroll with full detail tips.
+        ApiCreditSectionText allWithBars = ApiCreditPanelModel.Section([claudeFour, openAiTwo, googleMerged], now)!;
+        Show(allWithBars);
+        foreach (nfloat usable in new nfloat[] { 776, 616 })
+        {
+            panel.FitFor(usable);
+            panel.Verify(snapshot, states, quotas);
+            var audit = panel.ScrollAudit();
+            Check(audit.Unreachable is null, $"three credit boxes with bars: '{audit.Unreachable}' was unreachable on a {usable}pt screen.");
+        }
+        foreach (var box in panel.CreditBoxes)
+        {
+            MacDetailTip.Metrics tip = MacDetailTip.Measure(box.Detail);
+            Check(tip.PlacedCharacters == tip.Characters, "a credit bar detail tip was cut off.");
+        }
+
         Show(null);
         CGSize after = panel.FitFor(900);
         Check(panel.CreditBoxes.Count == 0 && after == before, "switching the sources off did not restore the popover.");
         panel.Verify(snapshot, states, quotas);
-        return "credit section apart from the quota boxes (one box per provider, read-only, shared text, hover, short screens, removed when off)";
+        return "credit section apart from the quota boxes (one box per provider, balance bars + pacing/merged/overflow/muted/relayout shrink, read-only, shared text, hover, short screens, removed when off)";
     }
 }
