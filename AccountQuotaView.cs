@@ -27,7 +27,8 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
     private bool filteringDetailInput;
     private string layoutKey = "";
     private bool sizingBoxes;
-    private readonly List<Label> creditRows = new();
+    private sealed record CreditControls(Label Summary, List<(Label, QuotaBalanceBar)> Lines, Label? Overflow);
+    private readonly List<CreditControls> creditRows = new();
     private readonly ToolTip creditTip = new() { AutoPopDelay = 20000 };
 
     public AccountQuotaView() : this(() => Cursor.Position) { }
@@ -357,19 +358,40 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
             if (credits is not null)
             {
                 var box = new Panel { Name = "ApiCreditBox", Location = new Point(0, Scale(y)),
-                    Size = new Size(ClientSize.Width, Scale(30 + 20 * credits.Rows.Count)), BackColor = Color.White };
+                    Width = ClientSize.Width, BackColor = Color.White, Margin = Padding.Empty };
                 Controls.Add(box);
-                var title = new Label { Text = credits.Heading, Font = headingFont, Location = new Point(Scale(8), Scale(4)),
-                    Size = new Size(box.Width - Scale(16), Scale(20)) };
-                box.Controls.Add(title);
-                for (int index = 0; index < credits.Rows.Count; index++)
+                AddRow(box, 4, headingFont).Text = credits.Heading;
+                int top = 25;
+                foreach (var credit in credits.Rows)
                 {
-                    var label = new Label { Font = rowFont, Location = new Point(Scale(8), Scale(25 + 20 * index)),
-                        Size = title.Size, AutoEllipsis = true, UseMnemonic = false };
-                    creditRows.Add(label);
-                    box.Controls.Add(label);
+                    var summary = AddRow(box, top, rowFont);
+                    summary.UseMnemonic = false;
+                    top += 20;
+                    var lines = new List<(Label, QuotaBalanceBar)>();
+                    foreach (var item in credit.Bars)
+                    {
+                        var label = AddRow(box, top, metaFont, quotaRow: true);
+                        top += 20;
+                        var bar = new QuotaBalanceBar
+                        {
+                            Name = credit.Provider + "-" + item.BarId + "CreditBar",
+                            Location = new Point(Scale(8), Scale(top)),
+                            Size = new Size(box.Width - Scale(16), Scale(6))
+                        };
+                        box.Controls.Add(bar);
+                        lines.Add((label, bar));
+                        top += 14;
+                    }
+                    Label? overflow = null;
+                    if (credit.OverflowBarCount > 0)
+                    {
+                        overflow = AddRow(box, top, metaFont);
+                        top += 20;
+                    }
+                    creditRows.Add(new(summary, lines, overflow));
                 }
-                y += 36 + 20 * credits.Rows.Count;
+                box.Height = Scale(top + 5);
+                y += top + 11;
             }
             AutoScrollMinSize = new Size(0, Scale(Math.Max(0, y - 6)));
             ResumeLayout();
@@ -378,10 +400,32 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         for (int i = 0; credits is not null && i < credits.Rows.Count; i++)
         {
             var credit = credits.Rows[i];
-            var label = creditRows[i];
-            string detail = credit.Detail;
-            ApplyLine(label, new QuotaLine(credit.Text, credit.Tone, detail));
-            if (creditTip.GetToolTip(label) != detail) creditTip.SetToolTip(label, detail);
+            var row = creditRows[i];
+            ApplyLine(row.Summary, new QuotaLine(credit.Text, credit.Tone, credit.Detail));
+            SetCreditTip(row.Summary, credit.Detail);
+            for (int j = 0; j < credit.Bars.Count; j++)
+            {
+                var item = credit.Bars[j];
+                var (label, bar) = row.Lines[j];
+                ApplyLine(label, new QuotaLine(item.Text, item.Tone, credit.Detail,
+                    NameText: item.LabelText, ValueText: item.ValueText, ReadingText: item.ReadingText));
+                var palette = credit.Provider switch
+                {
+                    ApiCreditProvider.Claude => QuotaProvider.Claude,
+                    ApiCreditProvider.OpenAI => QuotaProvider.Codex,
+                    ApiCreditProvider.GoogleAi => QuotaProvider.Gemini,
+                    _ => throw new ArgumentOutOfRangeException(nameof(credits))
+                };
+                bar.UpdateBalance(palette, item.UsedPercent, item.Tone, item.ReadingText, credit.Detail, item.ElapsedPercent);
+                SetCreditTip(label, credit.Detail);
+                SetCreditTip(bar, credit.Detail);
+            }
+            if (row.Overflow is { } overflow)
+            {
+                ApplyLine(overflow, new QuotaLine(ApiCreditPanelModel.FormatOverflowText(credit.OverflowBarCount),
+                    PanelTone.Muted, credit.Detail));
+                SetCreditTip(overflow, credit.Detail);
+            }
         }
         foreach (var section in sections)
         {
@@ -450,6 +494,11 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         finally { sizingBoxes = false; }
     }
 
+    private void SetCreditTip(Control control, string detail)
+    {
+        if (creditTip.GetToolTip(control) != detail) creditTip.SetToolTip(control, detail);
+    }
+
     private Label AddRow(Panel box, int y, Font font, bool quotaRow = false)
     {
         Label label = quotaRow ? new RowLabel() : new Label();
@@ -459,7 +508,7 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         label.AutoEllipsis = !quotaRow;
         label.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         box.Controls.Add(label);
-        BindDetail(label, detailOwners[box]);
+        if (detailOwners.TryGetValue(box, out var owner)) BindDetail(label, owner);
         return label;
     }
 
