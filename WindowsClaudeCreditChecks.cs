@@ -227,7 +227,79 @@ internal static class WindowsApiCreditChecks
             Check(Directory.GetFiles(dir, "settings.json*").Length == 1, "atomic save leaves no temporary files");
         }
         finally { Directory.Delete(dir, true); }
+        // Exercise the native controls without opening a window or starting the tray application.
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try { CheckCreditBars(Check); }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null) throw new InvalidOperationException("Credit bars", error);
         return count;
+    }
+
+    private static void CheckCreditBars(Action<bool, string> check)
+    {
+        var now = new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero);
+        using var view = new AccountQuotaView { Size = new Size(342, 214) };
+        var first = new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 5, 10,
+            now.AddDays(3), new string('A', 100), now.AddDays(-1));
+        var second = first with { Name = null };
+        ApiCreditState State(ApiCreditProvider provider, params ApiCreditBucket[] buckets) =>
+            new(provider, ApiCreditSourceMode.Active, new(provider, null, "USD",
+                buckets.Sum(b => b.RemainingAmount), buckets, buckets.Min(b => b.ExpiresAtUtc)), now, now);
+        Control Render(params ApiCreditState[] states)
+        {
+            view.UpdateQuotas([], now, credits: ApiCreditPanelModel.Section(states, now));
+            var box = view.Controls["ApiCreditBox"]!;
+            int bottom = 0;
+            foreach (Control child in box.Controls)
+            {
+                check(child.Top >= bottom && child.Bottom <= box.Height && child.Right <= box.ClientSize.Width,
+                    "credit controls fit without overlap");
+                bottom = child.Bottom;
+            }
+            return box;
+        }
+
+        const ApiCreditProvider google = ApiCreditProvider.GoogleAi;
+        var two = State(google, first, first with { GrantedAmount = 30, RemainingAmount = 15,
+            GrantedAtUtc = now.AddDays(-3) }, second);
+        var box = Render(two);
+        int height = box.Height, scroll = view.AutoScrollMinSize.Height;
+        var bars = box.Controls.OfType<QuotaBalanceBar>().ToArray();
+        check(bars.Length == 2 && bars[0].UsedPercent == 50 && bars[0].ElapsedPercent == 43.75 &&
+            bars[0].FillColor == QuotaBalanceBar.ProviderColor(QuotaProvider.Gemini), "grouped Google credit pacing");
+        var label = box.Controls.OfType<AccountQuotaView.RowLabel>().First();
+        using var image = new Bitmap(label.Width, label.Height);
+        using var graphics = Graphics.FromImage(image);
+        label.DrawRow(graphics, label.DeviceDpi);
+        check(label.ValueText!.Contains("(2건)") && label.VisibleName.Length < first.Name!.Length &&
+            label.NameBounds.Right <= label.ValueBounds.Left, "credit name yields to grouped amount");
+        box = Render(two with { IsPrevious = true });
+        check(box.Controls.OfType<QuotaBalanceBar>().All(b => b.FillColor == Color.Gray && b.ElapsedPercent is null),
+            "previous credit bars have no marker");
+        box = Render(State(google, second));
+        check(box.Controls.OfType<QuotaBalanceBar>().Single().ElapsedPercent == 25 &&
+            box.Height < height && view.AutoScrollMinSize.Height < scroll, "two credit bars shrink to one");
+        height = box.Height;
+        scroll = view.AutoScrollMinSize.Height;
+        box = Render(State(google, second with { ExpiresAtUtc = now.AddMinutes(-1) }));
+        check(!box.Controls.OfType<QuotaBalanceBar>().Any() && box.Height < height &&
+            view.AutoScrollMinSize.Height < scroll && box.Controls.OfType<Label>().Last().Text.Contains(
+                ApiCreditPanelModel.ExpiredItemValue), "expired credits shrink to summary only");
+        box = Render(two);
+        check(box.Height > height && view.AutoScrollMinSize.Height > scroll, "credit bars grow again");
+        box = Render(State(ApiCreditProvider.Claude, second, second, second, second),
+            State(ApiCreditProvider.OpenAI, second));
+        bars = box.Controls.OfType<QuotaBalanceBar>().ToArray();
+        check(bars.Length == 4 && bars[0].FillColor == QuotaBalanceBar.ProviderColor(QuotaProvider.Claude) &&
+            bars[3].FillColor == QuotaBalanceBar.ProviderColor(QuotaProvider.Codex) &&
+            box.Controls.OfType<Label>().Any(l => l.Text == ApiCreditPanelModel.FormatOverflowText(1)),
+            "four grants show three bars plus overflow before next provider");
     }
 
     internal static async Task CheckUiAsync(Control dispatcher, UsageStore store, Action<bool, string> check)
