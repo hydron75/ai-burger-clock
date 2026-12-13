@@ -939,7 +939,7 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 | 도구 | .NET SDK 10.0.405, Xcode 27.2(27B52) |
 | 사전 임시 worktree 검증 | PR #304(`b0a05a4`) · PR #307(`f894782`) · PR #308(`9fa762c`) · PR #309(`665da71`) 각각 `check_repo_invariants.py` PASS, `bash Mac/build.sh` 경고·오류 0(`Shared.Tests` 292,673 PASS), `--smoke-test` 종료 코드 0, `lsregister -u` 후 등록 수 1 |
 | 운영 빌드·실행 | `bash Mac/build.sh --quit-running` 뒤 `env -i /usr/bin/open` 실행 |
-| 번들 | `CFBundleShortVersionString` **0.18.0**, `CFBundleVersion` **52** |
+| 번들 | `CFBundleShortVersionString` **0.18.0**, `CFBundleVersion` **52**, 실행 후 `codesign --verify --deep --strict` 통과(종료 코드 0) |
 | SHA-256 실행 파일 | `9461081563bba94650cfed41cebe9b49b155cfdb93ef69ce01d130e52dcfb5f9` |
 | SHA-256 앱 DLL | `050ee21c6659aad49b3d4abc6c2927c6a86d7024d218f52e82ceee58a5c1ea98` (`Contents/MonoBundle/AI Burger Clock.dll`) |
 | 프로세스 / LaunchServices | 실행 프로세스 **1개**, LaunchServices 등록 수 **1** |
