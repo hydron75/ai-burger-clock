@@ -225,7 +225,7 @@ internal static class MacOpenAiRemoteSmoke
                   http.LastUri == new Uri(SyntheticSiteOrigin + "/api/api-credits") &&
                   http.LastAuthHeader == "Bearer " + SyntheticToken &&
                   emptyRow.ValueText == ApiCreditPanelModel.WaitingValue &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteEmptyNoticeText, false, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteEmptyNoticeText, false, true)],
                 "204 Empty before cache did not send expected request or show waiting state.");
             notes.Clear();
 
@@ -276,7 +276,7 @@ internal static class MacOpenAiRemoteSmoke
             await second.RefreshTask;
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   MacApiCredits.Section([second], clock)!.Rows.Single().ValueText.Contains("(이전)", StringComparison.Ordinal) &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteEmptyNoticeText, false, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteEmptyNoticeText, false, true)],
                 "404 Empty dropped cache or missed notice.");
             notes.Clear();
 
@@ -286,7 +286,8 @@ internal static class MacOpenAiRemoteSmoke
             second.Refresh();
             await second.RefreshTask;
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteNoneNoticeText, false, true)],
+                  notes is [(var noneNote, false, true)] &&
+                  noneNote == ApiCreditRemotePolicy.RemoteNoneNoticeText(ApiCreditProvider.OpenAI),
                 "remote None dropped cache or missed notice.");
             notes.Clear();
 
@@ -296,7 +297,8 @@ internal static class MacOpenAiRemoteSmoke
             second.Refresh();
             await second.RefreshTask;
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteOffNoticeText, false, true)],
+                  notes is [(var offNote, false, true)] &&
+                  offNote == ApiCreditRemotePolicy.RemoteOffNoticeText(ApiCreditProvider.OpenAI),
                 "remote Off dropped cache or missed notice.");
             notes.Clear();
 
@@ -314,7 +316,8 @@ internal static class MacOpenAiRemoteSmoke
                       second.State.Failure?.Rule == "remote.unauthorized" &&
                       unauthRow.ValueText.Contains("(이전)", StringComparison.Ordinal) &&
                       !unauthRow.Detail.Contains("secret-body-must-not-appear", StringComparison.Ordinal) &&
-                      notes is [(MacOpenAiRemoteCredits.RemoteUnauthorizedNoticeText, true, true)],
+                      notes is [(var unauthNote, true, true)] &&
+                      unauthNote == ApiCreditRemotePolicy.RemoteUnauthorizedNoticeText(ApiCreditProvider.OpenAI),
                     $"HTTP {(int)code} did not report Unauthorized safely while keeping cache.");
                 notes.Clear();
             }
@@ -325,7 +328,8 @@ internal static class MacOpenAiRemoteSmoke
             await second.RefreshTask;
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   second.State.Failure?.Rule == "remote.server" &&
-                  notes is [(_, true, true)],
+                  notes is [(var serverNote, true, true)] &&
+                  serverNote == ApiCreditRemotePolicy.RemoteServerNoticeText(ApiCreditProvider.OpenAI),
                 "HTTP 503 did not preserve cache or report remote.server.");
             notes.Clear();
 
@@ -335,7 +339,7 @@ internal static class MacOpenAiRemoteSmoke
             await second.RefreshTask;
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   second.State.Failure?.Rule == "remote.network" &&
-                  notes is [(_, true, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteNetworkNoticeText, true, true)],
                 "network failure did not preserve cache or report remote.network.");
             notes.Clear();
 
@@ -348,7 +352,7 @@ internal static class MacOpenAiRemoteSmoke
             Check(http.Requests == requestsBeforeCredentialChecks &&
                   await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   second.State.Failure?.Rule == "remote.credential" &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteKeychainReadFailedNoticeText, true, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteCredentialReadFailedNoticeText, true, true)],
                 "Keychain read failure did not report remote.credential or made an HTTP call.");
             notes.Clear();
             secrets.ReadFails = false;
@@ -359,7 +363,7 @@ internal static class MacOpenAiRemoteSmoke
             Check(http.Requests == requestsBeforeCredentialChecks &&
                   await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   second.State.Failure?.Rule == "remote.credential" &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteMissingTokenNoticeText, true, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteMissingCredentialNoticeText, true, true)],
                 "missing Keychain token was blocked by cooldown or did not report remote.credential.");
             notes.Clear();
             secrets.Values[account] = SyntheticToken;
@@ -374,7 +378,7 @@ internal static class MacOpenAiRemoteSmoke
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   second.State.Failure?.Kind == ApiCreditFailureKind.FormatChanged &&
                   second.State.Failure?.Rule == "remote.invalidPayload" &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteInvalidPayloadNoticeText, true, true)],
+                  notes is [(ApiCreditRemotePolicy.RemoteInvalidPayloadNoticeText, true, true)],
                 "invalid payload did not report FormatChanged while keeping cache.");
             notes.Clear();
 
@@ -417,7 +421,8 @@ internal static class MacOpenAiRemoteSmoke
                   loginReqRow.Tone == PanelTone.Danger &&
                   loginReqRow.ValueText.StartsWith(ApiCreditPanelModel.LoginRequiredValue, StringComparison.Ordinal) &&
                   !loginReqRow.ValueText.Contains("$", StringComparison.Ordinal) &&
-                  notes is [(MacOpenAiRemoteCredits.RemoteLoginRequiredNoticeText, true, true)],
+                  notes is [(var loginReqNote, true, true)] &&
+                  loginReqNote == ApiCreditRemotePolicy.RemoteLoginRequiredNoticeText(ApiCreditProvider.OpenAI),
                 "LoginRequired did not delete OpenAI cache or display Danger login-required state.");
             notes.Clear();
 
@@ -528,6 +533,168 @@ internal static class MacOpenAiRemoteSmoke
         }
         finally { Directory.Delete(directory, recursive: true); }
 
-        return "OpenAI remote credit (menu, Keychain/settings isolation, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open)";
+        await VerifyOriginTokenPairingAsync();
+        await VerifyRefreshBeforeRestoreAsync();
+
+        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open)";
+    }
+
+    // Verifies that replacing origin/token never pairs a new token with the old origin when settings persistence fails.
+    private static async Task VerifyOriginTokenPairingAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-pairing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string account = MacOpenAiRemoteCredits.KeychainAccount(directory);
+            string settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            var secrets = new FakeSecretStore();
+            var prompt = new FakeSetupPrompt();
+            var notes = new List<(string Text, bool Error, bool Open)>();
+            var http = new HttpRecorder();
+            DateTimeOffset clock = new(2035, 5, 2, 3, 0, 0, TimeSpan.Zero);
+
+            bool failPreSave = false;
+            bool failFinalSave = false;
+            void SaveHook(string path, MacOpenAiRemoteSettings value)
+            {
+                if (failPreSave && !value.Enabled) throw new IOException("synthetic pre-save failure");
+                if (failFinalSave && value.Enabled) throw new IOException("synthetic final-save failure");
+                MacOpenAiRemoteSettings.Save(path, value);
+            }
+
+            var controller = new MacOpenAiRemoteCredits(
+                store, secrets, prompt,
+                (text, error, open) => notes.Add((text, error, open)),
+                () => { },
+                new FakeHttpHandler(http, (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))),
+                () => clock,
+                saveSettings: SaveHook);
+            controller.Start();
+
+            // Initial setup fails at final save (no prior token): newly written token is rolled back and controller stays OFF.
+            failFinalSave = true;
+            prompt.Answer = () => new(SyntheticSiteOrigin, SyntheticToken);
+            controller.Configure();
+            await controller.Action;
+            Check(!secrets.Values.ContainsKey(account) &&
+                  controller.State.Mode == ApiCreditSourceMode.Off &&
+                  !controller.Settings.Enabled &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "failed initial final save left orphan Keychain token or activated source.");
+            notes.Clear();
+            failFinalSave = false;
+
+            // Normal initial setup succeeds.
+            controller.Configure();
+            await controller.Action;
+            await controller.RestoreTask;
+            Check(controller.State.Mode == ApiCreditSourceMode.Active &&
+                  controller.Settings == new MacOpenAiRemoteSettings(true, SyntheticSiteOrigin, false) &&
+                  secrets.Values[account] == SyntheticToken,
+                "initial setup did not succeed.");
+            notes.Clear();
+
+            // Pre-save (Enabled: false) fails when changing origin+token: Keychain is NOT touched, old pair stays intact.
+            int writesBeforePreSaveFail = secrets.Writes;
+            failPreSave = true;
+            prompt.Answer = () => new(SyntheticOtherOrigin, SyntheticToken2);
+            controller.Configure();
+            await controller.Action;
+            Check(secrets.Writes == writesBeforePreSaveFail &&
+                  secrets.Values[account] == SyntheticToken &&
+                  controller.State.Mode == ApiCreditSourceMode.Active &&
+                  controller.Settings == new MacOpenAiRemoteSettings(true, SyntheticSiteOrigin, false) &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "pre-save failure touched Keychain or altered active origin-token pair.");
+            notes.Clear();
+            failPreSave = false;
+
+            // Pre-save succeeds, Keychain writes new token, then final save fails: source stays OFF on disk/memory and Keychain rolls back.
+            failFinalSave = true;
+            prompt.Answer = () => new(SyntheticOtherOrigin, SyntheticToken2);
+            controller.Configure();
+            await controller.Action;
+            Check(controller.State.Mode == ApiCreditSourceMode.Off &&
+                  MacApiCredits.Section([controller], clock) is null &&
+                  !MacOpenAiRemoteSettings.Load(settingsPath).Enabled &&
+                  secrets.Values[account] == SyntheticToken &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "final save failure left source active or paired new token with old origin.");
+            notes.Clear();
+
+            // Refresh while OFF makes zero HTTP calls (never sends any token).
+            controller.Refresh();
+            Check(http.Requests == 0, "refresh after failed reconfigure made an HTTP call.");
+
+            await controller.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Verifies that when manual Refresh acquires gate before startup RestoreAsync, SQLite cache is restored first
+    // so Empty (204) and network errors preserve the previous cached balance.
+    private static async Task VerifyRefreshBeforeRestoreAsync()
+    {
+        foreach (bool networkError in new[] { false, true })
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "openai-remote-race-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string account = MacOpenAiRemoteCredits.KeychainAccount(directory);
+                string settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+                var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+                await store.InitializeAsync();
+
+                DateTimeOffset clock = new(2035, 5, 3, 3, 0, 0, TimeSpan.Zero);
+                DateTimeOffset windowsCheckedAt = clock.AddMinutes(-12);
+                var seededReading = OkOpenAiState(21.50m, windowsCheckedAt, clock.AddDays(7)).Reading!;
+                await store.WriteApiCreditCacheAsync(new(UsageStore.ApiCreditCacheVersion, windowsCheckedAt, seededReading));
+                MacOpenAiRemoteSettings.Save(settingsPath, new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false));
+
+                var secrets = new FakeSecretStore();
+                secrets.Values[account] = SyntheticToken;
+                var prompt = new FakeSetupPrompt();
+                var http = new HttpRecorder();
+                var releaseRestore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond = networkError
+                    ? (_, _) => Task.FromException<HttpResponseMessage>(new HttpRequestException("synthetic network down"))
+                    : (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+
+                var controller = new MacOpenAiRemoteCredits(
+                    store, secrets, prompt,
+                    (_, _, _) => { },
+                    () => { },
+                    new FakeHttpHandler(http, respond),
+                    () => clock,
+                    beforeBackgroundRestore: () => releaseRestore.Task);
+
+                controller.Start();
+                // Refresh wins the race to gate while RestoreAsync is still paused on releaseRestore.
+                controller.Refresh();
+                await controller.RefreshTask;
+
+                ApiCreditRowText rowBeforeRestore = MacApiCredits.Section([controller], clock)!.Rows.Single();
+                Check(http.Requests == 1 &&
+                      rowBeforeRestore.ValueText.Contains("$21.50 (이전)", StringComparison.Ordinal) &&
+                      rowBeforeRestore.ValueText.Contains(ApiCreditPanelModel.FormatCheckedStamp(windowsCheckedAt), StringComparison.Ordinal) &&
+                      await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null,
+                    $"manual refresh before RestoreAsync lost cached balance on {(networkError ? "network error" : "204 Empty")}.");
+
+                // Releasing RestoreAsync afterward must be a no-op and preserve the state.
+                releaseRestore.TrySetResult();
+                await controller.RestoreTask;
+                ApiCreditRowText rowAfterRestore = MacApiCredits.Section([controller], clock)!.Rows.Single();
+                Check(rowAfterRestore.ValueText.Contains("$21.50 (이전)", StringComparison.Ordinal),
+                    "late RestoreAsync altered already-restored state.");
+
+                await controller.StopAsync();
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        }
     }
 }
