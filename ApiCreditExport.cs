@@ -510,13 +510,17 @@ internal sealed class ApiCreditRemoteClient : IDisposable
     private readonly HttpClient http;
     private readonly TimeSpan timeout;
 
-    internal static HttpClientHandler CreateHandler() => new()
+    internal static HttpClientHandler CreateHandler() => CreateHandler(OperatingSystem.IsWindows());
+
+    internal static HttpClientHandler CreateHandler(bool checkCertificateRevocationList) => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
         UseDefaultCredentials = false,
-        CheckCertificateRevocationList = true
-        // Preserve OS/default certificate and TLS validation. Never install a bypass callback.
+        // Keep Windows explicit online CRL check; on macOS/Linux rely on OS default TLS trust validation
+        // because forced X509RevocationMode.Online fails with AuthenticationException on modern certs.
+        // Never install a ServerCertificateCustomValidationCallback bypass.
+        CheckCertificateRevocationList = checkCertificateRevocationList
     };
 
     internal ApiCreditRemoteClient(HttpMessageHandler? handler = null, TimeSpan? requestTimeout = null)

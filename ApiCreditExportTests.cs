@@ -318,6 +318,26 @@ internal static class ApiCreditExportTests
             Check(guardHandler.RequestCount == 0, "invalid endpoint/token sends 0 HTTP requests");
         }
 
+        // Default handler preserves OS TLS validation (no bypass callback) and restricts online CRL forcing to Windows.
+        using (var defaultHandler = ApiCreditRemoteClient.CreateHandler())
+        {
+            Check(!defaultHandler.AllowAutoRedirect &&
+                  !defaultHandler.UseCookies &&
+                  !defaultHandler.UseDefaultCredentials &&
+                  defaultHandler.ServerCertificateCustomValidationCallback is null &&
+                  defaultHandler.CheckCertificateRevocationList == OperatingSystem.IsWindows(),
+                "CreateHandler enforces strict defaults and Windows-only forced CRL");
+        }
+        using (var macStyleHandler = ApiCreditRemoteClient.CreateHandler(checkCertificateRevocationList: false))
+        using (var winStyleHandler = ApiCreditRemoteClient.CreateHandler(checkCertificateRevocationList: true))
+        {
+            Check(macStyleHandler.ServerCertificateCustomValidationCallback is null &&
+                  !macStyleHandler.CheckCertificateRevocationList &&
+                  winStyleHandler.ServerCertificateCustomValidationCallback is null &&
+                  winStyleHandler.CheckCertificateRevocationList,
+                "CreateHandler overload honors explicit CRL flag without TLS bypass");
+        }
+
         // 7. Privacy-preserving ToString() checks.
         var parsedNormal = ApiCreditExportContract.ParseEnvelope(serializedNormal);
         var openAiSnap = ApiCreditExportContract.ToProviderSnapshot(parsedNormal, ApiCreditProvider.OpenAI);
