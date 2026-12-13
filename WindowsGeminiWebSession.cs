@@ -43,9 +43,6 @@ internal sealed class WindowsGeminiWebSession(Control dispatcher, string dataDir
             try
             {
                 var core = controller.CoreWebView2;
-                core.Settings.AreDefaultScriptDialogsEnabled = false;
-                core.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
-                core.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
                 var navigation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool navigationFailed = false;
                 ulong? navigationId = null;

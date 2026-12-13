@@ -65,6 +65,9 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
                 args.Cancel = true;
                 args.Handled = true;
             };
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
+            core.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
             return controller;
         }
         catch { controller.Close(); throw; }
