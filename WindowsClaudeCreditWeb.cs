@@ -154,9 +154,6 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                 web.Settings.IsPasswordAutosaveEnabled = false;
                 web.Settings.IsGeneralAutofillEnabled = false;
                 web.Settings.AreDevToolsEnabled = false;
-                web.Settings.AreDefaultScriptDialogsEnabled = false;
-                web.BasicAuthenticationRequested += (_, e) => e.Cancel = true;
-                web.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
                 // SPA changes need not raise NavigationCompleted. Discard any in-flight
                 // result from the previous document, including redirects during login.
                 int generation = 0;

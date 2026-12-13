@@ -970,16 +970,16 @@ internal static partial class ApiCreditPages
         return soonest;
     }
 
-    private static int FindExactLine(string[] lines, int startIndex, params string[] candidates)
+    private static int FindExactLine(string[] lines, int startIndex, params ReadOnlySpan<string> candidates)
     {
         for (int i = Math.Max(0, startIndex); i < lines.Length; i++)
         {
-            if (IsExactAny(lines[i].Trim(), candidates)) return i;
+            if (IsExactAny(lines[i].AsSpan().Trim(), candidates)) return i;
         }
         return -1;
     }
 
-    private static bool IsExactAny(string value, params string[] candidates)
+    private static bool IsExactAny(ReadOnlySpan<char> value, params ReadOnlySpan<string> candidates)
     {
         foreach (string candidate in candidates)
         {
@@ -991,7 +991,7 @@ internal static partial class ApiCreditPages
 
     private static bool IsEmptyToken(string value)
     {
-        string trimmed = value.Trim();
+        ReadOnlySpan<char> trimmed = value.AsSpan().Trim();
         return trimmed.Length == 0 || IsExactAny(trimmed, EmptyExpiryTokens);
     }
 

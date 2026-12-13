@@ -1,8 +1,12 @@
+using System.Text.RegularExpressions;
 namespace AiBurgerClock;
 
 // Uses the existing popup's middle area; extra model-scoped windows can scroll.
-internal sealed class AccountQuotaView : Panel, IMessageFilter
+internal sealed partial class AccountQuotaView : Panel, IMessageFilter
 {
+    [GeneratedRegex(@"\s+|\S+")]
+    private static partial Regex WrapTokenRegex();
+
     private readonly QuotaDetailPopup details = new();
     private readonly System.Windows.Forms.Timer detailDelay = new() { Interval = SystemInformation.MouseHoverTime };
     private readonly System.Windows.Forms.Timer detailLifetime = new() { Interval = 10000 };
@@ -110,7 +114,7 @@ internal sealed class AccountQuotaView : Panel, IMessageFilter
         foreach (string logical in text.ReplaceLineEndings("\n").Split('\n'))
         {
             string line = "", space = "";
-            foreach (System.Text.RegularExpressions.Match token in System.Text.RegularExpressions.Regex.Matches(logical, @"\s+|\S+"))
+            foreach (Match token in WrapTokenRegex().Matches(logical))
             {
                 string word = token.Value;
                 if (string.IsNullOrWhiteSpace(word)) { space += word; continue; }
