@@ -967,7 +967,8 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 | 운영 빌드·실행 | `check_repo_invariants.py` PASS 뒤 `bash Mac/build.sh --quit-running` (종료 코드 0) 및 `open` 실행 |
 | 번들 | `CFBundleShortVersionString` **0.19.0**, `CFBundleVersion` **53**, 실행 후 `codesign --verify --deep --strict` 통과(종료 코드 0) |
 | SHA-256 실행 파일 | `0b20aee835815ab04271e6ccb6d0d4530b75f6011fce44fd07d75c771717b06c` |
+| SHA-256 앱 DLL | `7ce55d6cd30bd27f12b5fd9bb1688c6b7f8aa909ec6a116084df82bb2d9a4222` (`Contents/MonoBundle/AI Burger Clock.dll`) |
 | 프로세스 / LaunchServices | 실행 프로세스 **1개**, LaunchServices 등록 수 **1** |
 
 ### 수행하지 않은 검증 (0.19.0 배포)
-배포 번들 자체의 native smoke, `Contents/MonoBundle/AI Burger Clock.dll` 개별 SHA-256 측정, `0.19.0` 교체 직후 운영 앱에서의 3개 제공사 실조회 바·경과선 화면 확인, 장시간·절전 복귀 관찰, 0.18.0으로 되돌리기.
+배포 번들 자체의 native smoke, `0.19.0` 교체 직후 운영 앱에서의 3개 제공사 실조회 바·경과선 화면 확인, 장시간·절전 복귀 관찰, 0.18.0으로 되돌리기.
