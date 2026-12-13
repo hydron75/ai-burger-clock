@@ -21,8 +21,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
     // Gemini app usage (0.9.6): hidden WKWebView reader, sign-in window and the menu-bar submenu.
     private MacGeminiUsageReader? geminiReader;
     private MacGeminiWebController? geminiWeb;
-    // Claude API credit balance: its menu, monitor and web views. Manual only, off until a sign-in.
-    private readonly List<MacApiCredits> apiCredits = [];
+    // API credit balances: Claude & Google AI via local WKWebView, OpenAI via read-only remote GET. Manual only, default off.
+    private readonly List<IMacApiCreditSource> apiCredits = [];
     // AI Studio status page of the Google AI card (#236): its hidden reader.
     private MacAiStudioStatusReader? aiStudioReader;
     // Smoke: AI Studio link requests that reached the host (the browser is not opened in a smoke run).
@@ -121,8 +121,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
         contextMenu.AddItem(claudeAuthWarning!.MenuItem);
         // Gemini app usage: sign in / turn off / sign out. Off until the user signs in themselves.
         contextMenu.AddItem(geminiWeb!.MenuItem);
-        // API credits, one submenu per provider: check now / sign in / turn off / sign out.
-        foreach (MacApiCredits credits in apiCredits) contextMenu.AddItem(credits.MenuItem);
+        // API credits, one submenu per provider (Claude, OpenAI remote, Google AI).
+        foreach (IMacApiCreditSource credits in apiCredits) contextMenu.AddItem(credits.MenuItem);
         contextMenu.AddItem(new NSMenuItem("로그인 항목 설정 열기…", (_, _) => MacAutoStart.OpenSettings()) { Enabled = !smoke });
         contextMenu.AddItem(NSMenuItem.SeparatorItem);
         contextMenu.AddItem(new NSMenuItem("종료", "q", (_, _) => NSApplication.SharedApplication.Terminate(null)));
@@ -140,15 +140,23 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             (text, error) => panel?.SetFeedback(text, error));
     }
 
-    // A smoke run keeps its files in the run's temporary folder and never starts a credit monitor or a web view.
+    // A smoke run keeps its files in the run's temporary folder and never starts a credit monitor, web view, Keychain or HTTP call.
     private void CreateApiCredits()
     {
-        foreach (MacApiCreditSite site in MacApiCreditSite.All)
-        {
-            var web = new MacApiCreditWeb(site, Path.GetDirectoryName(store.DatabasePath)!, action => BeginInvokeOnMainThread(action));
-            apiCredits.Add(new(site, store, web, NotifyApiCredits, QueueDisplayRefresh));
-        }
+        string directory = Path.GetDirectoryName(store.DatabasePath)!;
+        apiCredits.Add(CreateWebApiCredits(MacApiCreditSite.Claude, directory));
+        apiCredits.Add(new MacOpenAiRemoteCredits(
+            store,
+            new MacKeychainSecretStore(),
+            new MacOpenAiSetupWindow(action => BeginInvokeOnMainThread(action)),
+            NotifyApiCredits,
+            QueueDisplayRefresh));
+        apiCredits.Add(CreateWebApiCredits(MacApiCreditSite.GoogleAi, directory));
     }
+
+    private MacApiCredits CreateWebApiCredits(MacApiCreditSite site, string directory) =>
+        new(site, store, new MacApiCreditWeb(site, directory, action => BeginInvokeOnMainThread(action)),
+            NotifyApiCredits, QueueDisplayRefresh);
 
     // The popover's feedback line, opening the popover after a menu action so it is seen. Queued: the menu that raised
     // it must close first.
@@ -243,7 +251,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             statusMonitor.Start();
             quotaMonitor.Start();
             // Restores the cached credit readings only; nothing is read until a sign-in or "지금 조회".
-            foreach (MacApiCredits credits in apiCredits) credits.Start();
+            foreach (IMacApiCreditSource credits in apiCredits) credits.Start();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error)
@@ -591,8 +599,8 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             // The cancelled AI Studio read releases its web view on the main thread.
             if (aiStudioReader is not null) await aiStudioReader.WaitIdleAsync(TimeSpan.FromSeconds(5));
             geminiWeb?.Shutdown();
-            // Closes the sign-in windows and stops the credit monitors before the store goes away.
-            foreach (MacApiCredits credits in apiCredits) await credits.StopAsync();
+            // Closes the sign-in/setup windows and stops the credit monitors before the store goes away.
+            foreach (IMacApiCreditSource credits in apiCredits) await credits.StopAsync();
             if (quotaMonitor is not null) await quotaMonitor.StopAsync();
             await statisticsStop;
             try { await Task.WhenAll(pendingWrites.ToArray()); } catch { }
@@ -789,9 +797,9 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 !IsContextClick(Click(NSEventType.LeftMouseUp, NSEventModifierMask.ControlKeyMask)))
                 throw new InvalidOperationException("Left/right/control-click routing is wrong.");
             string[] menuTitles = contextMenu.Items.Select(item => item.IsSeparatorItem ? "-" : item.Title).ToArray();
-            if (!menuTitles.SequenceEqual(["Refresh", QuotaRecoveryText.MenuLabel, QuotaEarlyResetText.MenuLabel, ClaudeAuth.MenuLabel, GeminiWebText.MenuTitle, "API 크레딧 · Claude", "API 크레딧 · Google AI", "로그인 항목 설정 열기…", "-", "종료"]) ||
+            if (!menuTitles.SequenceEqual(["Refresh", QuotaRecoveryText.MenuLabel, QuotaEarlyResetText.MenuLabel, ClaudeAuth.MenuLabel, GeminiWebText.MenuTitle, "API 크레딧 · Claude", "API 크레딧 · OpenAI", "API 크레딧 · Google AI", "로그인 항목 설정 열기…", "-", "종료"]) ||
                 contextMenu.Items[^1].KeyEquivalent != "q")
-                throw new InvalidOperationException("Right-click menu must be Refresh / 한도 회복 알림 / 한도 조기 초기화 알림 / Claude CLI 로그인 만료 알림 / Gemini 사용량 / API 크레딧 · Claude / API 크레딧 · Google AI / 로그인 항목 설정 열기… / 종료 ⌘Q.");
+                throw new InvalidOperationException("Right-click menu must be Refresh / 한도 회복 알림 / 한도 조기 초기화 알림 / Claude CLI 로그인 만료 알림 / Gemini 사용량 / API 크레딧 · Claude / API 크레딧 · OpenAI / API 크레딧 · Google AI / 로그인 항목 설정 열기… / 종료 ⌘Q.");
 
             // Checks that open windows are skipped (and counted) only while another app is full screen on the display
             // they would open on: that shows the menu bar over that app (MacScreenGuard, MACOS_PORT 39). Another
@@ -1145,11 +1153,12 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
             panel.Verify(Schedule(now), healthy, quotas);
             // Early reset (#70): the remembered record shows only in its Provider detail; rows and height do not change.
             string earlyResetUiResult = MacEarlyResetSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
-            // API credits (Claude, Google AI): popover section, read scripts, reading loop and menus, all synthetic.
+            // API credits (Claude, OpenAI remote, Google AI): popover section, read scripts, reading loop, menus and remote HTTP, all synthetic.
             string creditPanelResult = MacApiCreditSmoke.VerifyPanel(panel, Schedule(now), healthy, quotas, now);
             string creditScriptResult = await MacApiCreditSmoke.VerifyScriptAsync();
             string creditLoopResult = await MacApiCreditSmoke.VerifyLoopAsync();
-            string creditMenuResult = await MacApiCreditSmoke.VerifyControllerAsync(contextMenu!, apiCredits);
+            string creditMenuResult = await MacApiCreditSmoke.VerifyControllerAsync(contextMenu!, apiCredits.OfType<MacApiCredits>().ToArray());
+            string openAiRemoteResult = await MacOpenAiRemoteSmoke.VerifyAsync(contextMenu!, apiCredits.OfType<MacOpenAiRemoteCredits>().Single());
             panel.Close();
             string displayResult = VerifyDisplayDecisions();
             string permissionResult = MacNotificationPermissionSmoke.Verify();
@@ -1189,7 +1198,7 @@ internal sealed class MacApplication(UsageStore store, bool smoke) : NSApplicati
                 Console.WriteLine($"SKIP: {skippedScreenChecks.Count} screen checks not run because a window of {covering.Value.Owner} covers display {covering.Value.ScreenNumber}, " +
                     $"the display of the status item where ours would open (it would show the menu bar over it): {string.Join("; ", skippedScreenChecks)}. Run again with no full-screen app to check them.");
             string verdict = skippedScreenChecks.Count == 0 ? "PASS" : $"PASS with {skippedScreenChecks.Count} screen checks SKIPPED (not verified)";
-            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {aiStudioReaderResult}, {aiStudioPanelResult}, {creditPanelResult}, {creditScriptResult}, {creditLoopResult}, {creditMenuResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
+            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {aiStudioReaderResult}, {aiStudioPanelResult}, {creditPanelResult}, {creditScriptResult}, {creditLoopResult}, {creditMenuResult}, {openAiRemoteResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), injected quota countdown; no account/network/settings changes.");
             smokeAnchorWindow?.Close();
             ExitCode = 0;
         }
