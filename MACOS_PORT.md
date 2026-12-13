@@ -1017,6 +1017,7 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 | SHA-256 앱 DLL | `fe035b5a1fb9c8e67caaa54936dae94e211c09629c895af0cb667bdb854fb79c`(`Contents/MonoBundle/AI Burger Clock.dll`) |
 | LaunchServices 등록 수 | **1** |
 | API 크레딧 | Claude는 켜짐 유지(설정 파일 확인). Google AI는 설정 파일 없음(기본 꺼짐) |
+| Google AI 로그인(배포 뒤) | 운영 앱에서 로그인 정상 완료(09:11 사용자 확인). 설정 파일이 켜짐인 것을 켜짐 여부만 읽어 확인 |
 
 ### 수행하지 않은 검증 (0.17.0 배포)
-배포 번들의 native smoke, 운영 앱에서의 Google AI 로그인·조회·로그아웃(사용자 로그인 뒤 확인), 팝오버 실제 화면 문구, 장시간 주기 조회 관찰, 0.16.0으로 되돌리기.
+배포 번들의 native smoke, 운영 앱에서의 Google AI `지금 조회`·로그아웃, 배포 뒤 Claude `지금 조회`, 팝오버 실제 화면 문구, 장시간 주기 조회 관찰, 0.16.0으로 되돌리기.
