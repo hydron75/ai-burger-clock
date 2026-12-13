@@ -242,8 +242,8 @@ internal sealed class MacOpenAiSetupWindow(Action<Action> runOnMainThread) : IMa
             return;
         }
 
-        const nfloat width = 460;
-        const nfloat height = 264;
+        const double width = 460;
+        const double height = 264;
         var content = new NSView(new CGRect(0, 0, width, height));
 
         NSTextField guide = NSTextField.CreateWrappingLabel(
