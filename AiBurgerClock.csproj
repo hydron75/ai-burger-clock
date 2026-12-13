@@ -35,6 +35,7 @@
          entry point or the portable test runner in the Windows executable. -->
     <Compile Remove="Mac/**/*.cs;Shared.Tests/**/*.cs;artifacts/**/*.cs" />
     <EmbeddedResource Include="testdata/quota-export-v3/cases.json" LogicalName="QuotaExportV3Cases.json" />
+    <EmbeddedResource Include="testdata/api-credits-export-v1/cases.json" LogicalName="ApiCreditsExportV1Cases.json" />
   </ItemGroup>
   <Target Name="ExcludeWebView2SdkDocumentation" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>

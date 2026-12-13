@@ -14,5 +14,6 @@
              Exclude="../AutoStartTests.cs;../TrayPresentationTests.cs;../AccountQuotaClientTests.cs"
              Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="../SharedTestSuite.cs" Link="Tests/SharedTestSuite.cs" />
+    <EmbeddedResource Include="../testdata/api-credits-export-v1/cases.json" LogicalName="ApiCreditsExportV1Cases.json" />
   </ItemGroup>
 </Project>

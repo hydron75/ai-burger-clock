@@ -13,4 +13,7 @@ namespace AiBurgerClock;
 [JsonSerializable(typeof(ApiCreditProviderSettings))]
 [JsonSerializable(typeof(ApiCreditSettings))]
 [JsonSerializable(typeof(ApiCreditDailyCount))]
+[JsonSerializable(typeof(ApiCreditExportBucket))]
+[JsonSerializable(typeof(ApiCreditExportProvider))]
+[JsonSerializable(typeof(ApiCreditExportEnvelope))]
 internal partial class ApiCreditJsonContext : JsonSerializerContext;

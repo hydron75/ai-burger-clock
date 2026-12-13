@@ -1,0 +1,387 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace AiBurgerClock;
+
+internal static class ApiCreditExportTests
+{
+    private const string SyntheticSourceId = "50000000-0000-4000-8000-000000000010";
+    private const string SyntheticAppVersion = "0.0.0-synthetic";
+    private const string SyntheticSiteOrigin = "https://quota.example.test";
+    private const string SyntheticReadToken = "synth-read-token-0001";
+
+    private static readonly DateTimeOffset GeneratedAtUtc = new(2035, 4, 15, 0, 5, 0, TimeSpan.Zero);
+
+    private sealed class StubHttpHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        internal int RequestCount { get; private set; }
+        internal HttpRequestMessage? LastRequest { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            LastRequest = request;
+            return respond(request, cancellationToken);
+        }
+    }
+
+    internal static async Task<int> RunAsync(string rootDirectory)
+    {
+        int assertions = 0;
+        void Check(bool condition, string label)
+        {
+            if (!condition) throw new InvalidOperationException("API credit export test failed: " + label);
+            assertions++;
+        }
+
+        void ExpectThrows<TException>(Action action, string label) where TException : Exception
+        {
+            try
+            {
+                action();
+            }
+            catch (TException)
+            {
+                assertions++;
+                return;
+            }
+            throw new InvalidOperationException($"Expected {typeof(TException).Name}: {label}");
+        }
+
+        // 1. Shared synthetic fixture cases (sender + receiver + Sites wire contract).
+        string dbPath = Path.Combine(rootDirectory, "api-credit-export-" + Guid.NewGuid().ToString("N") + ".db");
+        var store = new UsageStore(dbPath);
+        await store.InitializeAsync();
+
+        using var stream = typeof(ApiCreditExportTests).Assembly.GetManifestResourceStream("ApiCreditsExportV1Cases.json")
+            ?? throw new InvalidOperationException("Missing embedded ApiCreditsExportV1Cases.json fixture.");
+        using var fixtureDoc = JsonDocument.Parse(stream);
+        var fixtureCases = fixtureDoc.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(
+            item => item.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        Check(fixtureCases.Count >= 10, "shared fixture has expected case coverage");
+
+        foreach (var (id, item) in fixtureCases)
+        {
+            byte[] rawBytes = Encoding.UTF8.GetBytes(item.GetProperty("body").GetRawText());
+            bool expectValid = item.GetProperty("expectValid").GetBoolean();
+            if (expectValid)
+            {
+                var envelope = ApiCreditExportContract.ParseEnvelope(rawBytes);
+                Check(envelope.SchemaVersion == 1 && envelope.Providers.Length == 3, "valid fixture parses: " + id);
+                foreach (var provider in ApiCreditExportContract.ProviderOrder)
+                {
+                    var snapshot = ApiCreditExportContract.ToProviderSnapshot(envelope, provider);
+                    Check(snapshot.Provider == provider, "snapshot provider matches: " + id + ":" + provider);
+                    if (snapshot.State == ApiCreditExportProviderState.Ok)
+                    {
+                        Check(snapshot.Reading is not null && snapshot.CheckedAtUtc is not null, "ok snapshot has reading: " + id + ":" + provider);
+                        Check(snapshot.Reading!.AccountLabel is null, "ok snapshot strips AccountLabel: " + id + ":" + provider);
+                        Check(snapshot.Reading.Buckets.All(b => b.Name is null), "ok snapshot strips bucket Name: " + id + ":" + provider);
+                        await store.WriteApiCreditCacheAsync(
+                            new ApiCreditCache(UsageStore.ApiCreditCacheVersion, snapshot.CheckedAtUtc!.Value, snapshot.Reading));
+                        var cached = await store.ReadApiCreditCacheAsync(provider);
+                        Check(cached is not null && cached.SuccessfulAtUtc == snapshot.CheckedAtUtc.Value &&
+                              cached.Reading.TotalAvailable == snapshot.Reading.TotalAvailable,
+                            "remote ok reading round-trips through UsageStore: " + id + ":" + provider);
+                    }
+                    else
+                    {
+                        Check(snapshot.Reading is null && snapshot.CheckedAtUtc is null, "non-ok snapshot has no reading: " + id + ":" + provider);
+                    }
+                }
+            }
+            else
+            {
+                ExpectThrows<InvalidDataException>(
+                    () => _ = ApiCreditExportContract.ParseEnvelope(rawBytes),
+                    "invalid fixture rejected: " + id);
+            }
+        }
+
+        // 2. Sender serialization matches canonical normal-three fixture and strips private fields.
+        var normalStates = BuildSyntheticNormalStates();
+        byte[] serializedNormal = ApiCreditExportContract.Serialize(
+            normalStates, SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion);
+        using (var actualDoc = JsonDocument.Parse(serializedNormal))
+        {
+            Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCases["normal-three"].GetProperty("body")),
+                "sender JSON matches normal-three shared fixture exactly");
+        }
+        string serializedText = Encoding.UTF8.GetString(serializedNormal);
+        Check(!serializedText.Contains("Synthetic Org Secret", StringComparison.Ordinal), "AccountLabel stripped from wire");
+        Check(!serializedText.Contains("Synthetic Bucket Label", StringComparison.Ordinal), "bucket Name stripped from wire");
+        Check(!serializedText.Contains("\"name\"", StringComparison.Ordinal), "no name property on wire");
+        Check(!serializedText.Contains("\"accountLabel\"", StringComparison.Ordinal), "no accountLabel property on wire");
+
+        // 3. Sender state transitions: LoginRequired never leaks prior balance; transient failure keeps last reading; KST offsets normalize to UTC.
+        var kstCheck = new DateTimeOffset(2035, 4, 15, 9, 50, 0, TimeSpan.FromHours(9));
+        var mixedStates = new ApiCreditState[]
+        {
+            new(ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Off,
+                Reading: new(ApiCreditProvider.GoogleAi, "Hidden", "KRW", 5000m,
+                    [new(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 5000m, null, "Hidden")], null),
+                LastSuccessfulCheckUtc: kstCheck),
+            new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
+                Reading: new(ApiCreditProvider.OpenAI, "Hidden", "USD", 0m,
+                    [new(ApiCreditBucketKind.Purchased, "USD", 0m, null, null, "Hidden")], null),
+                LastSuccessfulCheckUtc: kstCheck,
+                IsPrevious: true,
+                Failure: new(ApiCreditFailureKind.Unreachable, "net.timeout")),
+            new(ApiCreditProvider.Claude, Mode: ApiCreditSourceMode.Active,
+                Reading: new(ApiCreditProvider.Claude, "Hidden", "USD", 99m,
+                    [new(ApiCreditBucketKind.Promotional, "USD", 99m, 100m, null, "Hidden")], null),
+                LastSuccessfulCheckUtc: kstCheck,
+                Failure: new(ApiCreditFailureKind.LoginRequired, "auth.redirect"))
+        };
+        byte[] serializedMixed = ApiCreditExportContract.Serialize(
+            mixedStates, SyntheticSourceId, 2, new DateTimeOffset(2035, 4, 15, 10, 0, 0, TimeSpan.FromHours(9)), SyntheticAppVersion);
+        using (var actualMixed = JsonDocument.Parse(serializedMixed))
+        {
+            Check(JsonElement.DeepEquals(actualMixed.RootElement, fixtureCases["mixed-states-and-zero-balance"].GetProperty("body")),
+                "sender handles LoginRequired strip, transient failure keep, Off strip, provider reorder, and UTC conversion");
+        }
+
+        // Active with no successful check yet serializes as "none".
+        var noneStates = new ApiCreditState[]
+        {
+            new(ApiCreditProvider.Claude, Mode: ApiCreditSourceMode.Active),
+            new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active),
+            new(ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active)
+        };
+        byte[] serializedNone = ApiCreditExportContract.Serialize(
+            noneStates, SyntheticSourceId, 3, new DateTimeOffset(2035, 4, 15, 1, 10, 0, TimeSpan.Zero), SyntheticAppVersion);
+        using (var actualNone = JsonDocument.Parse(serializedNone))
+        {
+            Check(JsonElement.DeepEquals(actualNone.RootElement, fixtureCases["all-none"].GetProperty("body")),
+                "active without reading serializes as none");
+        }
+
+        // 4. Sender and parser edge-case rejections.
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.Serialize(noneStates[..2], SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion),
+            "missing provider rejected");
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.Serialize(noneStates, "50000000-0000-4000-8000-0000000000AB", 1, GeneratedAtUtc, SyntheticAppVersion),
+            "uppercase GUID rejected");
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.Serialize(noneStates, SyntheticSourceId, 0, GeneratedAtUtc, SyntheticAppVersion),
+            "seq 0 rejected");
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.Serialize(noneStates, SyntheticSourceId, ApiCreditExportContract.MaximumSequence + 1, GeneratedAtUtc, SyntheticAppVersion),
+            "seq above JS safe max rejected");
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.Serialize(noneStates, SyntheticSourceId, 1, GeneratedAtUtc, "bad\nversion"),
+            "control char in appVersion rejected");
+
+        string zSuffixJson = Encoding.UTF8.GetString(serializedNone).Replace("+00:00", "Z", StringComparison.Ordinal);
+        var zParsed = ApiCreditExportContract.ParseEnvelope(Encoding.UTF8.GetBytes(zSuffixJson));
+        Check(zParsed.GeneratedAtUtc == new DateTimeOffset(2035, 4, 15, 1, 10, 0, TimeSpan.Zero), "Z UTC suffix accepted");
+
+        string naiveTimestampJson = Encoding.UTF8.GetString(serializedNone).Replace("+00:00", "", StringComparison.Ordinal);
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.ParseEnvelope(Encoding.UTF8.GetBytes(naiveTimestampJson)),
+            "naive timestamp without offset rejected");
+
+        string duplicateKeyJson = Encoding.UTF8.GetString(serializedNone).Replace("\"seq\":3,", "\"seq\":3,\"seq\":4,", StringComparison.Ordinal);
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.ParseEnvelope(Encoding.UTF8.GetBytes(duplicateKeyJson)),
+            "duplicate JSON key rejected");
+
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.ParseEnvelope(ReadOnlySpan<byte>.Empty),
+            "empty payload rejected");
+        ExpectThrows<InvalidDataException>(
+            () => _ = ApiCreditExportContract.ParseEnvelope(new byte[ApiCreditExportContract.MaximumBytes + 1]),
+            "oversized payload rejected");
+
+        // 5. Endpoint and service token validation.
+        Uri endpoint = ApiCreditExportContract.Endpoint(SyntheticSiteOrigin);
+        Check(endpoint.AbsoluteUri == SyntheticSiteOrigin + "/api/api-credits", "Endpoint appends /api/api-credits");
+        Check(ApiCreditExportContract.NormalizeSiteOrigin("  https://quota.example.test  ") == SyntheticSiteOrigin, "NormalizeSiteOrigin trims");
+        Check(ApiCreditExportContract.IsValidEndpoint(endpoint), "IsValidEndpoint accepts canonical endpoint");
+        Check(!ApiCreditExportContract.IsValidEndpoint(new Uri("https://quota.example.test/api/quota")), "IsValidEndpoint rejects wrong path");
+        ExpectThrows<ArgumentException>(() => _ = ApiCreditExportContract.Endpoint("http://quota.example.test"), "HTTP origin rejected");
+        ExpectThrows<ArgumentException>(() => _ = ApiCreditExportContract.Endpoint("https://quota.example.test/path"), "path in origin rejected");
+        ExpectThrows<ArgumentException>(() => _ = ApiCreditExportContract.Endpoint("https://quota.example.test?a=1"), "query in origin rejected");
+        ExpectThrows<ArgumentException>(() => _ = ApiCreditExportContract.Endpoint("https://user:pass@quota.example.test"), "userinfo in origin rejected");
+
+        ApiCreditExportContract.ValidateServiceToken(SyntheticReadToken);
+        assertions++;
+        ExpectThrows<ArgumentException>(() => ApiCreditExportContract.ValidateServiceToken(""), "empty token rejected");
+        ExpectThrows<ArgumentException>(() => ApiCreditExportContract.ValidateServiceToken("bad token"), "space in token rejected");
+        ExpectThrows<ArgumentException>(() => ApiCreditExportContract.ValidateServiceToken("bad\ntoken"), "newline in token rejected");
+        ExpectThrows<ArgumentException>(() => ApiCreditExportContract.ValidateServiceToken(new string('a', ApiCreditExportContract.MaximumTokenBytes + 1)), "oversized token rejected");
+
+        // 6. Portable ApiCreditRemoteClient HTTP contract tests.
+        {
+            var handler = new StubHttpHandler((req, _) =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(serializedNormal)
+                };
+                response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                return Task.FromResult(response);
+            });
+            using var client = new ApiCreditRemoteClient(handler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.None && fetch.Envelope is not null, "200 OK fetch succeeds");
+            Check(handler.RequestCount == 1 && handler.LastRequest?.Method == HttpMethod.Get, "remote client sends GET");
+            Check(handler.LastRequest?.Headers.TryGetValues(ApiCreditExportContract.AuthorizationHeader, out var authValues) == true &&
+                  authValues.Single() == "Bearer " + SyntheticReadToken, "remote client sends bearer token header");
+            var openAi = ApiCreditExportContract.ToProviderSnapshot(fetch.Envelope!, ApiCreditProvider.OpenAI);
+            Check(openAi.State == ApiCreditExportProviderState.Ok &&
+                  openAi.CheckedAtUtc == new DateTimeOffset(2035, 4, 15, 0, 2, 0, TimeSpan.Zero) &&
+                  openAi.Reading!.TotalAvailable == 101.25m,
+                "remote OpenAI snapshot preserves Windows CheckedAtUtc and total");
+        }
+
+        // 204 and 404 map to valid Empty state.
+        foreach (var emptyCode in new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound })
+        {
+            var handler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(emptyCode)));
+            using var client = new ApiCreditRemoteClient(handler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.Empty && fetch.Envelope is null,
+                $"HTTP {(int)emptyCode} maps to Empty");
+        }
+
+        // 401/403 -> Unauthorized, 302 -> Redirect, 503 -> Server, 400 -> Rejected.
+        foreach (var (code, expected) in new[]
+        {
+            (HttpStatusCode.Unauthorized, ApiCreditRemoteFetchFailure.Unauthorized),
+            (HttpStatusCode.Forbidden, ApiCreditRemoteFetchFailure.Unauthorized),
+            (HttpStatusCode.Redirect, ApiCreditRemoteFetchFailure.Redirect),
+            (HttpStatusCode.ServiceUnavailable, ApiCreditRemoteFetchFailure.Server),
+            (HttpStatusCode.BadRequest, ApiCreditRemoteFetchFailure.Rejected)
+        })
+        {
+            var handler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(code)));
+            using var client = new ApiCreditRemoteClient(handler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(!fetch.Succeeded && fetch.Failure == expected && fetch.Envelope is null,
+                $"HTTP {(int)code} maps to {expected}");
+        }
+
+        // 200 with invalid JSON -> InvalidPayload.
+        {
+            var handler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"broken\":true}", Encoding.UTF8, "application/json")
+            }));
+            using var client = new ApiCreditRemoteClient(handler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(!fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.InvalidPayload, "invalid JSON body rejected");
+        }
+
+        // 200 with oversized streamed body (unknown Content-Length) -> InvalidPayload.
+        {
+            var handler = new StubHttpHandler((_, _) =>
+            {
+                var huge = new MemoryStream(new byte[ApiCreditExportContract.MaximumBytes + 128]);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(huge) });
+            });
+            using var client = new ApiCreditRemoteClient(handler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(!fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.InvalidPayload, "oversized streamed body rejected");
+        }
+
+        // Timeout and network failure.
+        {
+            var slowHandler = new StubHttpHandler(async (_, ct) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+            using var client = new ApiCreditRemoteClient(slowHandler, requestTimeout: TimeSpan.FromMilliseconds(30));
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(!fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.Timeout, "timeout maps to Timeout");
+        }
+        {
+            var failHandler = new StubHttpHandler((_, _) => throw new HttpRequestException("synthetic network fault"));
+            using var client = new ApiCreditRemoteClient(failHandler);
+            var fetch = await client.FetchAsync(endpoint, SyntheticReadToken);
+            Check(!fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.Network, "network error maps to Network");
+        }
+
+        // Invalid endpoint or token short-circuits before sending any HTTP request.
+        {
+            var guardHandler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+            using var client = new ApiCreditRemoteClient(guardHandler);
+            var badAddr = await client.FetchAsync(new Uri("http://quota.example.test/api/api-credits"), SyntheticReadToken);
+            var badToken = await client.FetchAsync(endpoint, "bad token");
+            Check(!badAddr.Succeeded && badAddr.Failure == ApiCreditRemoteFetchFailure.Address, "bad endpoint short-circuits");
+            Check(!badToken.Succeeded && badToken.Failure == ApiCreditRemoteFetchFailure.Credential, "bad token short-circuits");
+            Check(guardHandler.RequestCount == 0, "invalid endpoint/token sends 0 HTTP requests");
+        }
+
+        // 7. Privacy-preserving ToString() checks.
+        var parsedNormal = ApiCreditExportContract.ParseEnvelope(serializedNormal);
+        var openAiSnap = ApiCreditExportContract.ToProviderSnapshot(parsedNormal, ApiCreditProvider.OpenAI);
+        var okResult = new ApiCreditRemoteFetchResult(true, ApiCreditRemoteFetchFailure.None, parsedNormal);
+        Check(parsedNormal.ToString() == nameof(ApiCreditExportEnvelope), "envelope ToString hides payload");
+        Check(parsedNormal.Providers[0].ToString() == nameof(ApiCreditExportProvider), "provider ToString hides balance");
+        Check(parsedNormal.Providers[0].Buckets[0].ToString() == nameof(ApiCreditExportBucket), "bucket ToString hides balance");
+        Check(openAiSnap.ToString() == nameof(ApiCreditRemoteProviderSnapshot), "snapshot ToString hides balance");
+        Check(okResult.ToString() == nameof(ApiCreditRemoteFetchResult), "fetch result ToString hides envelope");
+
+        return assertions;
+    }
+
+    private static ApiCreditState[] BuildSyntheticNormalStates()
+    {
+        // Deliberately pass states out of canonical wire order to verify sorting.
+        var openAiReading = new ApiCreditReading(
+            ApiCreditProvider.OpenAI,
+            AccountLabel: "Synthetic Org Secret",
+            Currency: "USD",
+            TotalAvailable: 101.25m,
+            Buckets:
+            [
+                new(ApiCreditBucketKind.Promotional, "USD", 91.25m, 100.00m,
+                    new DateTimeOffset(2035, 5, 1, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 1"),
+                new(ApiCreditBucketKind.Promotional, "USD", 10.00m, 10.00m,
+                    new DateTimeOffset(2036, 2, 15, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 2")
+            ],
+            SoonestExpiryUtc: new DateTimeOffset(2035, 5, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var googleReading = new ApiCreditReading(
+            ApiCreditProvider.GoogleAi,
+            AccountLabel: "Synthetic Billing Secret",
+            Currency: "KRW",
+            TotalAvailable: 130000.75m,
+            Buckets:
+            [
+                new(ApiCreditBucketKind.CloudCredit, "KRW", 120000.50m, 150000.00m,
+                    new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 3"),
+                new(ApiCreditBucketKind.CloudCredit, "KRW", 10000.25m, 20000.00m,
+                    new DateTimeOffset(2036, 4, 5, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 4")
+            ],
+            SoonestExpiryUtc: new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var claudeReading = new ApiCreditReading(
+            ApiCreditProvider.Claude,
+            AccountLabel: "Synthetic Claude Secret",
+            Currency: "USD",
+            TotalAvailable: 42.15m,
+            Buckets:
+            [
+                new(ApiCreditBucketKind.Promotional, "USD", 42.15m, 100.00m,
+                    new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 5")
+            ],
+            SoonestExpiryUtc: new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero));
+
+        return
+        [
+            new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active, Reading: openAiReading,
+                LastSuccessfulCheckUtc: new DateTimeOffset(2035, 4, 15, 0, 2, 0, TimeSpan.Zero)),
+            new(ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active, Reading: googleReading,
+                LastSuccessfulCheckUtc: new DateTimeOffset(2035, 4, 15, 0, 4, 0, TimeSpan.Zero)),
+            new(ApiCreditProvider.Claude, Mode: ApiCreditSourceMode.Active, Reading: claudeReading,
+                LastSuccessfulCheckUtc: new DateTimeOffset(2035, 4, 15, 0, 0, 0, TimeSpan.Zero))
+        ];
+    }
+}

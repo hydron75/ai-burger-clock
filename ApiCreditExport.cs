@@ -1,0 +1,620 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace AiBurgerClock;
+
+// Shared wire contract for syncing API credit snapshots through the private mobile site.
+// Never serialize ApiCreditReading/ApiCreditBucket directly: AccountLabel, Google billing account IDs,
+// bucket names, and raw error/page text are intentionally excluded from the wire format.
+internal sealed record ApiCreditExportBucket(
+    string Kind,
+    string Currency,
+    decimal RemainingAmount,
+    decimal? GrantedAmount,
+    DateTimeOffset? ExpiresAtUtc)
+{
+    public override string ToString() => nameof(ApiCreditExportBucket);
+}
+
+internal sealed record ApiCreditExportProvider(
+    string Provider,
+    string State,
+    DateTimeOffset? CheckedAtUtc,
+    string? Currency,
+    decimal? TotalAvailable,
+    DateTimeOffset? SoonestExpiryUtc,
+    ApiCreditExportBucket[] Buckets)
+{
+    public override string ToString() => nameof(ApiCreditExportProvider);
+}
+
+internal sealed record ApiCreditExportEnvelope(
+    string Schema,
+    int SchemaVersion,
+    string Type,
+    string SourceId,
+    long Seq,
+    string AppVersion,
+    DateTimeOffset GeneratedAtUtc,
+    ApiCreditExportProvider[] Providers)
+{
+    public override string ToString() => nameof(ApiCreditExportEnvelope);
+}
+
+internal enum ApiCreditExportProviderState { Ok, None, Off, LoginRequired }
+
+internal sealed record ApiCreditRemoteProviderSnapshot(
+    ApiCreditProvider Provider,
+    ApiCreditExportProviderState State,
+    DateTimeOffset? CheckedAtUtc,
+    DateTimeOffset GeneratedAtUtc,
+    ApiCreditReading? Reading)
+{
+    public override string ToString() => nameof(ApiCreditRemoteProviderSnapshot);
+}
+
+internal enum ApiCreditRemoteFetchFailure
+{
+    None,
+    Empty,
+    Address,
+    Credential,
+    Unauthorized,
+    Rejected,
+    Redirect,
+    Server,
+    Network,
+    Timeout,
+    InvalidPayload
+}
+
+internal sealed record ApiCreditRemoteFetchResult(
+    bool Succeeded,
+    ApiCreditRemoteFetchFailure Failure,
+    ApiCreditExportEnvelope? Envelope = null)
+{
+    public override string ToString() => nameof(ApiCreditRemoteFetchResult);
+}
+
+internal static class ApiCreditExportContract
+{
+    internal const string SchemaName = "aiburgerclock.export";
+    internal const int SchemaVersion = 1;
+    internal const string PayloadType = "api-credits";
+    internal const string EndpointPath = "/api/api-credits";
+    internal const string AuthorizationHeader = "OAI-Sites-Authorization";
+    internal const int MaximumBytes = 64 * 1024;
+    internal const int MaximumBuckets = 64;
+    internal const int MaximumTokenBytes = 2560;
+    internal const long MaximumSequence = 9_007_199_254_740_991;
+    internal const decimal MaximumAmount = 1_000_000_000_000m;
+
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    internal static IReadOnlyList<ApiCreditProvider> ProviderOrder { get; } =
+        Array.AsReadOnly([ApiCreditProvider.Claude, ApiCreditProvider.OpenAI, ApiCreditProvider.GoogleAi]);
+
+    private static readonly HashSet<string> EnvelopeFields = new(StringComparer.Ordinal)
+    {
+        "schema", "schemaVersion", "type", "sourceId", "seq", "appVersion", "generatedAtUtc", "providers"
+    };
+
+    private static readonly HashSet<string> ProviderFields = new(StringComparer.Ordinal)
+    {
+        "provider", "state", "checkedAtUtc", "currency", "totalAvailable", "soonestExpiryUtc", "buckets"
+    };
+
+    private static readonly HashSet<string> BucketFields = new(StringComparer.Ordinal)
+    {
+        "kind", "currency", "remainingAmount", "grantedAmount", "expiresAtUtc"
+    };
+
+    internal static Uri Endpoint(string siteUrl)
+    {
+        if (siteUrl is null || siteUrl.Length > 2048 ||
+            !Uri.TryCreate(siteUrl, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length != 0 ||
+            uri.AbsolutePath != "/" ||
+            uri.Query.Length != 0 ||
+            uri.Fragment.Length != 0)
+        {
+            throw new ArgumentException("An HTTPS site origin is required.");
+        }
+        return new Uri(uri, EndpointPath);
+    }
+
+    internal static string NormalizeSiteOrigin(string siteUrl)
+    {
+        ArgumentNullException.ThrowIfNull(siteUrl);
+        return Endpoint(siteUrl.Trim()).GetLeftPart(UriPartial.Authority);
+    }
+
+    internal static bool IsValidEndpoint(Uri? endpoint) =>
+        endpoint is not null &&
+        endpoint.IsAbsoluteUri &&
+        endpoint.Scheme == Uri.UriSchemeHttps &&
+        endpoint.UserInfo.Length == 0 &&
+        endpoint.AbsolutePath == EndpointPath &&
+        endpoint.Query.Length == 0 &&
+        endpoint.Fragment.Length == 0 &&
+        endpoint.OriginalString.Length <= 2048 + EndpointPath.Length;
+
+    internal static void ValidateServiceToken(string token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Any(c => c < 33 || c > 126) || Utf8.GetByteCount(token) > MaximumTokenBytes)
+            throw new ArgumentException("Invalid service token.");
+    }
+
+    internal static byte[] Serialize(
+        IReadOnlyList<ApiCreditState> states,
+        string sourceId,
+        long seq,
+        DateTimeOffset generatedAtUtc,
+        string appVersion)
+    {
+        ArgumentNullException.ThrowIfNull(states);
+        if (states.Count != ProviderOrder.Count)
+            throw new InvalidDataException("Invalid API credit export provider count.");
+
+        var byProvider = new Dictionary<ApiCreditProvider, ApiCreditState>(ProviderOrder.Count);
+        foreach (var state in states)
+        {
+            if (state is null || !Enum.IsDefined(state.Provider) || !byProvider.TryAdd(state.Provider, state))
+                throw new InvalidDataException("Invalid or duplicate API credit export provider.");
+        }
+
+        var providers = new ApiCreditExportProvider[ProviderOrder.Count];
+        for (int i = 0; i < ProviderOrder.Count; i++)
+        {
+            var provider = ProviderOrder[i];
+            if (!byProvider.TryGetValue(provider, out var state))
+                throw new InvalidDataException("Missing API credit export provider.");
+            providers[i] = BuildProvider(state);
+        }
+
+        var envelope = new ApiCreditExportEnvelope(
+            SchemaName,
+            SchemaVersion,
+            PayloadType,
+            sourceId,
+            seq,
+            appVersion,
+            generatedAtUtc.ToUniversalTime(),
+            providers);
+
+        ValidateEnvelope(envelope);
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(
+            envelope, ApiCreditJsonContext.Default.ApiCreditExportEnvelope);
+        if (body.Length > MaximumBytes)
+            throw new InvalidDataException("API credit export exceeds its size limit.");
+        return body;
+    }
+
+    internal static ApiCreditExportEnvelope ParseEnvelope(ReadOnlySpan<byte> utf8Json)
+    {
+        if (utf8Json.IsEmpty || utf8Json.Length > MaximumBytes)
+            throw new InvalidDataException("Invalid API credit export payload size.");
+
+        var options = new JsonDocumentOptions
+        {
+            AllowTrailingCommas = false,
+            CommentHandling = JsonCommentHandling.Disallow,
+            MaxDepth = 16
+        };
+
+        using var document = JsonDocument.Parse(utf8Json.ToArray(), options);
+        ValidateJsonStructure(document.RootElement);
+
+        var envelope = JsonSerializer.Deserialize(utf8Json, ApiCreditJsonContext.Default.ApiCreditExportEnvelope)
+            ?? throw new InvalidDataException("Invalid API credit export envelope.");
+        ValidateEnvelope(envelope);
+        return envelope;
+    }
+
+    internal static void ValidateEnvelope(ApiCreditExportEnvelope envelope)
+    {
+        if (envelope is null ||
+            !string.Equals(envelope.Schema, SchemaName, StringComparison.Ordinal) ||
+            envelope.SchemaVersion != SchemaVersion ||
+            !string.Equals(envelope.Type, PayloadType, StringComparison.Ordinal) ||
+            !IsCanonicalLowercaseGuid(envelope.SourceId) ||
+            envelope.Seq < 1 || envelope.Seq > MaximumSequence ||
+            !IsValidCleanText(envelope.AppVersion, 64) ||
+            !IsValidUtcTimestamp(envelope.GeneratedAtUtc) ||
+            envelope.Providers is null ||
+            envelope.Providers.Length != ProviderOrder.Count)
+        {
+            throw new InvalidDataException("Invalid API credit export envelope.");
+        }
+
+        for (int i = 0; i < ProviderOrder.Count; i++)
+        {
+            var item = envelope.Providers[i];
+            var expectedProvider = ProviderOrder[i];
+            if (item is null || !string.Equals(item.Provider, expectedProvider.ToString(), StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid API credit export provider order.");
+            ValidateProvider(item);
+        }
+    }
+
+    internal static ApiCreditRemoteProviderSnapshot ToProviderSnapshot(
+        ApiCreditExportEnvelope envelope,
+        ApiCreditProvider provider)
+    {
+        if (!Enum.IsDefined(provider))
+            throw new ArgumentOutOfRangeException(nameof(provider));
+        ValidateEnvelope(envelope);
+
+        var item = envelope.Providers.Single(p => string.Equals(p.Provider, provider.ToString(), StringComparison.Ordinal));
+        var state = ParseProviderState(item.State);
+        if (state != ApiCreditExportProviderState.Ok)
+            return new(provider, state, null, envelope.GeneratedAtUtc, null);
+
+        var buckets = new ApiCreditBucket[item.Buckets.Length];
+        for (int i = 0; i < item.Buckets.Length; i++)
+        {
+            var wire = item.Buckets[i];
+            buckets[i] = new ApiCreditBucket(
+                ParseBucketKind(wire.Kind),
+                wire.Currency,
+                wire.RemainingAmount,
+                wire.GrantedAmount,
+                wire.ExpiresAtUtc,
+                Name: null);
+        }
+
+        var reading = new ApiCreditReading(
+            provider,
+            AccountLabel: null,
+            item.Currency!,
+            item.TotalAvailable!.Value,
+            Array.AsReadOnly(buckets),
+            item.SoonestExpiryUtc);
+
+        var checkedAtUtc = item.CheckedAtUtc!.Value;
+        UsageStore.ValidateApiCreditCache(
+            new ApiCreditCache(UsageStore.ApiCreditCacheVersion, checkedAtUtc, reading), provider);
+
+        return new(provider, ApiCreditExportProviderState.Ok, checkedAtUtc, envelope.GeneratedAtUtc, reading);
+    }
+
+    private static ApiCreditExportProvider BuildProvider(ApiCreditState state)
+    {
+        string providerName = state.Provider.ToString();
+        if (state.Mode != ApiCreditSourceMode.Active)
+            return new(providerName, "off", null, null, null, null, []);
+
+        if (state.Failure?.Kind == ApiCreditFailureKind.LoginRequired)
+            return new(providerName, "loginRequired", null, null, null, null, []);
+
+        if (state.Reading is { } reading && state.LastSuccessfulCheckUtc is { } lastSuccess)
+        {
+            if (reading.Provider != state.Provider || reading.Buckets is null || reading.Buckets.Count > MaximumBuckets)
+                throw new InvalidDataException("Invalid API credit reading for export.");
+
+            var buckets = new ApiCreditExportBucket[reading.Buckets.Count];
+            for (int i = 0; i < reading.Buckets.Count; i++)
+            {
+                var bucket = reading.Buckets[i] ?? throw new InvalidDataException("Invalid API credit bucket.");
+                buckets[i] = new ApiCreditExportBucket(
+                    BucketKindToWire(bucket.Kind),
+                    bucket.Currency,
+                    bucket.RemainingAmount,
+                    bucket.GrantedAmount,
+                    bucket.ExpiresAtUtc?.ToUniversalTime());
+            }
+
+            return new(
+                providerName,
+                "ok",
+                lastSuccess.ToUniversalTime(),
+                reading.Currency,
+                reading.TotalAvailable,
+                reading.SoonestExpiryUtc?.ToUniversalTime(),
+                buckets);
+        }
+
+        return new(providerName, "none", null, null, null, null, []);
+    }
+
+    private static void ValidateProvider(ApiCreditExportProvider item)
+    {
+        var state = ParseProviderState(item.State);
+        if (state != ApiCreditExportProviderState.Ok)
+        {
+            if (item.CheckedAtUtc is not null ||
+                item.Currency is not null ||
+                item.TotalAvailable is not null ||
+                item.SoonestExpiryUtc is not null ||
+                item.Buckets is not { Length: 0 })
+            {
+                throw new InvalidDataException("Non-ok API credit export provider must omit reading fields.");
+            }
+            return;
+        }
+
+        if (item.CheckedAtUtc is not { } checkedAt || !IsValidUtcTimestamp(checkedAt) ||
+            !IsValidCurrencyCode(item.Currency) ||
+            item.TotalAvailable is not { } totalAvailable ||
+            totalAvailable < 0m || totalAvailable > MaximumAmount ||
+            item.Buckets is null || item.Buckets.Length > MaximumBuckets)
+        {
+            throw new InvalidDataException("Invalid ok API credit export provider.");
+        }
+
+        if (item.SoonestExpiryUtc is { } soonest && !IsValidUtcTimestamp(soonest))
+            throw new InvalidDataException("Invalid soonestExpiryUtc.");
+
+        decimal sum = 0m;
+        DateTimeOffset? expectedSoonest = null;
+        foreach (var bucket in item.Buckets)
+        {
+            if (bucket is null)
+                throw new InvalidDataException("Null API credit export bucket.");
+            _ = ParseBucketKind(bucket.Kind);
+            if (!string.Equals(bucket.Currency, item.Currency, StringComparison.Ordinal) ||
+                bucket.RemainingAmount < 0m || bucket.RemainingAmount > MaximumAmount ||
+                bucket.GrantedAmount is < 0m or > MaximumAmount ||
+                (bucket.ExpiresAtUtc is { } expiry && !IsValidUtcTimestamp(expiry)))
+            {
+                throw new InvalidDataException("Invalid API credit export bucket.");
+            }
+
+            try { sum = checked(sum + bucket.RemainingAmount); }
+            catch (OverflowException) { throw new InvalidDataException("API credit bucket sum overflow."); }
+
+            if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } activeExpiry &&
+                (expectedSoonest is null || activeExpiry < expectedSoonest.Value))
+            {
+                expectedSoonest = activeExpiry;
+            }
+        }
+
+        if (sum != totalAvailable || item.SoonestExpiryUtc != expectedSoonest)
+            throw new InvalidDataException("API credit export totals or expiry mismatch.");
+    }
+
+    private static void ValidateJsonStructure(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("API credit export root must be a JSON object.");
+
+        ValidateObjectFields(root, EnvelopeFields);
+        if (!IsExplicitUtcTimestampString(root.GetProperty("generatedAtUtc")))
+            throw new InvalidDataException("generatedAtUtc must be an explicit UTC ISO 8601 string.");
+
+        var providers = root.GetProperty("providers");
+        if (providers.ValueKind != JsonValueKind.Array || providers.GetArrayLength() != ProviderOrder.Count)
+            throw new InvalidDataException("providers must be a 3-element JSON array.");
+
+        foreach (var provider in providers.EnumerateArray())
+        {
+            if (provider.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Provider entry must be a JSON object.");
+            ValidateObjectFields(provider, ProviderFields);
+
+            if (!IsNullOrExplicitUtcTimestampString(provider.GetProperty("checkedAtUtc")) ||
+                !IsNullOrExplicitUtcTimestampString(provider.GetProperty("soonestExpiryUtc")))
+            {
+                throw new InvalidDataException("Provider timestamp must be null or an explicit UTC ISO 8601 string.");
+            }
+
+            var buckets = provider.GetProperty("buckets");
+            if (buckets.ValueKind != JsonValueKind.Array || buckets.GetArrayLength() > MaximumBuckets)
+                throw new InvalidDataException("buckets must be a JSON array within the bucket limit.");
+
+            foreach (var bucket in buckets.EnumerateArray())
+            {
+                if (bucket.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Bucket entry must be a JSON object.");
+                ValidateObjectFields(bucket, BucketFields);
+                if (!IsNullOrExplicitUtcTimestampString(bucket.GetProperty("expiresAtUtc")))
+                    throw new InvalidDataException("Bucket expiresAtUtc must be null or an explicit UTC ISO 8601 string.");
+            }
+        }
+    }
+
+    private static void ValidateObjectFields(JsonElement obj, HashSet<string> expectedFields)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in obj.EnumerateObject())
+        {
+            if (!expectedFields.Contains(property.Name) || !seen.Add(property.Name))
+                throw new InvalidDataException("Unexpected or duplicate JSON property in API credit export.");
+        }
+        if (seen.Count != expectedFields.Count)
+            throw new InvalidDataException("Missing required JSON property in API credit export.");
+    }
+
+    private static bool IsNullOrExplicitUtcTimestampString(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Null || IsExplicitUtcTimestampString(element);
+
+    private static bool IsExplicitUtcTimestampString(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String) return false;
+        string? raw = element.GetString();
+        if (string.IsNullOrEmpty(raw)) return false;
+        return raw.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ||
+               raw.EndsWith("+00:00", StringComparison.Ordinal) ||
+               raw.EndsWith("-00:00", StringComparison.Ordinal);
+    }
+
+    private static string BucketKindToWire(ApiCreditBucketKind kind) => kind switch
+    {
+        ApiCreditBucketKind.Purchased => "purchased",
+        ApiCreditBucketKind.Promotional => "promotional",
+        ApiCreditBucketKind.CloudCredit => "cloudCredit",
+        _ => throw new InvalidDataException("Unsupported API credit bucket kind.")
+    };
+
+    private static ApiCreditBucketKind ParseBucketKind(string? kind) => kind switch
+    {
+        "purchased" => ApiCreditBucketKind.Purchased,
+        "promotional" => ApiCreditBucketKind.Promotional,
+        "cloudCredit" => ApiCreditBucketKind.CloudCredit,
+        _ => throw new InvalidDataException("Invalid API credit bucket kind.")
+    };
+
+    private static ApiCreditExportProviderState ParseProviderState(string? state) => state switch
+    {
+        "ok" => ApiCreditExportProviderState.Ok,
+        "none" => ApiCreditExportProviderState.None,
+        "off" => ApiCreditExportProviderState.Off,
+        "loginRequired" => ApiCreditExportProviderState.LoginRequired,
+        _ => throw new InvalidDataException("Invalid API credit provider state.")
+    };
+
+    private static bool IsCanonicalLowercaseGuid(string? value) =>
+        value is { Length: 36 } &&
+        Guid.TryParseExact(value, "D", out var parsed) &&
+        string.Equals(value, parsed.ToString("D"), StringComparison.Ordinal);
+
+    private static bool IsValidUtcTimestamp(DateTimeOffset value) =>
+        value.Offset == TimeSpan.Zero &&
+        value >= DateTimeOffset.UnixEpoch &&
+        value.Year <= 9000;
+
+    private static bool IsValidCurrencyCode(string? currency) =>
+        currency is { Length: 3 } &&
+        currency[0] is >= 'A' and <= 'Z' &&
+        currency[1] is >= 'A' and <= 'Z' &&
+        currency[2] is >= 'A' and <= 'Z';
+
+    private static bool IsValidCleanText(string? value, int maximumLength)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > maximumLength) return false;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char ch = value[i];
+            if (ch < 32 || ch == 127) return false;
+            if (char.IsHighSurrogate(ch))
+            {
+                if (++i >= value.Length || !char.IsLowSurrogate(value[i])) return false;
+            }
+            else if (char.IsLowSurrogate(ch))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// Portable read-only HTTP client for hosts (e.g. macOS) that read synced API credit snapshots
+// from the private mobile site via a read-only service bearer token.
+internal sealed class ApiCreditRemoteClient : IDisposable
+{
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+    private readonly HttpClient http;
+    private readonly TimeSpan timeout;
+
+    internal static HttpClientHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseDefaultCredentials = false,
+        CheckCertificateRevocationList = true
+        // Preserve OS/default certificate and TLS validation. Never install a bypass callback.
+    };
+
+    internal ApiCreditRemoteClient(HttpMessageHandler? handler = null, TimeSpan? requestTimeout = null)
+    {
+        timeout = requestTimeout ?? DefaultTimeout;
+        http = new HttpClient(handler ?? CreateHandler())
+        {
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan
+        };
+    }
+
+    internal async Task<ApiCreditRemoteFetchResult> FetchAsync(
+        Uri endpoint,
+        string readToken,
+        CancellationToken cancellationToken = default)
+    {
+        if (!ApiCreditExportContract.IsValidEndpoint(endpoint))
+            return new(false, ApiCreditRemoteFetchFailure.Address);
+
+        try { ApiCreditExportContract.ValidateServiceToken(readToken); }
+        catch (ArgumentException) { return new(false, ApiCreditRemoteFetchFailure.Credential); }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        request.Headers.Add(ApiCreditExportContract.AuthorizationHeader, "Bearer " + readToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        try
+        {
+            using var response = await http
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+                .ConfigureAwait(false);
+            int status = (int)response.StatusCode;
+
+            if (status is 204 or 404)
+                return new(true, ApiCreditRemoteFetchFailure.Empty);
+            if (status is 401 or 403)
+                return new(false, ApiCreditRemoteFetchFailure.Unauthorized);
+            if (status is >= 300 and < 400)
+                return new(false, ApiCreditRemoteFetchFailure.Redirect);
+            if (status is >= 500 and < 600)
+                return new(false, ApiCreditRemoteFetchFailure.Server);
+            if (status != 200)
+                return new(false, ApiCreditRemoteFetchFailure.Rejected);
+
+            if (response.Content.Headers.ContentLength is > ApiCreditExportContract.MaximumBytes)
+                return new(false, ApiCreditRemoteFetchFailure.InvalidPayload);
+
+            byte[]? payload = await ReadBoundedAsync(response.Content, ApiCreditExportContract.MaximumBytes, deadline.Token)
+                .ConfigureAwait(false);
+            if (payload is null)
+                return new(false, ApiCreditRemoteFetchFailure.InvalidPayload);
+
+            try
+            {
+                var envelope = ApiCreditExportContract.ParseEnvelope(payload);
+                return new(true, ApiCreditRemoteFetchFailure.None, envelope);
+            }
+            catch (Exception error) when (error is InvalidDataException or JsonException)
+            {
+                return new(false, ApiCreditRemoteFetchFailure.InvalidPayload);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new(false, ApiCreditRemoteFetchFailure.Timeout);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return new(false, ApiCreditRemoteFetchFailure.Network);
+        }
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(
+        HttpContent content,
+        int maximumBytes,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var memory = new MemoryStream();
+        var buffer = new byte[4096];
+        int total = 0;
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+            total += read;
+            if (total > maximumBytes) return null;
+            memory.Write(buffer, 0, read);
+        }
+        return memory.ToArray();
+    }
+
+    public void Dispose() => http.Dispose();
+}
