@@ -912,3 +912,39 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 
 ### 수행하지 않은 검증 (0.17.0 배포)
 배포 번들의 native smoke, 운영 앱에서의 Google AI `지금 조회`·로그아웃, 배포 뒤 Claude `지금 조회`, 팝오버 실제 화면 문구, 장시간 주기 조회 관찰, 0.16.0으로 되돌리기.
+
+## 124. 0.18.0 배포: OpenAI API 크레딧 원격 읽기 (main `01b0d6d`)
+
+2026-12-13. Mac 0.17.0 / build 51을 **0.18.0 / build 52**로 교체했다. OpenAI Daybreak(고급 보안 기능 + 물리 FIDO2 키 필수) 환경에서 macOS `WKWebView`가 `ASAuthorizationError 1004`로 패스키와 USB 보안 키를 모두 차단하는 제약 때문에, 계정 보안 설정을 건드리지 않고 **Windows 2.20.0 → 개인 비공개 모바일 사이트(v26) → Mac 원격 읽기(`GET /api/api-credits`)** 방식으로 전환했다(기존 `WKWebView` 기반 Draft PR #289는 닫음). 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST이며 실제 사이트 주소·서비스 토큰·잔액·만료일은 기록하지 않았다.
+
+### 포함된 변경과 기준점
+| 항목 | 커밋 / PR |
+|---|---|
+| 공통 v1 송수신 계약·합성 픽스처·`ApiCreditRemoteClient` | PR #301 (`42e9dc8`, 검증 HEAD `5ce0c13`) |
+| `API_CREDITS_EXPORT.md` Sites 단일 서비스 토큰 반영 | PR #303 (`a19ffe6`, HEAD `a7157a5`) |
+| 공통 원격 상태 환원·패널 문구(`ApiCreditRemotePolicy`) 추출 | PR #307 (`469ba0f`, 검증 HEAD `f894782`) |
+| Mac OpenAI 원격 읽기 호스트·Keychain·smoke (`MacOpenAiRemoteCredits.cs` 등) | PR #304 (`25bad39`, 검증 HEAD `b0a05a4`) |
+| macOS `CheckCertificateRevocationList` 강제 제거(OS 기본 TLS 검증 유지, 검증 우회 없음) | PR #308 (`5c094a0`, 검증 HEAD `9fa762c`) |
+| Mac 버전 `0.18.0 / build 52` 및 `Mac/README.md` 갱신 | PR #309 (`01b0d6d`, HEAD `665da71`) |
+
+### 실기 진단과 수정 (PR #308)
+- PR #304 병합 후 첫 실기 조회에서 동일 Keychain 토큰·`siteOrigin`으로 `curl`은 `HTTP 200`이었으나 앱에서는 `remote.network`가 발생했다.
+- macOS `.NET 10` 진단에서 `UseNetworkFramework` 여부와 무관하게 `CheckCertificateRevocationList = true`가 `HttpRequestException (SecureConnectionError)` → `AuthenticationException`을 일으키고, `CheckCertificateRevocationList = false`(OS 기본 TLS 검증 유지)에서는 `HTTP 200`으로 통과함을 확인했다.
+- PR #308에서 인증서 검증 우회 없이 온라인 CRL 강제를 Windows(`OperatingSystem.IsWindows()`)에만 유지하고 macOS/Linux는 공식 상태 조회(`ProviderStatusClient`)와 동일하게 OS 기본 TLS 검증을 쓰도록 수정했다.
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 빌드 소스 main | `01b0d6d4c7d53d75176e04dd6fb6bd4c9970aa1a` (PR #309 병합) |
+| 도구 | .NET SDK 10.0.405, Xcode 27.2(27B52) |
+| 사전 임시 worktree 검증 | PR #304(`b0a05a4`) · PR #307(`f894782`) · PR #308(`9fa762c`) · PR #309(`665da71`) 각각 `check_repo_invariants.py` PASS, `bash Mac/build.sh` 경고·오류 0(`Shared.Tests` 292,673 PASS), `--smoke-test` 종료 코드 0, `lsregister -u` 후 등록 수 1 |
+| 운영 빌드·실행 | `bash Mac/build.sh --quit-running` 뒤 `env -i /usr/bin/open` 실행 |
+| 번들 | `CFBundleShortVersionString` **0.18.0**, `CFBundleVersion` **52**, 실행 후 `codesign --verify --deep --strict` 통과(종료 코드 0) |
+| SHA-256 실행 파일 | `9461081563bba94650cfed41cebe9b49b155cfdb93ef69ce01d130e52dcfb5f9` |
+| SHA-256 앱 DLL | `050ee21c6659aad49b3d4abc6c2927c6a86d7024d218f52e82ceee58a5c1ea98` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| 프로세스 / LaunchServices | 실행 프로세스 **1개**, LaunchServices 등록 수 **1** |
+| 실사용 확인 | PR #308 반영 후 운영 Mac 앱에서 `API 크레딧 · OpenAI` → `지금 조회` 정상 표시 확인(사용자 확인) |
+
+### 수행하지 않은 검증 (0.18.0 배포)
+배포 번들 자체의 native smoke, `0.18.0` 교체 직후 Claude·Google AI 재조회 및 OpenAI `연결 해제` 실기 확인, 장시간·절전 복귀 관찰, 0.17.0으로 되돌리기.
+
