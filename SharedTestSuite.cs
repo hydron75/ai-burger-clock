@@ -70,6 +70,7 @@ internal static class SharedTestSuite
             Report("API credit SQLite cache/validation (temporary SQLite)", await ApiCreditStorageTests.RunAsync(directory));
             Report("API credit monitor/polling/logout/cancellation (synthetic)", await ApiCreditMonitorTests.RunAsync(directory));
             Report("API credit panel wording/tones/details (synthetic)", ApiCreditPanelModelTests.Run());
+            Report("API credit export v1 contract/fixtures/remote client (synthetic)", await ApiCreditExportTests.RunAsync(directory));
             return total;
         }
         finally
