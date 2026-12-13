@@ -1,7 +1,8 @@
 namespace AiBurgerClock;
 
 internal sealed record WindowsQuotaExportStatus(bool Ready, bool Enabled, string SiteUrl,
-    bool Sending, DateTimeOffset? LastSuccessUtc, DateTimeOffset? RetryAtUtc, WindowsQuotaExportFailure Failure);
+    bool Sending, DateTimeOffset? LastSuccessUtc, DateTimeOffset? RetryAtUtc, WindowsQuotaExportFailure Failure,
+    bool CreditsEnabled, bool? CreditSuccess);
 
 // Single background sender; no await/file/network operation runs in a monitor callback or UI tick.
 // Settings are separate from UsageStore. Pending snapshots and delivery status are session-only.
@@ -24,6 +25,9 @@ internal sealed class WindowsQuotaExportService : IDisposable
     private Draft? pending;
     private Packet? retry;
     private CancellationTokenSource? activeRequest;
+    private Task creditWorker = Task.CompletedTask;
+    private CancellationTokenSource? activeCredit;
+    private bool? creditSuccess;
     private Task worker = Task.CompletedTask;
     private bool ready, running, stopped, saving;
     private long epoch, heartbeatDue, notBefore;
@@ -68,7 +72,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
                 DateTimeOffset? due = delayed ? clock.GetUtcNow() +
                     TimeSpan.FromSeconds(Math.Max(0, (double)(notBefore - clock.GetTimestamp()) / clock.TimestampFrequency)) : null;
                 return new(ready && settings is not null, settings?.Enabled == true && !saving && !stopped, settings?.SiteUrl ?? "",
-                    running, lastSuccess, due, failure);
+                    running, lastSuccess, due, failure, settings?.CreditsEnabled == true, creditSuccess);
             }
         }
     }
@@ -109,7 +113,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
         return await Task.Run<bool?>(() => { try { return credentials.Exists(); } catch { return null; } }).ConfigureAwait(false);
     }
 
-    internal async Task<bool> SaveAsync(bool enabled, string siteUrl, string? replacementToken)
+    internal async Task<bool> SaveAsync(bool enabled, string siteUrl, string? replacementToken, bool creditsEnabled = false)
     {
         await Initialization.ConfigureAwait(false);
         try
@@ -119,14 +123,15 @@ internal sealed class WindowsQuotaExportService : IDisposable
         catch { lock (sync) failure = WindowsQuotaExportFailure.Address; Notify(); return false; }
         try { if (replacementToken is not null) WindowsQuotaExportCredentials.Validate(replacementToken); }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Credential; Notify(); return false; }
-        CancellationTokenSource? cancel;
+        CancellationTokenSource? cancel, cancelCredit;
         lock (sync)
         {
             if (stopped || saving || settings is null) return false;
-            saving = true; epoch++; cancel = activeRequest;
+            saving = true; epoch++; cancel = activeRequest; cancelCredit = activeCredit; creditSuccess = null;
             pending = null; retry = null; delayed = false; failures = 0;
         }
         try { cancel?.Cancel(); } catch (ObjectDisposedException) { }
+        try { cancelCredit?.Cancel(); } catch (ObjectDisposedException) { }
         Notify();
         bool saved = false;
         await Task.Run(async () =>
@@ -144,7 +149,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
                     credentials.Replace(replacementToken);
                     failedPhase = WindowsQuotaExportFailure.Settings;
                 }
-                var updated = store.Update(enabled, siteUrl);
+                var updated = store.Update(enabled, siteUrl, creditsEnabled);
                 lock (sync)
                 {
                     if (settings?.SiteUrl != updated.SiteUrl) lastSuccess = null;
@@ -172,6 +177,60 @@ internal sealed class WindowsQuotaExportService : IDisposable
         lock (sync) if (stopped || saving || settings is null || settings.SiteUrl.Length == 0) return false;
         try { Offer(snapshot(), manual: true); return true; }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Payload; Notify(); return false; }
+    }
+
+    // Credits are ordered independently. No timer, quota retries or test button enqueue them.
+    internal void CreditsCompleted(IReadOnlyList<ApiCreditState> states)
+    {
+        lock (sync)
+        {
+            if (stopped || saving || settings is not { Enabled: true, CreditsEnabled: true }) return;
+            var previous = creditWorker;
+            var version = epoch;
+            var at = clock.GetUtcNow();
+            var snapshot = states.ToArray();
+            creditWorker = Task.Run(async () =>
+            {
+                await previous.ConfigureAwait(false);
+                await SendCreditsAsync(snapshot, at, version).ConfigureAwait(false);
+            });
+        }
+    }
+
+    private async Task SendCreditsAsync(ApiCreditState[] states, DateTimeOffset at, long version)
+    {
+        bool success = false;
+        try
+        {
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            await settingsGate.WaitAsync(request.Token).ConfigureAwait(false);
+            WindowsQuotaExportSettings reserved;
+            try
+            {
+                lock (sync) if (stopped || saving || version != epoch) return;
+                reserved = store.ReserveSequence(credits: true);
+                lock (sync)
+                {
+                    if (stopped || saving || version != epoch) return;
+                    settings = reserved;
+                    activeCredit = request;
+                }
+            }
+            finally { settingsGate.Release(); }
+            var body = ApiCreditExportContract.Serialize(states, reserved.SourceId, reserved.CreditSeq, at, appVersion);
+            var result = await transport.SendAsync(ApiCreditExportContract.Endpoint(reserved.SiteUrl), body, request.Token).ConfigureAwait(false);
+            success = result.Succeeded;
+        }
+        catch { /* Report only the outcome. Never persist credit payloads or exception text. */ }
+        finally
+        {
+            lock (sync)
+            {
+                activeCredit = null;
+                if (!stopped && version == epoch) creditSuccess = success;
+            }
+            Notify();
+        }
     }
 
     private void StartWorker()
@@ -282,9 +341,10 @@ internal sealed class WindowsQuotaExportService : IDisposable
         await Initialization.ConfigureAwait(false);
         while (true)
         {
-            Task current; lock (sync) current = worker;
+            Task current, credits; lock (sync) { current = worker; credits = creditWorker; }
+            await credits.ConfigureAwait(false);
             await current.ConfigureAwait(false);
-            lock (sync) if (!running && ReferenceEquals(current, worker)) return;
+            lock (sync) if (!running && ReferenceEquals(current, worker) && ReferenceEquals(credits, creditWorker)) return;
         }
     }
 

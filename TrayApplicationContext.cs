@@ -225,6 +225,7 @@ namespace AiBurgerClock
                 () => quotaMonitor?.Snapshot() ?? QuotaProviders.Boxes.Select(p => new QuotaState(p)).ToArray(),
                 typeof(TrayApplicationContext).Assembly.GetName().Version!.ToString(3));
             if (quotaMonitor is not null) mobileExportBridge = new(quotaMonitor, mobileExport.Completed);
+            if (credits is not null) credits.Export.Completed += mobileExport.CreditsCompleted;
             timer.Tick += delegate { RefreshStatus(true); mobileExport.Tick(); };
             RefreshAutoStartChecks();
             RefreshStatus(false);

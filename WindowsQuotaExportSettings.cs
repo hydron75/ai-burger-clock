@@ -2,12 +2,13 @@ using System.Text.Json;
 
 namespace AiBurgerClock;
 
-internal sealed record WindowsQuotaExportSettings(int Version, bool Enabled, string SiteUrl, string SourceId, long Seq);
+internal sealed record WindowsQuotaExportSettings(int Version, bool Enabled, string SiteUrl, string SourceId, long Seq,
+    bool CreditsEnabled = false, long CreditSeq = 0);
 internal interface IWindowsQuotaExportSettingsStore
 {
     WindowsQuotaExportSettings Load();
-    WindowsQuotaExportSettings Update(bool enabled, string siteUrl);
-    WindowsQuotaExportSettings ReserveSequence();
+    WindowsQuotaExportSettings Update(bool enabled, string siteUrl, bool creditsEnabled = false);
+    WindowsQuotaExportSettings ReserveSequence(bool credits = false);
 }
 
 // One normal tray process owns this Windows-only file. No token or account data.
@@ -41,6 +42,7 @@ internal sealed class WindowsQuotaExportSettingsStore(string path) : IWindowsQuo
             var value = JsonSerializer.Deserialize(stream, WindowsQuotaExportJson.Default.WindowsQuotaExportSettings);
             if (value is null || value.Version != 1 ||
                 !Guid.TryParseExact(value.SourceId, "D", out _) || value.Seq < 0 || value.Seq > MaximumSequence ||
+                value.CreditSeq is < 0 or > MaximumSequence ||
                 value.SiteUrl is null || (value.Enabled && value.SiteUrl.Length == 0))
                 throw new InvalidDataException("Invalid export settings.");
             if (value.SiteUrl.Length > 0) _ = Endpoint(value.SiteUrl);
@@ -48,26 +50,26 @@ internal sealed class WindowsQuotaExportSettingsStore(string path) : IWindowsQuo
         }
     }
 
-    public WindowsQuotaExportSettings Update(bool enabled, string siteUrl)
+    public WindowsQuotaExportSettings Update(bool enabled, string siteUrl, bool creditsEnabled = false)
     {
         lock (sync)
         {
             string normalized = siteUrl.Trim();
             if (normalized.Length > 0) normalized = Endpoint(normalized).GetLeftPart(UriPartial.Authority);
             else if (enabled) throw new ArgumentException("A site address is required.");
-            var next = Load() with { Enabled = enabled, SiteUrl = normalized };
+            var next = Load() with { Enabled = enabled, SiteUrl = normalized, CreditsEnabled = enabled && creditsEnabled };
             Write(next);
             return current = next;
         }
     }
 
-    public WindowsQuotaExportSettings ReserveSequence()
+    public WindowsQuotaExportSettings ReserveSequence(bool credits = false)
     {
         lock (sync)
         {
             var old = Load();
-            if (old.Seq == MaximumSequence) throw new InvalidDataException("Export sequence limit reached.");
-            var next = old with { Seq = old.Seq + 1 };
+            if ((credits ? old.CreditSeq : old.Seq) == MaximumSequence) throw new InvalidDataException("Export sequence limit reached.");
+            var next = credits ? old with { CreditSeq = old.CreditSeq + 1 } : old with { Seq = old.Seq + 1 };
             Write(next);
             return current = next;
         }

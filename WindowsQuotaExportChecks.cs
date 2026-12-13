@@ -130,9 +130,9 @@ internal static class WindowsQuotaExportChecks
     {
         private int updates;
         public WindowsQuotaExportSettings Load() => inner.Load();
-        public WindowsQuotaExportSettings ReserveSequence() => inner.ReserveSequence();
-        public WindowsQuotaExportSettings Update(bool enabled, string siteUrl) => ++updates == 2
-            ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl);
+        public WindowsQuotaExportSettings ReserveSequence(bool credits = false) => inner.ReserveSequence(credits);
+        public WindowsQuotaExportSettings Update(bool enabled, string siteUrl, bool creditsEnabled = false) => ++updates == 2
+            ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl, creditsEnabled);
     }
 
     internal static async Task<int> RunAsync()

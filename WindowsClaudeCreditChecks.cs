@@ -29,6 +29,52 @@ internal static class WindowsApiCreditChecks
             count++;
         }
 
+        using (var f = new WindowsQuotaExportChecks.Fixture())
+        using (var monitor = new ApiCreditMonitor(new SyntheticReader(), utcNow: f.Time.GetUtcNow))
+        {
+            const ApiCreditProvider provider = ApiCreditProvider.Claude;
+            const string origin = "https://quota.example.test";
+            var bridge = new WindowsCreditExportBridge(monitor);
+            bridge.Completed += f.Service.CreditsCompleted;
+            await f.Service.Initialization;
+            bridge.Off(provider, notify: true);
+            await f.Service.WaitForIdleAsync();
+            Check(!f.Service.Status.CreditsEnabled && f.Http.Count == 0 && f.Vault.Reads == 0, "credit export defaults off");
+            Check(await f.Service.SaveAsync(true, origin, null, creditsEnabled: true), "explicit credit opt-in");
+            bridge.Off(provider, notify: false);
+            WindowsApiCredits.ActivateAfterLogin(monitor, provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            Check(bridge.Refresh(provider) == ApiCreditRefreshBlockReason.Cooldown, "blocked refresh");
+            await f.Service.WaitForIdleAsync();
+            Check(f.Http.Count == 0, "no export on save, cleanup, login read or cooldown");
+            f.Time.Advance(TimeSpan.FromMinutes(2));
+            Check(bridge.Refresh(provider) == ApiCreditRefreshBlockReason.None, "manual credit refresh accepted");
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            await f.Service.WaitForIdleAsync();
+            Check(f.Http.Count == 1 && f.Http.Last.Uri == ApiCreditExportContract.Endpoint(origin) &&
+                f.Http.Last.Header == "Bearer " + WindowsQuotaExportChecks.Credentials.SyntheticToken &&
+                f.Http.Last.Body.AsSpan().SequenceEqual(ApiCreditExportContract.Serialize(monitor.Snapshot(),
+                    f.Store.Load().SourceId, 1, f.Time.GetUtcNow(), "0.0.0-synthetic")), "one exact manual v1 PUT");
+            bridge.Off(provider, notify: true);
+            bridge.Off(provider, notify: true);
+            await f.Service.WaitForIdleAsync();
+            var final = ApiCreditExportContract.ParseEnvelope(f.Http.Last.Body);
+            Check(f.Http.Count == 3 && final.Seq == 3 && final.Providers.All(p => p.State == "off" && p.Buckets.Length == 0),
+                "turn off and logout each send a cleared snapshot");
+            var saved = new WindowsQuotaExportSettingsStore(f.SettingsPath).Load();
+            Check(saved.CreditsEnabled && saved.CreditSeq == 3 && saved.Seq == 0, "independent durable credit sequence");
+            f.Time.Advance(WindowsQuotaExportService.HeartbeatInterval);
+            f.Service.Tick();
+            await f.Service.WaitForIdleAsync();
+            Check(f.Http.Count == 4 && f.Http.Last.Uri.AbsolutePath == "/api/quota" && f.Store.Load().Seq == 1,
+                "heartbeat only sends quota");
+            await f.Service.SaveAsync(false, origin, null, creditsEnabled: true);
+            bridge.Off(provider, notify: true);
+            await f.Service.WaitForIdleAsync();
+            Check(f.Http.Count == 4 && !f.Store.Load().CreditsEnabled, "master off clears credit consent");
+            await monitor.StopAsync();
+        }
+
         const string billing = ApiCreditPages.ClaudeUrl;
         Check(CreditSite.Claude.Parse(new(billing, "Billing\nCredit balance\n$2.50")).IsSuccess, "billing parsed");
         foreach (string? text in new[] { null, "Sign in", "Verify you are human", "Billing\nAccess denied" })
