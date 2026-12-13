@@ -845,7 +845,7 @@ namespace AiBurgerClock
                     statusWindow.SetFeedback(truncatedNoteFeedback ?? FeedbackText.RecordSaved(provider, type, schedule));
                     if (!exiting)
                     {
-                        if (!statusWindow.Visible) RefreshStatus(false);
+                        if (!statusWindow.Visible) RefreshStatus(true);
                         statusWindow.ShowNearTray();
                     }
                 }
@@ -857,7 +857,7 @@ namespace AiBurgerClock
                     statusWindow.SetFeedback(FeedbackText.RecordFailed(error.Message), true);
                     if (!exiting)
                     {
-                        if (!statusWindow.Visible) RefreshStatus(false);
+                        if (!statusWindow.Visible) RefreshStatus(true);
                         statusWindow.ShowNearTray();
                     }
                 }
