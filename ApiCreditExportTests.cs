@@ -328,6 +328,184 @@ internal static class ApiCreditExportTests
         Check(openAiSnap.ToString() == nameof(ApiCreditRemoteProviderSnapshot), "snapshot ToString hides balance");
         Check(okResult.ToString() == nameof(ApiCreditRemoteFetchResult), "fetch result ToString hides envelope");
 
+        // 8. Shared ApiCreditRemotePolicy state reduction, snapshot projection, cache restore, and panel wording.
+        var initialOpenAi = new ApiCreditState(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active);
+        var fetchNow = new DateTimeOffset(2035, 4, 15, 0, 10, 0, TimeSpan.Zero);
+
+        var okReduced = ApiCreditRemotePolicy.Reduce(initialOpenAi, ApiCreditProvider.OpenAI, okResult, fetchNow);
+        Check(okReduced.CacheAction == ApiCreditRemoteCacheAction.Write &&
+              okReduced.CacheToWrite is not null &&
+              okReduced.Notice.Length == 0 &&
+              !okReduced.NoticeIsError &&
+              okReduced.State.LastSuccessfulCheckUtc == new DateTimeOffset(2035, 4, 15, 0, 2, 0, TimeSpan.Zero) &&
+              okReduced.State.CheckedAtUtc == fetchNow &&
+              !okReduced.State.IsPrevious &&
+              okReduced.State.Failure is null &&
+              okReduced.State.CacheError.Length == 0,
+            "policy Reduce Ok preserves Windows CheckedAtUtc and requests cache write");
+        Check(okReduced.ToString() == nameof(ApiCreditRemoteReduction), "reduction ToString hides payload");
+
+        // Panel renders Ok reading as Good, stale after 24h as Muted (이전), and expired bucket as Caution.
+        var freshSection = ApiCreditPanelModel.Section([okReduced.State], fetchNow);
+        Check(freshSection is { Rows.Count: 1 } &&
+              freshSection.Rows[0].Tone == PanelTone.Good &&
+              freshSection.Rows[0].ValueText.Contains("$101.25", StringComparison.Ordinal),
+            "panel renders fresh remote Ok reading");
+
+        var after24h = okReduced.State.LastSuccessfulCheckUtc!.Value.AddHours(24);
+        var projectedStale = ApiCreditRemotePolicy.ProjectSnapshot(
+            okReduced.State, after24h, ApiCreditMonitor.KstDateKey(fetchNow), 5, fetchNow.AddSeconds(60));
+        Check(projectedStale.IsPrevious &&
+              projectedStale.CooldownUntilUtc is null &&
+              projectedStale.DailyCountUsed == 0,
+            "ProjectSnapshot marks >24h stale, clears elapsed cooldown, and resets KST daily count");
+        var staleSection = ApiCreditPanelModel.Section([projectedStale], after24h);
+        Check(staleSection is { Rows.Count: 1 } &&
+              staleSection.Rows[0].Tone == PanelTone.Muted &&
+              staleSection.Rows[0].ValueText.Contains("(이전)", StringComparison.Ordinal),
+            "panel renders stale remote reading as previous");
+
+        var afterExpiry = new DateTimeOffset(2035, 5, 2, 0, 0, 0, TimeSpan.Zero);
+        var expiredSection = ApiCreditPanelModel.Section([okReduced.State], afterExpiry);
+        Check(expiredSection is { Rows.Count: 1 } &&
+              expiredSection.Rows[0].Tone == PanelTone.Caution &&
+              expiredSection.Rows[0].ValueText.Contains(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal),
+            "panel renders expired remote bucket warning");
+
+        // Corrupt daily count error clears on the next KST day.
+        var corruptState = initialOpenAi with { CacheError = ApiCreditMonitor.DailyCountCorruptErrorText };
+        var nextKstDay = fetchNow.AddDays(1);
+        var clearedCorrupt = ApiCreditRemotePolicy.ProjectSnapshot(
+            corruptState, nextKstDay, ApiCreditMonitor.KstDateKey(fetchNow), ApiCreditMonitor.DailyRefreshLimit, null);
+        Check(clearedCorrupt.CacheError.Length == 0 && clearedCorrupt.DailyCountUsed == 0,
+            "ProjectSnapshot clears corrupt daily count error on next KST day");
+
+        // Non-failure notices (Empty, None, Off) preserve existing reading as previous and populate remote detail wording.
+        var emptyReduced = ApiCreditRemotePolicy.Reduce(
+            okReduced.State, ApiCreditProvider.OpenAI, new(true, ApiCreditRemoteFetchFailure.Empty), fetchNow.AddMinutes(5));
+        Check(emptyReduced.CacheAction == ApiCreditRemoteCacheAction.None &&
+              !emptyReduced.NoticeIsError &&
+              emptyReduced.Notice == ApiCreditRemotePolicy.RemoteEmptyNoticeText &&
+              emptyReduced.State.Reading is not null &&
+              emptyReduced.State.IsPrevious &&
+              emptyReduced.State.Failure is null &&
+              emptyReduced.State.CacheError == ApiCreditRemotePolicy.RemoteDetailText(ApiCreditRemotePolicy.RemoteEmptyNoticeText),
+            "policy Reduce Empty keeps prior reading and sets remote status detail");
+        var emptySection = ApiCreditPanelModel.Section([emptyReduced.State], fetchNow.AddMinutes(5));
+        Check(emptySection is { Rows.Count: 1 } &&
+              emptySection.Rows[0].Detail.Contains(ApiCreditRemotePolicy.RemoteEmptyNoticeText, StringComparison.Ordinal),
+            "panel detail surfaces shared remote empty status wording");
+
+        var parsedNone = ApiCreditExportContract.ParseEnvelope(serializedNone);
+        var noneReduced = ApiCreditRemotePolicy.Reduce(
+            okReduced.State, ApiCreditProvider.OpenAI, new(true, ApiCreditRemoteFetchFailure.None, parsedNone), fetchNow.AddMinutes(6));
+        Check(noneReduced.CacheAction == ApiCreditRemoteCacheAction.None &&
+              !noneReduced.NoticeIsError &&
+              noneReduced.State.Reading is not null &&
+              noneReduced.State.CacheError == ApiCreditRemotePolicy.RemoteDetailText(ApiCreditRemotePolicy.RemoteNoneNoticeText(ApiCreditProvider.OpenAI)),
+            "policy Reduce None preserves reading and uses shared provider wording");
+
+        var parsedMixed = ApiCreditExportContract.ParseEnvelope(serializedMixed);
+        var offReduced = ApiCreditRemotePolicy.Reduce(
+            initialOpenAi, ApiCreditProvider.GoogleAi, new(true, ApiCreditRemoteFetchFailure.None, parsedMixed), fetchNow.AddMinutes(7));
+        Check(offReduced.CacheAction == ApiCreditRemoteCacheAction.None &&
+              !offReduced.NoticeIsError &&
+              offReduced.State.Reading is null &&
+              offReduced.State.CacheError == ApiCreditRemotePolicy.RemoteDetailText(ApiCreditRemotePolicy.RemoteOffNoticeText(ApiCreditProvider.GoogleAi)),
+            "policy Reduce Off uses shared provider wording");
+
+        // LoginRequired clears prior reading and requests cache deletion.
+        var claudeWithReading = new ApiCreditState(
+            ApiCreditProvider.Claude, Mode: ApiCreditSourceMode.Active,
+            Reading: okReduced.State.Reading! with { Provider = ApiCreditProvider.Claude },
+            LastSuccessfulCheckUtc: okReduced.State.LastSuccessfulCheckUtc);
+        var loginReqReduced = ApiCreditRemotePolicy.Reduce(
+            claudeWithReading, ApiCreditProvider.Claude, new(true, ApiCreditRemoteFetchFailure.None, parsedMixed), fetchNow.AddMinutes(8));
+        Check(loginReqReduced.CacheAction == ApiCreditRemoteCacheAction.Delete &&
+              loginReqReduced.NoticeIsError &&
+              loginReqReduced.State.Reading is null &&
+              loginReqReduced.State.LastSuccessfulCheckUtc is null &&
+              loginReqReduced.State.Failure is { Kind: ApiCreditFailureKind.LoginRequired, Rule: "remote.loginRequired" } &&
+              loginReqReduced.Notice == ApiCreditRemotePolicy.RemoteLoginRequiredNoticeText(ApiCreditProvider.Claude),
+            "policy Reduce LoginRequired clears prior balance and requests cache deletion");
+        var loginReqSection = ApiCreditPanelModel.Section([loginReqReduced.State], fetchNow.AddMinutes(8));
+        Check(loginReqSection is { Rows.Count: 1 } &&
+              loginReqSection.Rows[0].Tone == PanelTone.Danger &&
+              loginReqSection.Rows[0].ValueText.Contains(ApiCreditPanelModel.LoginRequiredValue, StringComparison.Ordinal),
+            "panel renders remote LoginRequired as Danger without balance");
+
+        // Fetch failures map cleanly to FailureKind, Rule, and shared notice wording.
+        foreach (var (fetchFail, expectedKind, expectedRule) in new[]
+        {
+            (ApiCreditRemoteFetchFailure.Unauthorized, ApiCreditFailureKind.Unreachable, "remote.unauthorized"),
+            (ApiCreditRemoteFetchFailure.InvalidPayload, ApiCreditFailureKind.FormatChanged, "remote.invalidPayload"),
+            (ApiCreditRemoteFetchFailure.Redirect, ApiCreditFailureKind.Unreachable, "remote.redirect"),
+            (ApiCreditRemoteFetchFailure.Server, ApiCreditFailureKind.Unreachable, "remote.server"),
+            (ApiCreditRemoteFetchFailure.Timeout, ApiCreditFailureKind.Unreachable, "remote.timeout"),
+            (ApiCreditRemoteFetchFailure.Rejected, ApiCreditFailureKind.Unreachable, "remote.rejected"),
+            (ApiCreditRemoteFetchFailure.Address, ApiCreditFailureKind.Unreachable, "remote.address"),
+            (ApiCreditRemoteFetchFailure.Credential, ApiCreditFailureKind.Unreachable, "remote.credential"),
+            (ApiCreditRemoteFetchFailure.Network, ApiCreditFailureKind.Unreachable, "remote.network")
+        })
+        {
+            var reduced = ApiCreditRemotePolicy.Reduce(
+                okReduced.State, ApiCreditProvider.OpenAI, new(false, fetchFail), fetchNow.AddMinutes(9));
+            Check(reduced.CacheAction == ApiCreditRemoteCacheAction.None &&
+                  reduced.NoticeIsError &&
+                  reduced.State.Reading is not null &&
+                  reduced.State.IsPrevious &&
+                  reduced.State.Failure is { } failure &&
+                  failure.Kind == expectedKind &&
+                  failure.Rule == expectedRule &&
+                  reduced.State.CacheError == reduced.Notice &&
+                  reduced.Notice.Length > 0,
+                $"policy Reduce failure maps {fetchFail} -> {expectedRule}");
+        }
+
+        // Local pre-fetch failures map cleanly.
+        foreach (var (localFail, expectedRule, expectedNotice) in new[]
+        {
+            (ApiCreditRemoteLocalFailure.InvalidAddress, "remote.address", ApiCreditRemotePolicy.RemoteAddressSetupNoticeText),
+            (ApiCreditRemoteLocalFailure.MissingCredential, "remote.credential", ApiCreditRemotePolicy.RemoteMissingCredentialNoticeText),
+            (ApiCreditRemoteLocalFailure.CredentialStoreReadFailed, "remote.credential", ApiCreditRemotePolicy.RemoteCredentialReadFailedNoticeText),
+            (ApiCreditRemoteLocalFailure.InvalidCredential, "remote.credential", ApiCreditRemotePolicy.RemoteCredentialSetupNoticeText)
+        })
+        {
+            var reduced = ApiCreditRemotePolicy.ReduceLocalFailure(okReduced.State, localFail, fetchNow.AddMinutes(10));
+            Check(reduced.CacheAction == ApiCreditRemoteCacheAction.None &&
+                  reduced.NoticeIsError &&
+                  reduced.State.Failure is { Kind: ApiCreditFailureKind.Unreachable } failure &&
+                  failure.Rule == expectedRule &&
+                  reduced.Notice == expectedNotice &&
+                  reduced.State.CacheError == expectedNotice,
+                $"policy ReduceLocalFailure maps {localFail}");
+        }
+
+        // ApplyRestoredCache restores only when active and unchecked, and keeps read errors.
+        var restored = ApiCreditRemotePolicy.ApplyRestoredCache(initialOpenAi, okReduced.CacheToWrite);
+        Check(restored.Reading is not null &&
+              restored.LastSuccessfulCheckUtc == okReduced.CacheToWrite!.SuccessfulAtUtc &&
+              restored.IsPrevious,
+            "ApplyRestoredCache restores cached reading as previous");
+        var skippedChecked = ApiCreditRemotePolicy.ApplyRestoredCache(emptyReduced.State, okReduced.CacheToWrite);
+        Check(ReferenceEquals(skippedChecked, emptyReduced.State), "ApplyRestoredCache skips already-checked state");
+        var readErrOnly = ApiCreditRemotePolicy.ApplyRestoredCache(initialOpenAi, null, ApiCreditRemotePolicy.CacheReadErrorText);
+        Check(readErrOnly.CacheError == ApiCreditRemotePolicy.CacheReadErrorText, "ApplyRestoredCache surfaces cache read error");
+
+        // Cooldown clearing policy on reconfigure.
+        Check(ApiCreditRemotePolicy.ShouldClearCooldownOnReconfigure(okReduced.State, originChanged: true),
+            "origin change clears cooldown");
+        Check(ApiCreditRemotePolicy.ShouldClearCooldownOnReconfigure(loginReqReduced.State, originChanged: false),
+            "LoginRequired clears cooldown on reconfigure");
+        var unauthState = ApiCreditRemotePolicy.Reduce(
+            okReduced.State, ApiCreditProvider.OpenAI, new(false, ApiCreditRemoteFetchFailure.Unauthorized), fetchNow).State;
+        Check(ApiCreditRemotePolicy.ShouldClearCooldownOnReconfigure(unauthState, originChanged: false),
+            "remote.unauthorized clears cooldown on reconfigure");
+        var netErrState = ApiCreditRemotePolicy.Reduce(
+            okReduced.State, ApiCreditProvider.OpenAI, new(false, ApiCreditRemoteFetchFailure.Network), fetchNow).State;
+        Check(!ApiCreditRemotePolicy.ShouldClearCooldownOnReconfigure(netErrState, originChanged: false),
+            "remote.network preserves cooldown when origin unchanged");
+
         return assertions;
     }
 
