@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AppKit;
 using CoreGraphics;
 using Foundation;
@@ -15,8 +16,14 @@ namespace AiBurgerClock;
 // card's AI Studio page); its address line is then not repeated in the text, as in the Windows popup. Only a tip that
 // scrolls or offers a link takes mouse input and stays while the cursor is on it. Other tooltips (buttons, schedule,
 // options) stay system tooltips.
-internal static class MacDetailTip
+internal static partial class MacDetailTip
 {
+    [GeneratedRegex(@"\s+|\S+")]
+    private static partial Regex WrapTokenRegex();
+
+    [GeneratedRegex(@"\S+")]
+    private static partial Regex WordTokenRegex();
+
     internal const double Width = 320;
     internal const double Padding = 8;
     private const double TextWidth = Width - 2 * Padding;
@@ -74,7 +81,7 @@ internal static class MacDetailTip
         foreach (string logical in text.ReplaceLineEndings("\n").Split('\n'))
         {
             string line = "", space = "";
-            foreach (System.Text.RegularExpressions.Match token in System.Text.RegularExpressions.Regex.Matches(logical, @"\s+|\S+"))
+            foreach (Match token in WrapTokenRegex().Matches(logical))
             {
                 string word = token.Value;
                 if (string.IsNullOrWhiteSpace(word)) { space += word; continue; }
@@ -140,7 +147,7 @@ internal static class MacDetailTip
     {
         var layout = new TextLayout(text);
         var ruler = new Ruler();
-        foreach (System.Text.RegularExpressions.Match token in System.Text.RegularExpressions.Regex.Matches(text, @"\S+"))
+        foreach (Match token in WordTokenRegex().Matches(text))
             if (ruler.Width(token.Value) <= TextWidth && !layout.Lines.Any(line => line.Contains(token.Value, StringComparison.Ordinal)))
                 return token.Value;
         return null;

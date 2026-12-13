@@ -240,7 +240,7 @@ internal sealed class MacApiCreditWeb(MacApiCreditSite site, string directory, A
         Encoding.UTF8.GetBytes(site.Key + "-api-credit\n" + Path.GetFullPath(directory))).AsSpan(0, 16)).ToString("D");
 
     private WKWebViewConfiguration Configuration() =>
-        new() { WebsiteDataStore = WKWebsiteDataStore.Create(new NSUuid(storeId)) };
+        MacGeminiWebKit.Configuration(new NSUuid(storeId));
 
     public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
         CancellationToken cancellationToken)
@@ -332,11 +332,8 @@ internal sealed class MacApiCreditWeb(MacApiCreditSite site, string directory, A
             view.ConfirmButton = confirm;
             content.AddSubview(confirm);
         }
-        var login = new NSWindow(new CGRect(240, 160, 960, 720),
-            NSWindowStyle.Titled | NSWindowStyle.Closable | NSWindowStyle.Miniaturizable | NSWindowStyle.Resizable,
-            NSBackingStore.Buffered, false)
-        { Title = site.Name + " API 크레딧 로그인", ContentView = content };
-        login.ReleaseWhenClosed(false);
+        NSWindow login = MacGeminiWebKit.CreateWindow(new CGRect(240, 160, 960, 720),
+            site.Name + " API 크레딧 로그인", content);
         NSObject observer = NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.WillCloseNotification,
             // On the next run-loop turn: the window is never released inside its own close notification.
             _ => runOnMainThread(() => { if (window == login) closed.Cancel(); }), login);

@@ -16,18 +16,21 @@ internal static class MacGeminiWebKit
     // removes the store by this identifier. The user agent and every other setting stay at the WKWebView defaults.
     internal static readonly NSUuid DataStoreId = new("5c1b0e2a-7d3f-4b8e-9a61-2f4d8e0b7c13");
 
-    internal static WKWebViewConfiguration Configuration(bool restrictPlayback)
+    internal static WKWebViewConfiguration Configuration(bool restrictPlayback) =>
+        Configuration(DataStoreId, restrictPlayback);
+
+    internal static WKWebViewConfiguration Configuration(NSUuid dataStoreId, bool restrictPlayback = false)
     {
-        var configuration = new WKWebViewConfiguration { WebsiteDataStore = WKWebsiteDataStore.Create(DataStoreId) };
+        var configuration = new WKWebViewConfiguration { WebsiteDataStore = WKWebsiteDataStore.Create(dataStoreId) };
         // Hidden reads never start audio or video on their own (no autoplay without a user gesture).
         if (restrictPlayback) configuration.MediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypes.All;
         return configuration;
     }
 
-    internal static NSWindow CreateWindow(CGRect frame, string title, WKWebView web)
+    internal static NSWindow CreateWindow(CGRect frame, string title, NSView content)
     {
         var window = new NSWindow(frame, NSWindowStyle.Titled | NSWindowStyle.Closable | NSWindowStyle.Miniaturizable | NSWindowStyle.Resizable,
-            NSBackingStore.Buffered, false) { Title = title, ContentView = web };
+            NSBackingStore.Buffered, false) { Title = title, ContentView = content };
         // Owned and released by this code only (a closed window must not release itself a second time).
         window.ReleaseWhenClosed(false);
         return window;
