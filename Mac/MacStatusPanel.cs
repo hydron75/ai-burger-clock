@@ -56,12 +56,16 @@ internal sealed class MacStatusPanel : IDisposable
     // API credits: a section of its own below the check times (which belong to the status checks, not to the manual
     // credit read), above the buttons; in the panel only while a source is on.
     private NSStackView? creditSection;
-    private readonly List<(CardView Box, NSTextField Heading, NSTextField Value)> credits = [];
+    private string creditLayoutKey = "";
+    private readonly List<CreditViews> credits = [];
 
     private sealed record Card(CardView View, NSTextField Heading, NSTextField Official, NSTextField Reason, NSMenu Menu);
     // One box per shared section; its rows and bars are cached by row ID (unique within a box, the placeholder included).
     private sealed record QuotaViews(CardView Box, NSTextField Heading, NSTextField? Scope,
         Dictionary<string, QuotaRowView> Rows, Dictionary<string, UsageBarView> Bars, NSTextField Metadata);
+    private sealed record CreditBarViews(QuotaRowView Row, UsageBarView Bar);
+    private sealed record CreditViews(ApiCreditProvider Provider, CardView Box, NSTextField Heading, NSTextField Value,
+        IReadOnlyList<CreditBarViews> Bars, NSTextField? Overflow);
 
     internal MacStatusPanel(Action requestRefresh, Action showStatistics, Action<bool> changeHoliday,
         Action<bool> changeAutoStart, Action<ProviderKind> openPage, Action openAiStudio,
@@ -366,12 +370,59 @@ internal sealed class MacStatusPanel : IDisposable
         if (metadataVisibilityChanged) FitContent();
     }
 
-    // Read-only boxes like the quota boxes: name, value and the shared detail tip. No click, menu or Provider card.
+    private static QuotaProvider CreditBarProvider(ApiCreditProvider provider) => provider switch
+    {
+        ApiCreditProvider.Claude => QuotaProvider.Claude,
+        ApiCreditProvider.OpenAI => QuotaProvider.Codex,
+        ApiCreditProvider.GoogleAi => QuotaProvider.Gemini,
+        _ => QuotaProvider.Codex
+    };
+
+    private static (NSTextField Heading, NSTextField Value) CreditHeaderWithSummary(NSStackView lines, string nameText, int textWidth)
+    {
+        var heading = new NSTextField
+        {
+            StringValue = nameText, Editable = false, Selectable = false, Bordered = false, Bezeled = false,
+            DrawsBackground = false, Font = MacControls.Font(12, bold: true), TextColor = NSColor.Label,
+            UsesSingleLineMode = true, MaximumNumberOfLines = 1, LineBreakMode = NSLineBreakMode.Clipping,
+            TranslatesAutoresizingMaskIntoConstraints = false
+        };
+        var value = new NSTextField
+        {
+            StringValue = "", Editable = false, Selectable = false, Bordered = false, Bezeled = false,
+            DrawsBackground = false, Font = MacControls.Font(10, false), TextColor = NSColor.Label,
+            Alignment = NSTextAlignment.Right, UsesSingleLineMode = true, MaximumNumberOfLines = 1,
+            LineBreakMode = NSLineBreakMode.TruncatingTail, TranslatesAutoresizingMaskIntoConstraints = false
+        };
+        nfloat headingWidth = (nfloat)Math.Ceiling(heading.IntrinsicContentSize.Width);
+        nfloat headerHeight = (nfloat)Math.Ceiling(heading.IntrinsicContentSize.Height);
+        var header = new NSView { TranslatesAutoresizingMaskIntoConstraints = false };
+        header.AddSubview(heading);
+        header.AddSubview(value);
+        NSLayoutConstraint.ActivateConstraints([
+            header.WidthAnchor.ConstraintEqualTo(textWidth),
+            header.HeightAnchor.ConstraintEqualTo(headerHeight),
+            heading.LeadingAnchor.ConstraintEqualTo(header.LeadingAnchor),
+            heading.TopAnchor.ConstraintEqualTo(header.TopAnchor),
+            heading.BottomAnchor.ConstraintEqualTo(header.BottomAnchor),
+            heading.WidthAnchor.ConstraintEqualTo(headingWidth),
+            value.LeadingAnchor.ConstraintEqualTo(heading.TrailingAnchor, 6),
+            value.TrailingAnchor.ConstraintEqualTo(header.TrailingAnchor),
+            value.CenterYAnchor.ConstraintEqualTo(heading.CenterYAnchor)]);
+        lines.AddArrangedSubview(header);
+        lines.SetCustomSpacing(3, header);
+        return (heading, value);
+    }
+
+    // Read-only boxes like the quota boxes: name, summary/bars, optional overflow notice and the shared detail tip.
+    // Rebuilt whenever ApiCreditPanelModel.LayoutKey changes so bar count or overflow changes leave no blank space.
     private void UpdateCredits(ApiCreditSectionText? section)
     {
+        string key = ApiCreditPanelModel.LayoutKey(section);
         bool refit = false;
-        if (section is null || section.Rows.Count != credits.Count)
+        if (key != creditLayoutKey)
         {
+            creditLayoutKey = key;
             if (creditSection is not null)
             {
                 root.RemoveView(creditSection);
@@ -385,18 +436,45 @@ internal sealed class MacStatusPanel : IDisposable
                 creditSection = Stack(vertical: true, spacing: 6);
                 creditSection.AddArrangedSubview(Line(section.Heading, 13, bold: true));
                 int textWidth = ContentWidth - CardPadding * 2;
-                foreach (ApiCreditRowText _ in section.Rows)
+                foreach (ApiCreditRowText row in section.Rows)
                 {
                     var (box, lines) = Box(press: null);
-                    NSTextField heading = QuotaLine(lines, 12, bold: true);
-                    // The value line may wrap (an expired notice with its check time).
-                    NSTextField value = Line("", 11, width: textWidth);
-                    value.UsesSingleLineMode = false;
-                    value.MaximumNumberOfLines = 2;
-                    value.LineBreakMode = NSLineBreakMode.ByWordWrapping;
-                    lines.AddArrangedSubview(value);
+                    NSTextField heading;
+                    NSTextField value;
+                    var barViews = new List<CreditBarViews>(row.Bars.Count);
+                    if (row.Bars.Count > 0)
+                    {
+                        (heading, value) = CreditHeaderWithSummary(lines, row.NameText, textWidth);
+                        foreach (ApiCreditBarText _ in row.Bars)
+                        {
+                            var rowView = new QuotaRowView(textWidth);
+                            // The bar is this row's single VoiceOver element (matching quota bars).
+                            rowView.HideFromAccessibility();
+                            lines.AddArrangedSubview(rowView);
+                            var bar = new UsageBarView(textWidth);
+                            lines.AddArrangedSubview(bar);
+                            lines.SetCustomSpacing(3, bar);
+                            barViews.Add(new(rowView, bar));
+                        }
+                    }
+                    else
+                    {
+                        heading = QuotaLine(lines, 12, bold: true);
+                        // The value line may wrap (an expired notice with its check time).
+                        value = Line("", 11, width: textWidth);
+                        value.UsesSingleLineMode = false;
+                        value.MaximumNumberOfLines = 2;
+                        value.LineBreakMode = NSLineBreakMode.ByWordWrapping;
+                        lines.AddArrangedSubview(value);
+                    }
+                    NSTextField? overflow = null;
+                    if (row.OverflowBarCount > 0)
+                    {
+                        overflow = QuotaLine(lines, 10);
+                        overflow.TextColor = NSColor.SecondaryLabel;
+                    }
                     creditSection.AddArrangedSubview(box);
-                    credits.Add((box, heading, value));
+                    credits.Add(new(row.Provider, box, heading, value, barViews, overflow));
                 }
                 root.InsertArrangedSubview(creditSection, Array.IndexOf(root.ArrangedSubviews, checkedCaption) + 1);
                 root.SetCustomSpacing(8, creditSection);
@@ -406,12 +484,26 @@ internal sealed class MacStatusPanel : IDisposable
         for (int i = 0; section is not null && i < section.Rows.Count; i++)
         {
             ApiCreditRowText row = section.Rows[i];
-            var (box, heading, value) = credits[i];
-            if (value.StringValue != row.ValueText) refit = true;
-            SetText(heading, row.NameText);
-            SetText(value, row.ValueText);
-            SetColor(value, MacControls.Color(row.Tone));
-            SetDetail(box, row.Detail);
+            CreditViews views = credits[i];
+            if (views.Bars.Count == 0 && views.Value.StringValue != row.ValueText) refit = true;
+            SetText(views.Heading, row.NameText);
+            SetText(views.Value, row.ValueText);
+            SetColor(views.Value, MacControls.Color(row.Tone));
+            SetDetail(views.Box, row.Detail);
+            QuotaProvider barProvider = CreditBarProvider(row.Provider);
+            for (int j = 0; j < views.Bars.Count; j++)
+            {
+                ApiCreditBarText barModel = row.Bars[j];
+                CreditBarViews barView = views.Bars[j];
+                barView.Row.Apply(barModel.Text, barModel.LabelText, barModel.ValueText, MacControls.Color(barModel.Tone));
+                bool muted = barModel.Tone == PanelTone.Muted;
+                barView.Bar.Set(barModel.UsedPercent, muted ? null : barModel.ElapsedPercent,
+                    muted ? MacControls.QuotaBarPreviousColor(barProvider) : MacControls.QuotaBarColor(barProvider));
+                SetSpoken(barView.Bar, barModel.ReadingText);
+                SetHelp(barView.Bar, row.Detail);
+            }
+            if (views.Overflow is { } overflowField)
+                SetText(overflowField, ApiCreditPanelModel.FormatOverflowText(row.OverflowBarCount));
         }
         if (refit) FitContent();
     }
@@ -424,6 +516,53 @@ internal sealed class MacStatusPanel : IDisposable
     internal IReadOnlyList<(NSView Box, string Heading, string Value, string Detail, bool Interactive)> CreditBoxes =>
         credits.Select(item => ((NSView)item.Box, item.Heading.StringValue, item.Value.StringValue, item.Box.Detail,
             item.Box.IsInteractive || item.Box.Menu is not null || item.Box.GestureRecognizers.Length > 0)).ToArray();
+
+    internal sealed record CreditBarSnapshot(
+        string FullText,
+        string VisibleName,
+        string VisibleValue,
+        bool Split,
+        bool ValueFits,
+        bool RowHiddenFromAccessibility,
+        double Fraction,
+        double? ElapsedPercent,
+        nfloat FilledWidth,
+        nfloat ElapsedWidth,
+        nfloat MarkerLeft,
+        nfloat MarkerWidth,
+        nfloat BarWidth,
+        NSColor FillColor,
+        string SpokenLabel,
+        string? Help,
+        bool Interactive);
+
+    internal string CreditLayoutKey => creditLayoutKey;
+
+    internal IReadOnlyList<CreditBarSnapshot> CreditBars(ApiCreditProvider provider)
+    {
+        CreditViews views = credits.Single(item => item.Provider == provider);
+        return views.Bars.Select(item => new CreditBarSnapshot(
+            item.Row.FullText,
+            item.Row.VisibleName,
+            item.Row.VisibleValue,
+            item.Row.Split,
+            item.Row.ValueFits,
+            !item.Row.IsAccessibilityElement && !item.Row.HasAccessibilityLabel,
+            item.Bar.Fraction,
+            item.Bar.ElapsedPercent,
+            item.Bar.FilledWidth,
+            item.Bar.ElapsedWidth,
+            item.Bar.MarkerLeft,
+            item.Bar.MarkerWidth,
+            item.Bar.Frame.Width,
+            item.Bar.FillColor,
+            item.Bar.AccessibilityLabel ?? "",
+            item.Bar.AccessibilityHelp,
+            item.Bar.GestureRecognizers.Length > 0 || item.Bar.Menu is not null)).ToArray();
+    }
+
+    internal string? CreditOverflowText(ApiCreditProvider provider) =>
+        credits.Single(item => item.Provider == provider).Overflow?.StringValue;
 
     private static NSTextField QuotaLine(NSStackView box, int size, bool bold = false)
     {
@@ -870,10 +1009,12 @@ internal sealed class MacStatusPanel : IDisposable
             value.AccessibilityElement = false;
         }
 
-        internal void Apply(QuotaLine line, NSColor color)
+        internal void Apply(QuotaLine line, NSColor color) => Apply(line.Text, line.NameText, line.ValueText, color);
+
+        internal void Apply(string fullText, string? nameText, string? valueText, NSColor color)
         {
-            FullText = line.Text;
-            if (line.NameText is { } nameText && line.ValueText is { } valueText)
+            FullText = fullText;
+            if (nameText is not null && valueText is not null)
             {
                 // Text unchanged: keep the layout, reassigning it every tick would only cost time.
                 if (!Split || nameText != shownName || valueText != shownValue)
@@ -906,7 +1047,7 @@ internal sealed class MacStatusPanel : IDisposable
                 name.Hidden = false;
                 name.LineBreakMode = NSLineBreakMode.TruncatingTail;
             }
-            if (!Split && name.StringValue != line.Text) name.StringValue = line.Text;
+            if (!Split && name.StringValue != fullText) name.StringValue = fullText;
             if (!name.TextColor!.Equals(color)) name.TextColor = color;
             if (!value.TextColor!.Equals(color)) value.TextColor = color;
         }
@@ -1160,8 +1301,9 @@ internal sealed class MacStatusPanel : IDisposable
         nfloat maximum = (nfloat)Math.Max(0, document - visible);
         var targets = new List<(string Name, NSView View)> { ("title", title) };
         foreach (var (provider, card) in cards) targets.Add((provider + " card", card.View));
-        targets.AddRange([("quota title", quotaTitle), ("quota area", quotaScroll), ("check times", checkedCaption),
-            ("Refresh", refresh), ("feedback", feedback), ("holiday option", holiday), ("auto start option", autoStart)]);
+        targets.AddRange([("quota title", quotaTitle), ("quota area", quotaScroll), ("check times", checkedCaption)]);
+        foreach (CreditViews credit in credits) targets.Add((credit.Provider + " credit box", credit.Box));
+        targets.AddRange([("Refresh", refresh), ("feedback", feedback), ("holiday option", holiday), ("auto start option", autoStart)]);
         string? unreachable = null;
         foreach (var (name, view) in targets)
         {
