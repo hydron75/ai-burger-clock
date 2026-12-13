@@ -18,8 +18,11 @@ internal sealed record AutoStartStatus(AutoStartState State, string Detail)
     };
 }
 
-internal static class AutoStartManager
+internal static partial class AutoStartManager
 {
+    [GeneratedRegex(@"^(?:""(?<exe>[^""]+)""|(?<exe>[^\s""]+))\s+--autostart$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex AutoStartCommandRegex();
+
     internal const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string ApprovalKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     internal const string ValueName = "AI Burger Clock";
@@ -46,8 +49,7 @@ internal static class AutoStartManager
         if (command is not string text || commandKind is not (RegistryValueKind.String or RegistryValueKind.ExpandString))
             return new(AutoStartState.Unknown, "자동 실행 등록값의 형식을 확인할 수 없습니다.");
         if (commandKind == RegistryValueKind.ExpandString) text = Environment.ExpandEnvironmentVariables(text);
-        var match = Regex.Match(text.Trim(), "^(?:\"(?<exe>[^\"]+)\"|(?<exe>[^\\s\"]+))\\s+--autostart$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        var match = AutoStartCommandRegex().Match(text.Trim());
         if (!match.Success)
             return new(AutoStartState.Unknown, "실행 경로 또는 --autostart 인수가 올바르지 않습니다.\n등록: " + text);
         string registered = match.Groups["exe"].Value;

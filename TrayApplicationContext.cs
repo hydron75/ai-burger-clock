@@ -226,7 +226,7 @@ namespace AiBurgerClock
                 typeof(TrayApplicationContext).Assembly.GetName().Version!.ToString(3));
             if (quotaMonitor is not null) mobileExportBridge = new(quotaMonitor, mobileExport.Completed);
             if (credits is not null) credits.Export.Completed += mobileExport.CreditsCompleted;
-            timer.Tick += delegate { RefreshStatus(true); mobileExport.Tick(); };
+            timer.Tick += delegate { RefreshStatus(TickReason.Timer, updateHiddenWindow: false); mobileExport.Tick(); };
             RefreshAutoStartChecks();
             RefreshStatus(false);
             timer.Start();
@@ -374,20 +374,24 @@ namespace AiBurgerClock
             => RefreshStatus(notifyOnChange ? TickReason.Timer :
                 notifyProviders ? TickReason.PolicyChanged : TickReason.Initial);
 
-        private TickResult RefreshStatus(TickReason reason)
+        private TickResult RefreshStatus(TickReason reason, bool updateHiddenWindow = true)
         {
             TickResult result = statusTicker.Tick(GetSchedule(utcNow()), CurrentProviders(), reason);
             ScheduleSnapshot snapshot = result.Schedule;
-            statusWindow.UpdateStatus(snapshot);
-            stateMenuItem.Text = "●  " + TrayPresentation.StateName(snapshot.State);
-            stateMenuItem.ForeColor = TrayPresentation.StateColor(snapshot.State);
-            countdownMenuItem.Text = "전환까지 " + StatusWindow.FormatRemaining(snapshot.Remaining);
+            bool updateWindow = updateHiddenWindow || statusWindow.Visible;
+            if (updateWindow) statusWindow.UpdateStatus(snapshot);
+            string stateText = "●  " + TrayPresentation.StateName(snapshot.State);
+            if (stateMenuItem.Text != stateText) stateMenuItem.Text = stateText;
+            Color stateColor = TrayPresentation.StateColor(snapshot.State);
+            if (stateMenuItem.ForeColor != stateColor) stateMenuItem.ForeColor = stateColor;
+            string countdownText = "전환까지 " + StatusWindow.FormatRemaining(snapshot.Remaining);
+            if (countdownMenuItem.Text != countdownText) countdownMenuItem.Text = countdownText;
             if (result.Transition is { } transition)
                 ShowTransitionNotification(snapshot, transition);
             // Apply the decision in the existing order: schedule UI, transition,
             // icon/tooltip, provider alerts, then provider/quota UI.
             if (reason == TickReason.Initial) pendingProviderAlerts.Clear();
-            UpdateProviderDisplay(result);
+            UpdateProviderDisplay(result, updateWindow);
             ShowPendingQuotaNotification();
             TryShowClaudeAuthWarning();
             return result;
@@ -460,17 +464,19 @@ namespace AiBurgerClock
         private IReadOnlyList<ProviderStatus> CurrentProviders() => monitor?.Snapshot() ??
             Enum.GetValues<ProviderKind>().Select(p => ProviderStatus.Unknown(p)).ToArray();
 
-        private void UpdateProviderDisplay(TickResult result)
+        private void UpdateProviderDisplay(TickResult result, bool updateWindow)
         {
             if (result.AppearanceChanged)
             {
                 ReplaceTrayIcon(result.Appearance);
                 currentAppearance = result.Appearance;
             }
-            trayIcon.Text = TrayPresentation.Tooltip(result.Schedule, result.Providers, WindowsProviderNames.Provider);
+            string tooltip = TrayPresentation.Tooltip(result.Schedule, result.Providers, WindowsProviderNames.Provider);
+            if (trayIcon.Text != tooltip) trayIcon.Text = tooltip;
             foreach (ProviderAlert alert in result.ProviderAlerts)
                 pendingProviderAlerts[alert.Provider] = alert;
             ShowPendingProviderNotification(result);
+            if (!updateWindow) return;
             statusWindow.UpdateProviders(result.Providers, result.Schedule, monitor?.IsRefreshing ?? false,
                 monitor?.NextRefreshUtc, monitor?.StorageError ?? "");
             // Quotas never change official service health, schedule recommendations or tray colors.
@@ -837,7 +843,11 @@ namespace AiBurgerClock
                 if (!disposed)
                 {
                     statusWindow.SetFeedback(truncatedNoteFeedback ?? FeedbackText.RecordSaved(provider, type, schedule));
-                    if (!exiting) statusWindow.ShowNearTray();
+                    if (!exiting)
+                    {
+                        if (!statusWindow.Visible) RefreshStatus(false);
+                        statusWindow.ShowNearTray();
+                    }
                 }
             }
             catch (Exception error)
@@ -845,7 +855,11 @@ namespace AiBurgerClock
                 if (!disposed)
                 {
                     statusWindow.SetFeedback(FeedbackText.RecordFailed(error.Message), true);
-                    if (!exiting) statusWindow.ShowNearTray();
+                    if (!exiting)
+                    {
+                        if (!statusWindow.Visible) RefreshStatus(false);
+                        statusWindow.ShowNearTray();
+                    }
                 }
             }
             finally { pendingWrites.Remove(save); }

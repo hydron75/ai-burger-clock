@@ -19,6 +19,8 @@ internal sealed partial class UsageStore(string? databasePath = null)
     private const string ClaudeAuthWarnedExpiryKey = "ClaudeAuthWarnedExpiryUtc";
     private readonly SemaphoreSlim gate = new(1, 1);
     private Exception? schemaInitializationFailure;
+    private string? cachedConnectionString;
+    private string? cachedDirectory;
     public string DatabasePath { get; } = databasePath ?? Path.Combine(AppPaths.DataDirectory, "burgerclock.db");
 
     // SQLite busy timeout for operation connections. Tests shorten it to keep
@@ -629,13 +631,15 @@ internal sealed partial class UsageStore(string? databasePath = null)
                 cancellationToken.ThrowIfCancellationRequested();
                 if (schemaInitializationFailure is not null)
                     throw SchemaInitializationError(schemaInitializationFailure);
-                string? directory = Path.GetDirectoryName(Path.GetFullPath(DatabasePath));
-                if (directory is not null) Directory.CreateDirectory(directory);
-                using SqliteConnection connection = new(new SqliteConnectionStringBuilder
+                cachedDirectory ??= Path.GetDirectoryName(Path.GetFullPath(DatabasePath));
+                if (cachedDirectory is not null && !File.Exists(DatabasePath))
+                    Directory.CreateDirectory(cachedDirectory);
+                cachedConnectionString ??= new SqliteConnectionStringBuilder
                 {
                     DataSource = DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate,
                     Pooling = false, DefaultTimeout = busyTimeoutSeconds
-                }.ToString());
+                }.ToString();
+                using SqliteConnection connection = new(cachedConnectionString);
                 connection.Open();
                 // A transient read error is not a failed migration. Read the
                 // version before entering the backup/schema-mutation latch so
