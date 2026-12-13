@@ -479,6 +479,32 @@ internal static class ApiCreditPanelModelTests
               partialBar.ComparisonText is null,
             "merged group with missing GrantedAtUtc on any member hides elapsed marker while keeping used%");
 
+        // 15. Unnamed buckets with opaque GroupId (remote v2 snapshot) merge by (Kind, GroupId, Currency) without names
+        var remoteOpaqueGrouped = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 45000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 20000m, 40000m, Now.AddDays(30), null, Now.AddDays(-30), GroupId: 1),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(50), null, Now.AddDays(-50), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(75), null, Now.AddDays(-25), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(100), null, Now, GroupId: 2)
+                ],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var opaqueRow = ApiCreditPanelModel.Section([remoteOpaqueGrouped], Now)!.Rows.Single();
+        Check(opaqueRow.Bars.Count == 2 &&
+              opaqueRow.OverflowBarCount == 0 &&
+              opaqueRow.Bars[0].LabelText == "Cloud 크레딧 1" &&
+              opaqueRow.Bars[0].BucketCount == 1 &&
+              opaqueRow.Bars[1].LabelText == "Cloud 크레딧 2" &&
+              opaqueRow.Bars[1].BucketCount == 3 &&
+              opaqueRow.Bars[1].ValueText == "₩25,000 (3건) · 16.7% 사용 · 50일 남음" &&
+              opaqueRow.Bars[1].ElapsedPercent is { } opaqueElapsed && Math.Abs(opaqueElapsed - 25.0) < 0.001,
+            "remote unnamed buckets sharing opaque GroupId merge into one bar with weighted pacing and avoid false overflow");
+
         return count;
     }
 }

@@ -94,8 +94,29 @@ internal static class ApiCreditStorageTests
         await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), legacyCacheJson);
         var legacyBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI);
         Check(legacyBack is not null && legacyBack.Reading.TotalAvailable == 12.50m &&
-              legacyBack.Reading.Buckets.Single().GrantedAtUtc is null,
-            "legacy v1 cache JSON without grantedAtUtc reads cleanly");
+              legacyBack.Reading.Buckets.Single().GrantedAtUtc is null &&
+              legacyBack.Reading.Buckets.Single().GroupId is null,
+            "legacy v1 cache JSON without grantedAtUtc or groupId reads cleanly");
+
+        // Opaque GroupId round-trips cleanly without bucket Name.
+        var groupedCache = new ApiCreditCache(
+            UsageStore.ApiCreditCacheVersion,
+            Now,
+            new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "KRW",
+                30000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 20000m, googleExpiry, null, claudeGranted, GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 20000m, 20000m, googleExpiry.AddDays(30), null, claudeGranted.AddDays(30), GroupId: 2)
+                ],
+                googleExpiry));
+        await store.WriteApiCreditCacheAsync(groupedCache);
+        var groupedBack = await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi);
+        Check(groupedBack is not null &&
+              groupedBack.Reading.Buckets.All(b => b.Name is null && b.GroupId == 2),
+            "opaque GroupId round-trips through UsageStore without bucket names");
 
         // 3. Daily count persistence survives cache deletion (logout never resets daily count)
         var daily = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", 7);
@@ -170,6 +191,24 @@ internal static class ApiCreditStorageTests
                 SoonestExpiryUtc = claudeExpiry
             }
         }, ApiCreditProvider.Claude, "reject non-UTC grantedAt offset");
+        ExpectInvalid(claudeCache with
+        {
+            Reading = claudeCache.Reading with
+            {
+                Buckets = [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 10m, 20m, claudeExpiry, GroupId: 0)],
+                TotalAvailable = 10m,
+                SoonestExpiryUtc = claudeExpiry
+            }
+        }, ApiCreditProvider.Claude, "reject GroupId 0");
+        ExpectInvalid(claudeCache with
+        {
+            Reading = claudeCache.Reading with
+            {
+                Buckets = [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 10m, 20m, claudeExpiry, GroupId: 65)],
+                TotalAvailable = 10m,
+                SoonestExpiryUtc = claudeExpiry
+            }
+        }, ApiCreditProvider.Claude, "reject GroupId > 64");
 
         // 6. Corrupt raw JSON and oversized rows in AppMetadata fail reads
         await WriteRawMetadataAsync(dbPath, UsageStore.ApiCreditCacheKey(ApiCreditProvider.OpenAI), "{not-valid-json");

@@ -142,7 +142,8 @@ internal sealed partial class UsageStore
                 bucket.ExpiresAtUtc is { } expiry &&
                     (expiry.Year < 1970 || expiry.Year > 9000 || expiry.Offset != TimeSpan.Zero) ||
                 bucket.GrantedAtUtc is { } grantedAt &&
-                    (grantedAt.Year < 1970 || grantedAt.Year > 9000 || grantedAt.Offset != TimeSpan.Zero))
+                    (grantedAt.Year < 1970 || grantedAt.Year > 9000 || grantedAt.Offset != TimeSpan.Zero) ||
+                bucket.GroupId is { } groupId && (groupId < 1 || groupId > ApiCreditExportContract.MaximumBuckets))
             {
                 throw new InvalidDataException("Invalid API credit cache.");
             }

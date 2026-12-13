@@ -135,8 +135,10 @@ internal static class ApiCreditExportTests
                         Check(cached is not null && cached.SuccessfulAtUtc == snapshot.CheckedAtUtc.Value &&
                               cached.Reading.TotalAvailable == snapshot.Reading.TotalAvailable &&
                               cached.Reading.Buckets.Select(b => b.GrantedAtUtc)
-                                  .SequenceEqual(snapshot.Reading.Buckets.Select(b => b.GrantedAtUtc)),
-                            "remote v2 ok reading round-trips through UsageStore with GrantedAtUtc: " + id + ":" + provider);
+                                  .SequenceEqual(snapshot.Reading.Buckets.Select(b => b.GrantedAtUtc)) &&
+                              cached.Reading.Buckets.Select(b => b.GroupId)
+                                  .SequenceEqual(snapshot.Reading.Buckets.Select(b => b.GroupId)),
+                            "remote v2 ok reading round-trips through UsageStore with GrantedAtUtc and GroupId: " + id + ":" + provider);
                     }
                     else
                     {
@@ -161,6 +163,23 @@ internal static class ApiCreditExportTests
             Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCasesV2["normal-three"].GetProperty("body")),
                 "sender JSON matches v2 normal-three shared fixture exactly");
         }
+        // Remote receiver reproduces grouped recurring bars from opaque groupId without exposing bucket names.
+        var remoteNormalEnvelope = ApiCreditExportContract.ParseEnvelope(serializedNormal);
+        var remoteGoogle = ApiCreditExportContract.ToProviderSnapshot(remoteNormalEnvelope, ApiCreditProvider.GoogleAi);
+        Check(remoteGoogle.Reading is not null &&
+              remoteGoogle.Reading.Buckets.Select(b => b.GroupId).SequenceEqual([1, 2, 2]) &&
+              remoteGoogle.Reading.Buckets.All(b => b.Name is null),
+            "remote Google snapshot preserves opaque GroupId [1, 2, 2] while stripping Name");
+        var remoteGoogleState = new ApiCreditState(
+            ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
+            Reading: remoteGoogle.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteGoogle.CheckedAtUtc);
+        var remoteGoogleRow = ApiCreditPanelModel.Section([remoteGoogleState], GeneratedAtUtc)!.Rows.Single();
+        Check(remoteGoogleRow.Bars.Count == 2 &&
+              remoteGoogleRow.Bars[0].BucketCount == 1 &&
+              remoteGoogleRow.Bars[1].BucketCount == 2 &&
+              remoteGoogleRow.Bars[1].ValueText.Contains("(2건)", StringComparison.Ordinal) &&
+              remoteGoogleRow.Bars[1].ElapsedPercent is not null,
+            "remote panel model reproduces grouped recurring bar with (2건) and pacing from opaque GroupId");
         string serializedText = Encoding.UTF8.GetString(serializedNormal);
         Check(!serializedText.Contains("Synthetic Org Secret", StringComparison.Ordinal), "AccountLabel stripped from wire");
         Check(!serializedText.Contains("Synthetic Bucket Label", StringComparison.Ordinal), "bucket Name stripped from wire");

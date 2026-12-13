@@ -247,9 +247,9 @@ internal static class ApiCreditPanelModel
         public DateTimeOffset? SoonestExpiryUtc { get; set; }
     }
 
-    // Group active granted buckets that share the same non-empty (Kind, Name, Currency) so recurring
-    // monthly credits (e.g. Google Developer Program monthly benefit) roll up into one bar, while
-    // unnamed grants (e.g. OpenAI) remain separate per grant.
+    // Group active granted buckets that share the same non-empty (Kind, Name, Currency), or the same opaque
+    // (Kind, GroupId, Currency) from remote v2 snapshots, so recurring monthly credits roll up into one bar
+    // while ungrouped unnamed grants (e.g. OpenAI) remain separate per grant.
     private static (IReadOnlyList<ApiCreditBarText> Bars, int OverflowCount) BuildBars(
         ApiCreditReading reading,
         DateTimeOffset? lastSuccessfulCheckUtc,
@@ -258,6 +258,7 @@ internal static class ApiCreditPanelModel
     {
         var groups = new List<BucketGroup>();
         var namedIndex = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency), BucketGroup>();
+        var opaqueIndex = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency), BucketGroup>();
 
         for (int i = 0; i < reading.Buckets.Count; i++)
         {
@@ -285,6 +286,22 @@ internal static class ApiCreditPanelModel
                         FirstIndex = i
                     };
                     namedIndex[key] = group;
+                    groups.Add(group);
+                }
+            }
+            else if (bucket.GroupId is { } groupId and >= 1)
+            {
+                var key = (bucket.Kind, groupId, bucket.Currency);
+                if (!opaqueIndex.TryGetValue(key, out group!))
+                {
+                    group = new BucketGroup
+                    {
+                        Kind = bucket.Kind,
+                        Currency = bucket.Currency,
+                        Name = null,
+                        FirstIndex = i
+                    };
+                    opaqueIndex[key] = group;
                     groups.Add(group);
                 }
             }

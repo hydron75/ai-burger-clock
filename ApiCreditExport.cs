@@ -271,7 +271,8 @@ internal static class ApiCreditExportContract
                 wire.GrantedAmount,
                 wire.ExpiresAtUtc,
                 Name: null,
-                GrantedAtUtc: wire.GrantedAtUtc);
+                GrantedAtUtc: wire.GrantedAtUtc,
+                GroupId: wire.GroupId);
         }
 
         var reading = new ApiCreditReading(
@@ -304,6 +305,8 @@ internal static class ApiCreditExportContract
                 throw new InvalidDataException("Invalid API credit reading for export.");
 
             var namedGroups = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency), int>();
+            var opaqueGroups = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency), int>();
+            int nextGroupId = 1;
             var buckets = new ApiCreditExportBucket[reading.Buckets.Count];
             for (int i = 0; i < reading.Buckets.Count; i++)
             {
@@ -314,8 +317,20 @@ internal static class ApiCreditExportContract
                     var key = (bucket.Kind, bucket.Name.Trim(), bucket.Currency);
                     if (!namedGroups.TryGetValue(key, out int assigned))
                     {
-                        assigned = namedGroups.Count + 1;
+                        assigned = nextGroupId++;
                         namedGroups[key] = assigned;
+                    }
+                    groupId = assigned;
+                }
+                else if (bucket.GroupId is { } existingGroupId)
+                {
+                    if (existingGroupId < 1 || existingGroupId > MaximumBuckets)
+                        throw new InvalidDataException("Invalid API credit bucket groupId.");
+                    var key = (bucket.Kind, existingGroupId, bucket.Currency);
+                    if (!opaqueGroups.TryGetValue(key, out int assigned))
+                    {
+                        assigned = nextGroupId++;
+                        opaqueGroups[key] = assigned;
                     }
                     groupId = assigned;
                 }
