@@ -1,6 +1,6 @@
 # 소스코드, 쉬운 말로 읽기
 
-**Windows 2.20.0 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 제공사별 60초 대기와 하루 20회 제한을 적용합니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 수동 조회 완료·끄기·로그아웃을 전달합니다. [배포 기록](MAINTENANCE_2_20_0.md)
+**Windows 2.21.0 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 제공사별 60초 대기와 하루 20회 제한을 적용합니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 지급분을 묶고 [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 v2로 송신하고 v1·v2를 읽습니다. [배포 기록](MAINTENANCE_2_21_0.md)
 
 **Windows 2.16.4 기준**으로 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)와 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)가 주간 조기 초기화 판정과 대기 알림의 재검증에 새 주간 창 조건을 적용합니다. [2.16.4 배포 기록](MAINTENANCE_2_16_4.md)
 
@@ -410,7 +410,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.20.0 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 38개, 공통 검사 입구 1개로 총 222개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.21.0 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 40개, 공통 검사 입구 1개로 총 224개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
