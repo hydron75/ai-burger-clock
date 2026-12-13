@@ -393,8 +393,6 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     internal const string FailedText = "OpenAI 원격 연결 설정 또는 해제 처리에 실패했습니다.";
     internal const string ConfiguredNoticeText = "OpenAI 원격 연결을 저장했습니다. '지금 조회'로 크레딧을 불러오세요.";
 
-    private enum DailyCountLoadStatus { Loaded, Corrupt, TransientFailure }
-
     private readonly UsageStore store;
     private readonly IMacSecretStore secrets;
     private readonly IMacOpenAiSetupPrompt setup;
@@ -836,10 +834,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         if (updated) RaiseChanged();
     }
 
-    private async Task<DailyCountLoadStatus> EnsureDailyCountLoadedAsync(CancellationToken cancellationToken)
+    private async Task<ApiCreditMonitor.DailyCountLoadStatus> EnsureDailyCountLoadedAsync(CancellationToken cancellationToken)
     {
         lock (sync)
-            if (dailyCountLoaded) return DailyCountLoadStatus.Loaded;
+            if (dailyCountLoaded) return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
 
         ApiCreditDailyCount? stored;
         try
@@ -849,24 +847,18 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {
-            string todayKst = ApiCreditMonitor.KstDateKey(utcNow().ToUniversalTime());
             bool updatedCorrupt = false;
             lock (sync)
             {
-                if (dailyCountLoaded) return DailyCountLoadStatus.Loaded;
+                if (dailyCountLoaded) return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
                 dailyCountLoaded = true;
+                state = ApiCreditMonitor.ApplyDailyCountCorruptCap(state, utcNow(), out string todayKst);
                 dailyCountDateKst = todayKst;
                 dailyCountUsed = ApiCreditMonitor.DailyRefreshLimit;
-                state = state with
-                {
-                    DailyCountDateKst = todayKst,
-                    DailyCountUsed = ApiCreditMonitor.DailyRefreshLimit,
-                    CacheError = ApiCreditMonitor.DailyCountCorruptErrorText
-                };
                 updatedCorrupt = true;
             }
             if (updatedCorrupt) RaiseChanged();
-            return DailyCountLoadStatus.Corrupt;
+            return ApiCreditMonitor.DailyCountLoadStatus.Corrupt;
         }
         catch
         {
@@ -880,30 +872,15 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 }
             }
             if (updatedError) RaiseChanged();
-            return DailyCountLoadStatus.TransientFailure;
+            return ApiCreditMonitor.DailyCountLoadStatus.TransientFailure;
         }
 
         bool updated = false;
         lock (sync)
         {
-            if (dailyCountLoaded) return DailyCountLoadStatus.Loaded;
+            if (dailyCountLoaded) return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
             dailyCountLoaded = true;
-            if (stored is not null)
-            {
-                if (dailyCountDateKst is null ||
-                    string.CompareOrdinal(stored.DateKst, dailyCountDateKst) > 0)
-                {
-                    dailyCountDateKst = stored.DateKst;
-                    dailyCountUsed = stored.Count;
-                    updated = true;
-                }
-                else if (string.Equals(stored.DateKst, dailyCountDateKst, StringComparison.Ordinal) &&
-                         stored.Count > dailyCountUsed)
-                {
-                    dailyCountUsed = stored.Count;
-                    updated = true;
-                }
-            }
+            updated = ApiCreditMonitor.MergeStoredDailyCount(stored, ref dailyCountDateKst, ref dailyCountUsed);
             bool clearedReadError = state.CacheError == ApiCreditMonitor.DailyCountReadErrorText;
             if (updated || clearedReadError)
             {
@@ -917,7 +894,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             }
         }
         if (updated) RaiseChanged();
-        return DailyCountLoadStatus.Loaded;
+        return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
     }
 
     private async Task RunRefreshAsync(long gen, string? origin, CancellationTokenSource fetchCts)
@@ -929,10 +906,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             await gate.WaitAsync(fetchCts.Token).ConfigureAwait(false);
             gateAcquired = true;
 
-            DailyCountLoadStatus loadStatus = await EnsureDailyCountLoadedAsync(fetchCts.Token).ConfigureAwait(false);
-            if (loadStatus != DailyCountLoadStatus.Loaded)
+            ApiCreditMonitor.DailyCountLoadStatus loadStatus = await EnsureDailyCountLoadedAsync(fetchCts.Token).ConfigureAwait(false);
+            if (loadStatus != ApiCreditMonitor.DailyCountLoadStatus.Loaded)
             {
-                notify(loadStatus == DailyCountLoadStatus.Corrupt
+                notify(loadStatus == ApiCreditMonitor.DailyCountLoadStatus.Corrupt
                     ? ApiCreditMonitor.DailyCountCorruptErrorText
                     : ApiCreditMonitor.DailyCountReadErrorText, true, true);
                 return;
