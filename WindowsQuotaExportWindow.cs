@@ -4,6 +4,7 @@ internal sealed class WindowsQuotaExportWindow : Form
 {
     internal const string MenuLabel = "모바일 사이트 연동…";
     private readonly WindowsQuotaExportService service;
+    private readonly CheckBox credits = new() { Text = "API 크레딧 잔액·만료일도 보내기 (수동 조회 완료·끄기·로그아웃)", AutoSize = true };
     private readonly CheckBox enabled = new() { Text = "모바일 사이트로 한도 스냅샷 보내기", AutoSize = true };
     private readonly TextBox site = new() { Dock = DockStyle.Fill, MaxLength = 2048, AccessibleName = "사이트 주소" };
     private readonly Label credential = new() { AutoSize = true, Text = "토큰: 확인 중…" };
@@ -24,14 +25,14 @@ internal sealed class WindowsQuotaExportWindow : Form
         Text = "모바일 사이트 연동";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(490, 430);
+        ClientSize = new Size(490, 510);
         MinimumSize = new Size(440, 390);
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1,
-            AutoScroll = true, RowCount = 10 };
+            AutoScroll = true, RowCount = 11 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (Control control in new Control[] { enabled, new Label { Text = "사이트 주소 (https://…)", AutoSize = true }, site })
+        foreach (Control control in new Control[] { enabled, credits, new Label { Text = "사이트 주소 (https://…)", AutoSize = true }, site })
             layout.Controls.Add(control);
         var tokenRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         tokenRow.Controls.Add(credential); tokenRow.Controls.Add(replace);
@@ -47,7 +48,8 @@ internal sealed class WindowsQuotaExportWindow : Form
         AcceptButton = save; CancelButton = close;
         close.Click += (_, _) => Close();
         enabled.CheckedChanged += (_, _) => Edited();
-        site.TextChanged += (_, _) => Edited();
+        credits.CheckedChanged += (_, _) => Edited();
+        site.TextChanged += (_, _) => { credits.Checked = false; Edited(); };
         token.TextChanged += (_, _) => Edited();
         replace.Click += (_, _) => { token.Visible = true; token.Clear(); token.Focus(); Edited(); };
         save.Click += async (_, _) => await SaveAsync();
@@ -63,13 +65,13 @@ internal sealed class WindowsQuotaExportWindow : Form
             // Form client dimensions assigned during construction can remain at 96-DPI
             // pixels even after the child controls have scaled. Size from DIPs explicitly.
             var desired = SizeFromClientSize(new Size((int)Math.Round(490 * DeviceDpi / 96d),
-                (int)Math.Round(430 * DeviceDpi / 96d)));
+                (int)Math.Round(510 * DeviceDpi / 96d)));
             MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
             Size = new Size(Math.Min(desired.Width, area.Width), Math.Min(desired.Height, area.Height));
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
             await service.Initialization;
             if (IsDisposed) return;
-            enabled.Checked = service.Status.Enabled; site.Text = service.Status.SiteUrl;
+            enabled.Checked = service.Status.Enabled; site.Text = service.Status.SiteUrl; credits.Checked = service.Status.CreditsEnabled;
             stored = await service.CredentialStoredAsync();
             if (IsDisposed) return;
             loading = false; dirty = false; UpdateCredential(); UpdateStatus(); UpdateButtons();
@@ -85,6 +87,7 @@ internal sealed class WindowsQuotaExportWindow : Form
     {
         bool editable = !loading && !busy && service.Status.Ready;
         enabled.Enabled = site.Enabled = replace.Enabled = token.Enabled = editable;
+        credits.Enabled = editable && enabled.Checked;
         save.Enabled = editable;
         test.Enabled = editable && !dirty && stored == true && service.Status.SiteUrl.Length > 0;
     }
@@ -95,11 +98,11 @@ internal sealed class WindowsQuotaExportWindow : Form
         string? replacement = token.Visible && token.TextLength > 0 ? token.Text : null;
         try
         {
-            bool saved = await service.SaveAsync(enabled.Checked, site.Text, replacement);
+            bool saved = await service.SaveAsync(enabled.Checked, site.Text, replacement, credits.Checked);
             if (IsDisposed) return;
             token.Clear(); replacement = null;
-            if (saved) { token.Visible = false; dirty = false; enabled.Checked = service.Status.Enabled; site.Text = service.Status.SiteUrl; dirty = false; }
-            feedback.Text = saved ? "저장했습니다. 테스트는 저장한 설정으로 현재 조회값 1건을 보냅니다(꺼짐 상태에서도 가능)." : "저장하지 못했습니다. 주소·토큰·설정 파일과 현재 전송 상태를 확인하세요.";
+            if (saved) { token.Visible = false; dirty = false; enabled.Checked = service.Status.Enabled; site.Text = service.Status.SiteUrl; credits.Checked = service.Status.CreditsEnabled; dirty = false; }
+            feedback.Text = saved ? "저장했습니다. 테스트는 저장한 설정으로 현재 구독 한도 1건을 보냅니다(꺼짐 상태에서도 가능)." : "저장하지 못했습니다. 주소·토큰·설정 파일과 현재 전송 상태를 확인하세요.";
             stored = await service.CredentialStoredAsync();
         }
         finally
@@ -134,6 +137,8 @@ internal sealed class WindowsQuotaExportWindow : Form
             _ => "네트워크 또는 인증서 연결 실패"
         };
         status.Text = $"연동: {(state.Sending ? "전송 중" : state.Enabled ? "켜짐" : "꺼짐")}\n마지막 성공: {Stamp(state.LastSuccessUtc)}\n재시도 예정: {Stamp(state.RetryAtUtc)}\n최근 실패 사유: {reason}";
+        if (state.CreditsEnabled)
+            status.Text += "\nAPI 크레딧 전송: " + (state.CreditSuccess switch { true => "성공", false => "실패", null => "대기" });
     }
 
     protected override void Dispose(bool disposing)
