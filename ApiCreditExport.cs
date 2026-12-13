@@ -618,3 +618,285 @@ internal sealed class ApiCreditRemoteClient : IDisposable
 
     public void Dispose() => http.Dispose();
 }
+
+internal enum ApiCreditRemoteCacheAction { None, Write, Delete }
+
+internal enum ApiCreditRemoteLocalFailure
+{
+    InvalidAddress,
+    MissingCredential,
+    CredentialStoreReadFailed,
+    InvalidCredential
+}
+
+internal sealed record ApiCreditRemoteReduction(
+    ApiCreditState State,
+    ApiCreditRemoteCacheAction CacheAction,
+    ApiCreditCache? CacheToWrite = null,
+    string Notice = "",
+    bool NoticeIsError = false)
+{
+    // Never include balances, URLs or credentials in diagnostics.
+    public override string ToString() => nameof(ApiCreditRemoteReduction);
+}
+
+// Shared remote-state transition rules and panel-detail wording for hosts reading synced API credit snapshots.
+// Hosts retain native secret storage, setup UI, menu placement and toast/feedback surfaces.
+internal static class ApiCreditRemotePolicy
+{
+    internal const string RemoteEmptyNoticeText = "아직 Windows에서 송신된 API 크레딧 정보가 없습니다.";
+    internal const string RemoteInvalidPayloadNoticeText = "원격 API 크레딧 응답 형식을 읽을 수 없습니다.";
+    internal const string RemoteRedirectNoticeText = "원격 사이트가 리다이렉트를 반환해 조회하지 못했습니다.";
+    internal const string RemoteTimeoutNoticeText = "원격 사이트 응답 시간이 초과되었습니다.";
+    internal const string RemoteRejectedNoticeText = "원격 사이트 요청이 거부되었습니다.";
+    internal const string RemoteAddressNoticeText = "원격 사이트 주소가 올바르지 않습니다.";
+    internal const string RemoteAddressSetupNoticeText = "원격 사이트 주소가 올바르지 않습니다. 원격 연결 설정을 확인해 주세요.";
+    internal const string RemoteCredentialNoticeText = "서비스 토큰 형식이 올바르지 않습니다.";
+    internal const string RemoteCredentialSetupNoticeText = "서비스 토큰 형식이 올바르지 않습니다. 원격 연결 설정에서 다시 입력해 주세요.";
+    internal const string RemoteMissingCredentialNoticeText = "저장된 서비스 토큰이 없습니다. 원격 연결 설정에서 입력해 주세요.";
+    internal const string RemoteCredentialReadFailedNoticeText = "저장된 서비스 토큰을 읽지 못했습니다. 자격 증명 저장소 접근 권한을 확인해 주세요.";
+    internal const string RemoteNetworkNoticeText = "원격 사이트에 연결하지 못했습니다. 네트워크를 확인해 주세요.";
+
+    internal const string CacheReadErrorText = "저장된 API 크레딧 정보 확인 실패";
+    internal const string CacheWriteErrorText = "저장된 API 크레딧 정보 저장 실패";
+    internal const string CacheDeleteErrorText = "저장된 API 크레딧 정보 삭제 실패";
+    internal const string DailyCountWriteErrorText = "저장된 API 크레딧 조회 횟수 저장 실패";
+
+    internal static string RemoteNoneNoticeText(ApiCreditProvider provider) =>
+        $"Windows 앱에 아직 조회된 {ProviderNames.ApiCredit(provider)} 크레딧 값이 없습니다.";
+
+    internal static string RemoteOffNoticeText(ApiCreditProvider provider) =>
+        $"Windows 앱에서 {ProviderNames.ApiCredit(provider)} API 크레딧 조회가 꺼져 있습니다.";
+
+    internal static string RemoteLoginRequiredNoticeText(ApiCreditProvider provider) =>
+        $"Windows 앱에서 {ProviderNames.ApiCredit(provider)} API 크레딧을 다시 로그인한 뒤 조회해 주세요.";
+
+    internal static string RemoteUnauthorizedNoticeText(ApiCreditProvider provider) =>
+        $"{ProviderNames.ApiCredit(provider)} 원격 조회 인증에 실패했습니다. 서비스 토큰을 확인해 주세요.";
+
+    internal static string RemoteServerNoticeText(ApiCreditProvider provider) =>
+        $"원격 사이트 오류로 {ProviderNames.ApiCredit(provider)} 크레딧을 조회하지 못했습니다.";
+
+    internal static string RemoteDetailText(string notice) => "원격 상태: " + notice;
+
+    internal static bool ShouldClearCooldownOnReconfigure(ApiCreditState state, bool originChanged)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return originChanged ||
+            state.Failure?.Kind == ApiCreditFailureKind.LoginRequired ||
+            state.Failure?.Rule is "remote.unauthorized" or "remote.credential" or "remote.address";
+    }
+
+    internal static ApiCreditState ProjectSnapshot(
+        ApiCreditState state,
+        DateTimeOffset nowUtc,
+        string? dailyCountDateKst,
+        int dailyCountUsed,
+        DateTimeOffset? cooldownUntilUtc)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var now = nowUtc.ToUniversalTime();
+        string todayKst = ApiCreditMonitor.KstDateKey(now);
+        bool sameDay = string.Equals(dailyCountDateKst, todayKst, StringComparison.Ordinal);
+        int usedToday = sameDay ? dailyCountUsed : 0;
+        DateTimeOffset? activeCooldown = cooldownUntilUtc is { } cd && cd > now ? cd : null;
+        bool stale = state.Reading is not null && (
+            state.IsPrevious ||
+            state.LastSuccessfulCheckUtc is not { } success ||
+            now - success >= ApiCreditMonitor.StaleThreshold ||
+            now < success.AddMinutes(-5));
+        string cacheError = !sameDay && state.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText
+            ? ""
+            : state.CacheError;
+        return state with
+        {
+            IsPrevious = stale,
+            CacheError = cacheError,
+            CooldownUntilUtc = activeCooldown,
+            DailyCountDateKst = todayKst,
+            DailyCountUsed = usedToday
+        };
+    }
+
+    internal static ApiCreditState ApplyRestoredCache(
+        ApiCreditState current,
+        ApiCreditCache? cache,
+        string readError = "")
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        if (current.Mode != ApiCreditSourceMode.Active ||
+            current.Reading is not null ||
+            current.CheckedAtUtc is not null)
+        {
+            return current;
+        }
+        if (cache is not null)
+        {
+            return current with
+            {
+                Reading = cache.Reading,
+                LastSuccessfulCheckUtc = cache.SuccessfulAtUtc,
+                IsPrevious = true,
+                CacheError = readError.Length > 0 ? readError : current.CacheError
+            };
+        }
+        if (readError.Length > 0)
+            return current with { CacheError = readError };
+        return current;
+    }
+
+    internal static ApiCreditRemoteReduction Reduce(
+        ApiCreditState current,
+        ApiCreditProvider provider,
+        ApiCreditRemoteFetchResult fetch,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(fetch);
+        if (!Enum.IsDefined(provider))
+            throw new ArgumentOutOfRangeException(nameof(provider));
+        var now = nowUtc.ToUniversalTime();
+
+        if (fetch.Succeeded && fetch.Envelope is { } envelope)
+        {
+            ApiCreditRemoteProviderSnapshot snapshot;
+            try
+            {
+                snapshot = ApiCreditExportContract.ToProviderSnapshot(envelope, provider);
+            }
+            catch (InvalidDataException)
+            {
+                return ReduceFailureCore(
+                    current, now, ApiCreditFailureKind.FormatChanged, "remote.invalidPayload", RemoteInvalidPayloadNoticeText);
+            }
+
+            switch (snapshot.State)
+            {
+                case ApiCreditExportProviderState.Ok:
+                {
+                    DateTimeOffset checkedAtUtc = snapshot.CheckedAtUtc!.Value;
+                    ApiCreditReading reading = snapshot.Reading!;
+                    var next = current with
+                    {
+                        Reading = reading,
+                        CheckedAtUtc = now,
+                        LastSuccessfulCheckUtc = checkedAtUtc,
+                        IsPrevious = false,
+                        Failure = null,
+                        CacheError = ""
+                    };
+                    var cache = new ApiCreditCache(UsageStore.ApiCreditCacheVersion, checkedAtUtc, reading);
+                    return new(next, ApiCreditRemoteCacheAction.Write, cache);
+                }
+                case ApiCreditExportProviderState.LoginRequired:
+                {
+                    var next = current with
+                    {
+                        Reading = null,
+                        CheckedAtUtc = now,
+                        LastSuccessfulCheckUtc = null,
+                        IsPrevious = false,
+                        Failure = new(ApiCreditFailureKind.LoginRequired, "remote.loginRequired"),
+                        CacheError = ""
+                    };
+                    return new(
+                        next,
+                        ApiCreditRemoteCacheAction.Delete,
+                        Notice: RemoteLoginRequiredNoticeText(provider),
+                        NoticeIsError: true);
+                }
+                case ApiCreditExportProviderState.None:
+                {
+                    string notice = RemoteNoneNoticeText(provider);
+                    return ReduceNonFailureNotice(current, now, notice);
+                }
+                case ApiCreditExportProviderState.Off:
+                {
+                    string notice = RemoteOffNoticeText(provider);
+                    return ReduceNonFailureNotice(current, now, notice);
+                }
+            }
+        }
+
+        if (fetch.Succeeded && fetch.Failure == ApiCreditRemoteFetchFailure.Empty)
+            return ReduceNonFailureNotice(current, now, RemoteEmptyNoticeText);
+
+        var (kind, rule, noticeText) = MapFailure(provider, fetch.Failure);
+        return ReduceFailureCore(current, now, kind, rule, noticeText);
+    }
+
+    internal static ApiCreditRemoteReduction ReduceLocalFailure(
+        ApiCreditState current,
+        ApiCreditRemoteLocalFailure failure,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        var now = nowUtc.ToUniversalTime();
+        var (rule, notice) = failure switch
+        {
+            ApiCreditRemoteLocalFailure.InvalidAddress => ("remote.address", RemoteAddressSetupNoticeText),
+            ApiCreditRemoteLocalFailure.MissingCredential => ("remote.credential", RemoteMissingCredentialNoticeText),
+            ApiCreditRemoteLocalFailure.CredentialStoreReadFailed => ("remote.credential", RemoteCredentialReadFailedNoticeText),
+            ApiCreditRemoteLocalFailure.InvalidCredential => ("remote.credential", RemoteCredentialSetupNoticeText),
+            _ => throw new ArgumentOutOfRangeException(nameof(failure))
+        };
+        return ReduceFailureCore(current, now, ApiCreditFailureKind.Unreachable, rule, notice);
+    }
+
+    private static ApiCreditRemoteReduction ReduceNonFailureNotice(
+        ApiCreditState current,
+        DateTimeOffset now,
+        string notice)
+    {
+        var next = current with
+        {
+            CheckedAtUtc = now,
+            IsPrevious = current.Reading is not null,
+            Failure = null,
+            CacheError = RemoteDetailText(notice)
+        };
+        return new(next, ApiCreditRemoteCacheAction.None, Notice: notice, NoticeIsError: false);
+    }
+
+    private static ApiCreditRemoteReduction ReduceFailureCore(
+        ApiCreditState current,
+        DateTimeOffset now,
+        ApiCreditFailureKind kind,
+        string rule,
+        string notice)
+    {
+        var next = current with
+        {
+            CheckedAtUtc = now,
+            IsPrevious = current.Reading is not null,
+            Failure = new(kind, rule),
+            CacheError = notice
+        };
+        return new(next, ApiCreditRemoteCacheAction.None, Notice: notice, NoticeIsError: true);
+    }
+
+    private static (ApiCreditFailureKind Kind, string Rule, string Notice) MapFailure(
+        ApiCreditProvider provider,
+        ApiCreditRemoteFetchFailure failure) => failure switch
+    {
+        ApiCreditRemoteFetchFailure.Unauthorized =>
+            (ApiCreditFailureKind.Unreachable, "remote.unauthorized", RemoteUnauthorizedNoticeText(provider)),
+        ApiCreditRemoteFetchFailure.InvalidPayload =>
+            (ApiCreditFailureKind.FormatChanged, "remote.invalidPayload", RemoteInvalidPayloadNoticeText),
+        ApiCreditRemoteFetchFailure.Redirect =>
+            (ApiCreditFailureKind.Unreachable, "remote.redirect", RemoteRedirectNoticeText),
+        ApiCreditRemoteFetchFailure.Server =>
+            (ApiCreditFailureKind.Unreachable, "remote.server", RemoteServerNoticeText(provider)),
+        ApiCreditRemoteFetchFailure.Timeout =>
+            (ApiCreditFailureKind.Unreachable, "remote.timeout", RemoteTimeoutNoticeText),
+        ApiCreditRemoteFetchFailure.Rejected =>
+            (ApiCreditFailureKind.Unreachable, "remote.rejected", RemoteRejectedNoticeText),
+        ApiCreditRemoteFetchFailure.Address =>
+            (ApiCreditFailureKind.Unreachable, "remote.address", RemoteAddressNoticeText),
+        ApiCreditRemoteFetchFailure.Credential =>
+            (ApiCreditFailureKind.Unreachable, "remote.credential", RemoteCredentialNoticeText),
+        _ =>
+            (ApiCreditFailureKind.Unreachable, "remote.network", RemoteNetworkNoticeText)
+    };
+}
+
