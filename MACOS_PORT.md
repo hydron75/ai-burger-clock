@@ -994,3 +994,30 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 - Claude 행에 영향이 없는지는 합성 검사로만 확인(시험 앱은 Claude 로그인 저장소가 따로다)
 - 로그인 세션이 며칠 유지되는지, 화면 잠금·절전 상태의 조회
 - 한 저장소에 Google 계정을 여러 개 로그인한 경우(조회 주소에 계정 선택 값이 없다)
+
+## 123. 0.17.0 배포: Google AI API 크레딧 (main `ad63b34`)
+
+2026-12-13. 메인 채팅의 배포 지시(사용자가 "병합 뒤 바로 배포"를 선택)를 전달받고 Claude Code가 Mac 0.16.0 / build 50을 **0.17.0 / build 51**로 교체했다. 0.17.0은 PR #295의 Google AI API 크레딧을 싣는다(버전 PR #298). OpenAI는 들어 있지 않다(PR #289 보류). 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST다. 실제 계정 값은 출력하거나 기록하지 않았다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main | `ad63b34ed39eb202c13ffb44283fb0df99b4c951`(PR #298 병합). 파일 내용은 PR HEAD `627c7d4`와 같다 |
+| 도구 | .NET SDK 10.0.405, workload set 10.0.405.1, Xcode 27.2(27B52), 번들 런타임 10.0.16 |
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 0.16.0 / 50 앱 실행 중(PID 69371). 실행 파일·앱 DLL의 SHA-256 앞부분이 120절 기록과 같음. 작업 트리 깨끗한 `main` |
+| 되돌리기 준비 | 0.16.0 번들을 압축해 세션 임시 폴더에 둠(`unzip -t` 통과, SHA-256 `ff131df5def0ec282a181386b114570c3b32982050ab4ed725ec1bd1cda48a99`). 사용하지 않음 |
+| 빌드 | 09:00:12 `bash Mac/build.sh --quit-running`. 종료 요청 뒤 앱 종료 확인. Shared.Tests 292,542 PASS, 경고 0 / 오류 0, 종료 코드 0 |
+| 번들 | `CFBundleShortVersionString` **0.17.0**, `CFBundleVersion` **51**, `codesign --verify --deep --strict` 통과, 번들 CoreLib 10.0.1626(.NET 10.0.16) |
+| 실행 | 09:00:47 `env -i /usr/bin/open`. 프로세스 **1개**(PID 56202), 자식 프로세스 0, 메뉴바 항목 있음, 새 충돌 보고서 없음 |
+| SHA-256 실행 파일 | `524bef760ed6c4be03a135d8eeea3321d755d95013daa5067423773e4d0801a1` |
+| SHA-256 앱 DLL | `fe035b5a1fb9c8e67caaa54936dae94e211c09629c895af0cb667bdb854fb79c`(`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** |
+| API 크레딧 | Claude는 켜짐 유지(설정 파일 확인). Google AI는 설정 파일 없음(기본 꺼짐) |
+| Google AI 로그인(배포 뒤) | 운영 앱에서 로그인 정상 완료(09:11 사용자 확인). 설정 파일이 켜짐인 것을 켜짐 여부만 읽어 확인 |
+
+### 수행하지 않은 검증 (0.17.0 배포)
+배포 번들의 native smoke, 운영 앱에서의 Google AI `지금 조회`·로그아웃, 배포 뒤 Claude `지금 조회`, 팝오버 실제 화면 문구, 장시간 주기 조회 관찰, 0.16.0으로 되돌리기.
