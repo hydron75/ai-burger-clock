@@ -36,7 +36,39 @@ internal sealed class ApiCreditMonitor : IDisposable
     internal const string DailyCountReadErrorText = "조회 횟수 확인 실패 · 잠시 후 다시 시도";
     internal const string DailyCountCorruptErrorText = "저장된 API 크레딧 조회 횟수가 손상되어 오늘은 조회를 제한합니다.";
 
-    private enum DailyCountLoadStatus { Loaded, Corrupt, TransientFailure }
+    internal enum DailyCountLoadStatus { Loaded, Corrupt, TransientFailure }
+
+    // Shared by ApiCreditMonitor and MacOpenAiRemoteCredits so daily-count merge and
+    // corrupt-counter capping stay identical across both hosts.
+    internal static bool MergeStoredDailyCount(
+        ApiCreditDailyCount? stored, ref string? dateKst, ref int used)
+    {
+        if (stored is null) return false;
+        if (dateKst is null || string.CompareOrdinal(stored.DateKst, dateKst) > 0)
+        {
+            dateKst = stored.DateKst;
+            used = stored.Count;
+            return true;
+        }
+        if (string.Equals(stored.DateKst, dateKst, StringComparison.Ordinal) && stored.Count > used)
+        {
+            used = stored.Count;
+            return true;
+        }
+        return false;
+    }
+
+    internal static ApiCreditState ApplyDailyCountCorruptCap(
+        ApiCreditState state, DateTimeOffset nowUtc, out string todayKst)
+    {
+        todayKst = KstDateKey(nowUtc.ToUniversalTime());
+        return state with
+        {
+            DailyCountDateKst = todayKst,
+            DailyCountUsed = DailyRefreshLimit,
+            CacheError = DailyCountCorruptErrorText
+        };
+    }
 
     private sealed class UsageStoreApiCreditAdapter(UsageStore usageStore) : IApiCreditStore
     {
@@ -432,20 +464,14 @@ internal sealed class ApiCreditMonitor : IDisposable
         {
             // Corrupt persisted counter: treat today (KST) as capped so lookups are blocked today,
             // while automatically unblocking on the next KST date with a fresh counter.
-            string todayKst = KstDateKey(utcNow().ToUniversalTime());
             bool updatedCorrupt = false;
             lock (sync)
             {
                 if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
                 entry.DailyCountLoaded = true;
+                entry.State = ApplyDailyCountCorruptCap(entry.State, utcNow(), out string todayKst);
                 entry.DailyCountDateKst = todayKst;
                 entry.DailyCountUsed = DailyRefreshLimit;
-                entry.State = entry.State with
-                {
-                    DailyCountDateKst = todayKst,
-                    DailyCountUsed = DailyRefreshLimit,
-                    CacheError = DailyCountCorruptErrorText
-                };
                 updatedCorrupt = true;
             }
             if (updatedCorrupt) RaiseChanged();
@@ -473,22 +499,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         {
             if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
             entry.DailyCountLoaded = true;
-            if (stored is not null)
-            {
-                if (entry.DailyCountDateKst is null ||
-                    string.CompareOrdinal(stored.DateKst, entry.DailyCountDateKst) > 0)
-                {
-                    entry.DailyCountDateKst = stored.DateKst;
-                    entry.DailyCountUsed = stored.Count;
-                    updated = true;
-                }
-                else if (string.Equals(stored.DateKst, entry.DailyCountDateKst, StringComparison.Ordinal) &&
-                         stored.Count > entry.DailyCountUsed)
-                {
-                    entry.DailyCountUsed = stored.Count;
-                    updated = true;
-                }
-            }
+            updated = MergeStoredDailyCount(stored, ref entry.DailyCountDateKst, ref entry.DailyCountUsed);
             bool clearedReadError = entry.State.CacheError == DailyCountReadErrorText;
             if (updated || clearedReadError)
             {
