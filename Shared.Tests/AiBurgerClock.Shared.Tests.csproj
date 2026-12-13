@@ -15,5 +15,6 @@
              Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="../SharedTestSuite.cs" Link="Tests/SharedTestSuite.cs" />
     <EmbeddedResource Include="../testdata/api-credits-export-v1/cases.json" LogicalName="ApiCreditsExportV1Cases.json" />
+    <EmbeddedResource Include="../testdata/api-credits-export-v2/cases.json" LogicalName="ApiCreditsExportV2Cases.json" />
   </ItemGroup>
 </Project>

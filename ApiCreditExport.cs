@@ -12,7 +12,9 @@ internal sealed record ApiCreditExportBucket(
     string Currency,
     decimal RemainingAmount,
     decimal? GrantedAmount,
-    DateTimeOffset? ExpiresAtUtc)
+    DateTimeOffset? ExpiresAtUtc,
+    DateTimeOffset? GrantedAtUtc = null,
+    int? GroupId = null)
 {
     public override string ToString() => nameof(ApiCreditExportBucket);
 }
@@ -80,7 +82,8 @@ internal sealed record ApiCreditRemoteFetchResult(
 internal static class ApiCreditExportContract
 {
     internal const string SchemaName = "aiburgerclock.export";
-    internal const int SchemaVersion = 1;
+    internal const int SchemaVersionV1 = 1;
+    internal const int SchemaVersion = 2;
     internal const string PayloadType = "api-credits";
     internal const string EndpointPath = "/api/api-credits";
     internal const string AuthorizationHeader = "OAI-Sites-Authorization";
@@ -105,9 +108,14 @@ internal static class ApiCreditExportContract
         "provider", "state", "checkedAtUtc", "currency", "totalAvailable", "soonestExpiryUtc", "buckets"
     };
 
-    private static readonly HashSet<string> BucketFields = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> BucketFieldsV1 = new(StringComparer.Ordinal)
     {
         "kind", "currency", "remainingAmount", "grantedAmount", "expiresAtUtc"
+    };
+
+    private static readonly HashSet<string> BucketFieldsV2 = new(StringComparer.Ordinal)
+    {
+        "kind", "currency", "remainingAmount", "grantedAmount", "expiresAtUtc", "grantedAtUtc", "groupId"
     };
 
     internal static Uri Endpoint(string siteUrl)
@@ -217,7 +225,7 @@ internal static class ApiCreditExportContract
     {
         if (envelope is null ||
             !string.Equals(envelope.Schema, SchemaName, StringComparison.Ordinal) ||
-            envelope.SchemaVersion != SchemaVersion ||
+            envelope.SchemaVersion is not (SchemaVersionV1 or SchemaVersion) ||
             !string.Equals(envelope.Type, PayloadType, StringComparison.Ordinal) ||
             !IsCanonicalLowercaseGuid(envelope.SourceId) ||
             envelope.Seq < 1 || envelope.Seq > MaximumSequence ||
@@ -235,7 +243,7 @@ internal static class ApiCreditExportContract
             var expectedProvider = ProviderOrder[i];
             if (item is null || !string.Equals(item.Provider, expectedProvider.ToString(), StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid API credit export provider order.");
-            ValidateProvider(item);
+            ValidateProvider(item, envelope.SchemaVersion);
         }
     }
 
@@ -262,7 +270,9 @@ internal static class ApiCreditExportContract
                 wire.RemainingAmount,
                 wire.GrantedAmount,
                 wire.ExpiresAtUtc,
-                Name: null);
+                Name: null,
+                GrantedAtUtc: wire.GrantedAtUtc,
+                GroupId: wire.GroupId);
         }
 
         var reading = new ApiCreditReading(
@@ -294,16 +304,44 @@ internal static class ApiCreditExportContract
             if (reading.Provider != state.Provider || reading.Buckets is null || reading.Buckets.Count > MaximumBuckets)
                 throw new InvalidDataException("Invalid API credit reading for export.");
 
+            var namedGroups = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency), int>();
+            var opaqueGroups = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency), int>();
+            int nextGroupId = 1;
             var buckets = new ApiCreditExportBucket[reading.Buckets.Count];
             for (int i = 0; i < reading.Buckets.Count; i++)
             {
                 var bucket = reading.Buckets[i] ?? throw new InvalidDataException("Invalid API credit bucket.");
+                int? groupId = null;
+                if (!string.IsNullOrWhiteSpace(bucket.Name))
+                {
+                    var key = (bucket.Kind, bucket.Name.Trim(), bucket.Currency);
+                    if (!namedGroups.TryGetValue(key, out int assigned))
+                    {
+                        assigned = nextGroupId++;
+                        namedGroups[key] = assigned;
+                    }
+                    groupId = assigned;
+                }
+                else if (bucket.GroupId is { } existingGroupId)
+                {
+                    if (existingGroupId < 1 || existingGroupId > MaximumBuckets)
+                        throw new InvalidDataException("Invalid API credit bucket groupId.");
+                    var key = (bucket.Kind, existingGroupId, bucket.Currency);
+                    if (!opaqueGroups.TryGetValue(key, out int assigned))
+                    {
+                        assigned = nextGroupId++;
+                        opaqueGroups[key] = assigned;
+                    }
+                    groupId = assigned;
+                }
                 buckets[i] = new ApiCreditExportBucket(
                     BucketKindToWire(bucket.Kind),
                     bucket.Currency,
                     bucket.RemainingAmount,
                     bucket.GrantedAmount,
-                    bucket.ExpiresAtUtc?.ToUniversalTime());
+                    bucket.ExpiresAtUtc?.ToUniversalTime(),
+                    bucket.GrantedAtUtc?.ToUniversalTime(),
+                    groupId);
             }
 
             return new(
@@ -319,7 +357,7 @@ internal static class ApiCreditExportContract
         return new(providerName, "none", null, null, null, null, []);
     }
 
-    private static void ValidateProvider(ApiCreditExportProvider item)
+    private static void ValidateProvider(ApiCreditExportProvider item, int schemaVersion)
     {
         var state = ParseProviderState(item.State);
         if (state != ApiCreditExportProviderState.Ok)
@@ -357,7 +395,10 @@ internal static class ApiCreditExportContract
             if (!string.Equals(bucket.Currency, item.Currency, StringComparison.Ordinal) ||
                 bucket.RemainingAmount < 0m || bucket.RemainingAmount > MaximumAmount ||
                 bucket.GrantedAmount is < 0m or > MaximumAmount ||
-                (bucket.ExpiresAtUtc is { } expiry && !IsValidUtcTimestamp(expiry)))
+                (bucket.ExpiresAtUtc is { } expiry && !IsValidUtcTimestamp(expiry)) ||
+                (bucket.GrantedAtUtc is { } grantedAt && !IsValidUtcTimestamp(grantedAt)) ||
+                (bucket.GroupId is { } groupId && (groupId < 1 || groupId > MaximumBuckets)) ||
+                (schemaVersion == SchemaVersionV1 && (bucket.GrantedAtUtc is not null || bucket.GroupId is not null)))
             {
                 throw new InvalidDataException("Invalid API credit export bucket.");
             }
@@ -382,6 +423,15 @@ internal static class ApiCreditExportContract
             throw new InvalidDataException("API credit export root must be a JSON object.");
 
         ValidateObjectFields(root, EnvelopeFields);
+        var versionElement = root.GetProperty("schemaVersion");
+        if (versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out int schemaVersion) ||
+            schemaVersion is not (SchemaVersionV1 or SchemaVersion))
+        {
+            throw new InvalidDataException("Unsupported API credit export schemaVersion.");
+        }
+
+        var expectedBucketFields = schemaVersion == SchemaVersionV1 ? BucketFieldsV1 : BucketFieldsV2;
+
         if (!IsExplicitUtcTimestampString(root.GetProperty("generatedAtUtc")))
             throw new InvalidDataException("generatedAtUtc must be an explicit UTC ISO 8601 string.");
 
@@ -409,9 +459,20 @@ internal static class ApiCreditExportContract
             {
                 if (bucket.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Bucket entry must be a JSON object.");
-                ValidateObjectFields(bucket, BucketFields);
+                ValidateObjectFields(bucket, expectedBucketFields);
                 if (!IsNullOrExplicitUtcTimestampString(bucket.GetProperty("expiresAtUtc")))
                     throw new InvalidDataException("Bucket expiresAtUtc must be null or an explicit UTC ISO 8601 string.");
+                if (schemaVersion == SchemaVersion)
+                {
+                    if (!IsNullOrExplicitUtcTimestampString(bucket.GetProperty("grantedAtUtc")))
+                        throw new InvalidDataException("Bucket grantedAtUtc must be null or an explicit UTC ISO 8601 string.");
+                    var groupElement = bucket.GetProperty("groupId");
+                    if (groupElement.ValueKind != JsonValueKind.Null &&
+                        (groupElement.ValueKind != JsonValueKind.Number || !groupElement.TryGetInt32(out _)))
+                    {
+                        throw new InvalidDataException("Bucket groupId must be null or an integer.");
+                    }
+                }
             }
         }
     }

@@ -1,9 +1,9 @@
-# API 크레딧 모바일 사이트 송수신 계약 (v1)
+# API 크레딧 모바일 사이트 송수신 계약 (v2, v1 하위 호환)
 
 Windows 앱에서 조회한 API 크레딧(`Claude` · `OpenAI` · `GoogleAi`)을 개인 비공개 모바일 조회 사이트(Sites)를 거쳐 아이폰과 macOS 앱에서 읽기 전용으로 조회하기 위한 공통 계약입니다.
 
 - 기존 구독 한도 송신 계약([WINDOWS_QUOTA_EXPORT.md](WINDOWS_QUOTA_EXPORT.md), `PUT /api/quota`, `schemaVersion=3`, 15분 하트비트)과는 **완전히 분리**합니다.
-- 공용 합성 테스트 데이터는 [testdata/api-credits-export-v1/cases.json](testdata/api-credits-export-v1/cases.json)입니다. Windows 송신기, 모바일 사이트, Mac 수신기 모두 같은 파일로 계약 일치를 검증합니다.
+- 공용 합성 테스트 데이터는 v2 [testdata/api-credits-export-v2/cases.json](testdata/api-credits-export-v2/cases.json)과 하위 호환 v1 [testdata/api-credits-export-v1/cases.json](testdata/api-credits-export-v1/cases.json)입니다. Windows 송신기, 모바일 사이트, Mac 수신기 모두 같은 파일로 계약 일치를 검증합니다.
 - 이 문서와 테스트 데이터에는 합성 값만 사용합니다. 실제 잔액·만료일·계정 ID·이메일·토큰은 적지 않습니다.
 
 ## 엔드포인트와 인증
@@ -20,16 +20,17 @@ Windows 앱에서 조회한 API 크레딧(`Claude` · `OpenAI` · `GoogleAi`)을
 - **전송 보안:** HTTPS 전용, 리다이렉트 금지(`AllowAutoRedirect=false`), 쿠키/기본 인증 미사용, OS 기본 TLS 검증 유지(Windows는 온라인 인증서 폐기 검사 포함, 인증서 검증 우회 금지), 요청 타임아웃 15초, 본문 크기 최대 **64 KiB(65,536B)**.
 - **토큰 보관:** Windows는 Windows 자격 증명 저장소, Mac은 Keychain에만 저장하며 설정 파일·SQLite·로그·진단 파일에 토큰이나 본문을 남기지 않습니다.
 
-## JSON 스키마 (`schemaVersion = 1`)
+## JSON 스키마 (`schemaVersion = 2`, v1 읽기 호환)
 
-`PUT /api/api-credits` 요청 본문과 `GET /api/api-credits` 200 응답 본문은 동일한 JSON 객체입니다.
+`PUT /api/api-credits` 요청 본문과 `GET /api/api-credits` 200 응답 본문은 동일한 JSON 객체입니다. Windows 송신기는 `schemaVersion = 2`를 전송하고, 모바일 사이트와 Mac 수신기는 전환 기간 동안 **`schemaVersion = 1`과 `2`를 모두 허용**합니다(v1 수신 시 `grantedAtUtc = null`, `groupId = null`로 처리).
 
 | 위치 | 허용 필드 | 규칙 |
 |---|---|---|
-| 봉투 | `schema`, `schemaVersion`, `type`, `sourceId`, `seq`, `appVersion`, `generatedAtUtc`, `providers` | `schema="aiburgerclock.export"`, `schemaVersion=1`, `type="api-credits"`, `sourceId`는 소문자 하이픈 UUID(`D`), `seq`는 `1..9007199254740991`, `appVersion`은 제어문자 없는 1~64자, `generatedAtUtc`는 명시적 UTC ISO 8601(`Z` 또는 `+00:00`) |
+| 봉투 | `schema`, `schemaVersion`, `type`, `sourceId`, `seq`, `appVersion`, `generatedAtUtc`, `providers` | `schema="aiburgerclock.export"`, `schemaVersion=2`(수신기 v1 호환), `type="api-credits"`, `sourceId`는 소문자 하이픈 UUID(`D`), `seq`는 `1..9007199254740991`, `appVersion`은 제어문자 없는 1~64자, `generatedAtUtc`는 명시적 UTC ISO 8601(`Z` 또는 `+00:00`) |
 | `providers` | 정확히 3개 | 고정 순서 **`Claude` → `OpenAI` → `GoogleAi`** (중복·누락·순서 변경 불가) |
 | Provider 항목 | `provider`, `state`, `checkedAtUtc`, `currency`, `totalAvailable`, `soonestExpiryUtc`, `buckets` | `state`는 `"ok"`, `"none"`, `"off"`, `"loginRequired"` 중 하나 |
-| `buckets[]` | `kind`, `currency`, `remainingAmount`, `grantedAmount`, `expiresAtUtc` | 최대 64개. `kind`는 `"purchased"`, `"promotional"`, `"cloudCredit"` 중 하나 |
+| `buckets[]` (v2) | `kind`, `currency`, `remainingAmount`, `grantedAmount`, `expiresAtUtc`, `grantedAtUtc`, `groupId` | 최대 64개. `kind`는 `"purchased"`, `"promotional"`, `"cloudCredit"` 중 하나. `grantedAtUtc`는 `null` 또는 명시적 UTC ISO 8601. `groupId`는 `null` 또는 `1..64` 정수(같은 이름의 반복 크레딧을 이름 없이 묶기 위한 비식별 번호) |
+| `buckets[]` (v1 호환) | `kind`, `currency`, `remainingAmount`, `grantedAmount`, `expiresAtUtc` | v1에서는 `grantedAtUtc`·`groupId` 필드를 포함하지 않음 |
 
 ### 상태별 규칙
 
@@ -39,6 +40,8 @@ Windows 앱에서 조회한 API 크레딧(`Claude` · `OpenAI` · `GoogleAi`)을
   - `totalAvailable`과 각 버킷의 `remainingAmount`·`grantedAmount`(null 허용)는 `0..1_000_000_000_000` 범위입니다.
   - 모든 버킷의 `remainingAmount` 합계는 `totalAvailable`과 정확히 같아야 합니다.
   - `soonestExpiryUtc`는 `remainingAmount > 0`이고 `expiresAtUtc != null`인 버킷 중 가장 이른 시각(UTC)과 정확히 같아야 하며, 없으면 `null`입니다.
+  - v2의 `grantedAtUtc`는 결제 페이지의 시작/부여/수령 날짜(명시적 UTC)이며 없으면 `null`입니다.
+  - v2의 `groupId`는 이름이 있는 버킷 중 같은 `(kind, name, currency)`에 같은 정수(`1..64`)를 부여하며, 이름이 없는 버킷은 `null`입니다.
 - `state`가 `"none"` · `"off"` · `"loginRequired"`인 경우
   - `checkedAtUtc`, `currency`, `totalAvailable`, `soonestExpiryUtc`는 모두 `null`, `buckets`는 `[]`여야 합니다.
   - `loginRequired` 전환 시 이전 잔액은 절대 보내지 않습니다.
@@ -48,7 +51,7 @@ Windows 앱에서 조회한 API 크레딧(`Claude` · `OpenAI` · `GoogleAi`)을
 다음 필드는 와이어 형식에 포함하지 않으며, 파서와 사이트 수신기는 알 수 없는 필드가 들어오면 거부합니다.
 
 - `AccountLabel` (계정/조직 이름)
-- 버킷 `Name` (프로모션·크레딧 이름)
+- 버킷 `Name` (프로모션·크레딧 이름 — 대신 비식별 정수 `groupId`만 사용)
 - Google 결제 계정 ID (`GoogleBillingAccountId`)
 - 오류 원문, 진단 규칙 문자열, 쿠키·토큰, 페이지 HTML/텍스트
 

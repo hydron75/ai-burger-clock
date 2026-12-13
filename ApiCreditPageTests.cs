@@ -256,11 +256,13 @@ internal static class ApiCreditPageTests
         Check(claudeKo.Reading.Buckets.Count == 2 &&
               claudeKo.Reading.Buckets[0].Kind == ApiCreditBucketKind.Purchased &&
               claudeKo.Reading.Buckets[0].RemainingAmount == 0.00m &&
+              claudeKo.Reading.Buckets[0].GrantedAtUtc is null &&
               claudeKo.Reading.Buckets[1].Kind == ApiCreditBucketKind.Promotional &&
               claudeKo.Reading.Buckets[1].RemainingAmount == 42.15m &&
               claudeKo.Reading.Buckets[1].GrantedAmount == 100.00m &&
-              claudeKo.Reading.Buckets[1].Name == "Synthetic API credit (Max)",
-            "Claude KO buckets preserve purchased and promotional breakdown");
+              claudeKo.Reading.Buckets[1].Name == "Synthetic API credit (Max)" &&
+              claudeKo.Reading.Buckets[1].GrantedAtUtc == new DateTimeOffset(2035, 3, 31, 15, 0, 0, TimeSpan.Zero),
+            "Claude KO buckets preserve purchased, promotional breakdown, and granted date in UTC");
         Check(claudeKo.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero),
             "Claude KO converts GMT+9 morning expiry to exact UTC");
 
@@ -269,8 +271,10 @@ internal static class ApiCreditPageTests
         Check(claudeEn.IsSuccess && claudeEn.Reading is not null, "Claude EN fixture parses with CRLF and trailing slash");
         Check(claudeEn.Reading!.Currency == "USD" && claudeEn.Reading.TotalAvailable == 65.50m &&
               claudeEn.Reading.Buckets.Count == 3 &&
+              claudeEn.Reading.Buckets[1].GrantedAtUtc == new DateTimeOffset(2035, 3, 31, 15, 0, 0, TimeSpan.Zero) &&
+              claudeEn.Reading.Buckets[2].GrantedAtUtc == new DateTimeOffset(2035, 4, 9, 15, 0, 0, TimeSpan.Zero) &&
               claudeEn.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 5, 15, 0, 0, 0, TimeSpan.Zero),
-            "Claude EN sums purchased + multiple promo rows and selects soonest expiry");
+            "Claude EN sums purchased + multiple promo rows, parses granted dates, and selects soonest expiry");
 
         const string claudePurchasedOnly = """
             Billing
@@ -315,9 +319,11 @@ internal static class ApiCreditPageTests
               openAi.Reading.Buckets.Count == 2 &&
               openAi.Reading.Buckets[0].RemainingAmount == 91.25m &&
               openAi.Reading.Buckets[0].GrantedAmount == 100.00m &&
+              openAi.Reading.Buckets[0].GrantedAtUtc == new DateTimeOffset(2035, 3, 31, 15, 0, 0, TimeSpan.Zero) &&
               openAi.Reading.Buckets[1].RemainingAmount == 10.00m &&
+              openAi.Reading.Buckets[1].GrantedAtUtc == new DateTimeOffset(2035, 2, 14, 15, 0, 0, TimeSpan.Zero) &&
               openAi.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 4, 30, 15, 0, 0, TimeSpan.Zero),
-            "OpenAI sums only Available rows (never top used/granted summary) and picks soonest expiry");
+            "OpenAI sums only Available rows, captures Received dates, and picks soonest expiry");
 
         var openAiExpired = ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl, OpenAiAllExpired), Now, Kst);
         Check(openAiExpired.IsSuccess && openAiExpired.Reading is { Currency: "USD", TotalAvailable: 0m, Buckets.Count: 0, SoonestExpiryUtc: null },
@@ -372,10 +378,12 @@ internal static class ApiCreditPageTests
               googleKo.Reading.Buckets[0].Name == "합성 환영 크레딧" &&
               googleKo.Reading.Buckets[0].RemainingAmount == 120000.50m &&
               googleKo.Reading.Buckets[0].GrantedAmount == 150000.00m &&
+              googleKo.Reading.Buckets[0].GrantedAtUtc == new DateTimeOffset(2035, 3, 31, 15, 0, 0, TimeSpan.Zero) &&
               googleKo.Reading.Buckets[1].Name == "Synthetic Developer Benefit" &&
               googleKo.Reading.Buckets[1].RemainingAmount == 10000.25m &&
+              googleKo.Reading.Buckets[1].GrantedAtUtc == new DateTimeOffset(2035, 4, 4, 15, 0, 0, TimeSpan.Zero) &&
               googleKo.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 6, 30, 15, 0, 0, TimeSpan.Zero),
-            "Google KO sums all Available KRW cloud credits, handles NBSP, and picks soonest expiry");
+            "Google KO sums all Available KRW cloud credits, parses start dates, handles NBSP, and picks soonest expiry");
 
         // Verify Credit ID values are never stored anywhere in the parsed reading JSON
         string googleJson = JsonSerializer.Serialize(googleKo.Reading, ApiCreditJsonContext.Default.ApiCreditReading);
@@ -390,8 +398,17 @@ internal static class ApiCreditPageTests
         Check(googleEn.Reading!.Currency == "USD" && googleEn.Reading.TotalAvailable == 65.00m &&
               googleEn.Reading.Buckets.Count == 1 &&
               googleEn.Reading.Buckets[0].Name == "Synthetic Cloud Grant" &&
+              googleEn.Reading.Buckets[0].GrantedAtUtc == new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero) &&
               googleEn.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 8, 15, 0, 0, 0, TimeSpan.Zero),
-            "Google EN includes Available row and excludes Expired row");
+            "Google EN includes Available row with start date and excludes Expired row");
+
+        // Optional start date column absent degrades gracefully to null GrantedAtUtc without failing parse.
+        const string googleNoStartCol = "Billing\nCredits\nCredit name\tStatus\tRemaining value\tOriginal value\tEnd date\n" +
+            "Synthetic No Start\tAvailable\t$25.00\t$50.00\tAug 15, 2035";
+        var googleNoStartRes = ApiCreditPages.Parse(ApiCreditProvider.GoogleAi,
+            new(SyntheticGoogleUrl, googleNoStartCol), Now, TimeZoneInfo.Utc, SyntheticGoogleBillingId);
+        Check(googleNoStartRes.IsSuccess && googleNoStartRes.Reading!.Buckets.Single().GrantedAtUtc is null,
+            "Google parser tolerates missing optional Start date column");
 
         const string googleEmpty = """
             Billing

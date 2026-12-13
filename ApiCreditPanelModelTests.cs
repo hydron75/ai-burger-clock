@@ -236,12 +236,274 @@ internal static class ApiCreditPanelModelTests
         Check(noReadingSection.Rows[2].ValueText == "조회 실패 · 조회 04-15 09:00" && noReadingSection.Rows[2].Tone == PanelTone.Caution,
             "Unreachable without reading shows caution wording and attempt timestamp");
 
-        // 8. LayoutKey tracks active provider structure, not balance values
-        Check(ApiCreditPanelModel.LayoutKey(section) == ApiCreditPanelModel.LayoutKey(edgeSection),
-            "LayoutKey stays identical when only values/tones change");
+        // 8. LayoutKey tracks active providers, bar counts, and overflow notice presence
+        Check(ApiCreditPanelModel.LayoutKey(section) != ApiCreditPanelModel.LayoutKey(edgeSection),
+            "LayoutKey differs when per-provider bar counts differ");
+        var sameShapeStates = new ApiCreditState[]
+        {
+            new(ApiCreditProvider.Claude,
+                Mode: ApiCreditSourceMode.Active,
+                Reading: new ApiCreditReading(ApiCreditProvider.Claude, null, "USD", 12m,
+                    [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 12m, 50m, soonExpiry, "Other Promo")], soonExpiry),
+                CheckedAtUtc: Now, LastSuccessfulCheckUtc: Now),
+            new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active, IsRefreshing: true),
+            new(ApiCreditProvider.GoogleAi,
+                Mode: ApiCreditSourceMode.Active,
+                Reading: new ApiCreditReading(ApiCreditProvider.GoogleAi, null, "KRW", 50000m,
+                    [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 50000m, 100000m, googleExpiry, "다른 크레딧")], googleExpiry),
+                CheckedAtUtc: Now, LastSuccessfulCheckUtc: Now)
+        };
+        Check(ApiCreditPanelModel.LayoutKey(section) == ApiCreditPanelModel.LayoutKey(ApiCreditPanelModel.Section(sameShapeStates, Now)),
+            "LayoutKey stays identical when only values/tones change with same bar structure");
         var singleSection = ApiCreditPanelModel.Section([new ApiCreditState(ApiCreditProvider.Claude, Mode: ApiCreditSourceMode.Active)], Now);
         Check(ApiCreditPanelModel.LayoutKey(singleSection) != ApiCreditPanelModel.LayoutKey(section),
             "LayoutKey changes when active provider count changes");
+
+        // 9. Remaining-time & overflow formatting helpers
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddMinutes(-1), Now) == "만료 경과", "past remaining time");
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddMinutes(45), Now) == "1시간 미만 남음", "sub-hour remaining time");
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddHours(1), Now) == "1시간 남음", "exact 1-hour remaining time");
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddHours(23).AddMinutes(50), Now) == "23시간 남음", "sub-day remaining time never overstates");
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddDays(1), Now) == "1일 남음", "exact 1-day remaining time");
+        Check(ApiCreditPanelModel.FormatRemainingTime(Now.AddDays(35).AddHours(10), Now) == "35일 남음", "multi-day remaining time floors days");
+        Check(ApiCreditPanelModel.FormatOverflowText(0) == "" && ApiCreditPanelModel.FormatOverflowText(2) == "외 2건 · 자세히 보기",
+            "overflow notice formatting");
+
+        // 10. Single bar with GrantedAtUtc: UsedPercent, ElapsedPercent, ComparisonText, CheckedText, and Detail start date
+        var startSingle = Now.AddDays(-10);
+        var endSingle = Now.AddDays(30); // 40-day window, 10 days elapsed = 25.0%
+        var pacedClaude = new ApiCreditState(
+            ApiCreditProvider.Claude,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.Claude,
+                null,
+                "USD",
+                40m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 0m, null, null),
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 40m, 100m, endSingle, "Synthetic Max", startSingle)
+                ],
+                endSingle),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var pacedRow = ApiCreditPanelModel.Section([pacedClaude], Now)!.Rows.Single();
+        Check(pacedRow.CheckedText == "조회 04-15 09:00" &&
+              pacedRow.Bars.Count == 1 &&
+              pacedRow.OverflowBarCount == 0,
+            "single active promo bucket creates 1 bar and populates CheckedText");
+        var pacedBar = pacedRow.Bars[0];
+        Check(pacedBar.BarId == "b0" &&
+              pacedBar.LabelText == "Synthetic Max" &&
+              pacedBar.ValueText == "$40.00 · 60% 사용 · 30일 남음" &&
+              pacedBar.Text == "Synthetic Max  $40.00 · 60% 사용 · 30일 남음" &&
+              Math.Abs(pacedBar.UsedPercent - 60.0) < 0.001 &&
+              pacedBar.ElapsedPercent is { } singleElapsed && Math.Abs(singleElapsed - 25.0) < 0.001 &&
+              pacedBar.ComparisonText is not null &&
+              pacedBar.ComparisonText.Contains("시간 경과 25%", StringComparison.Ordinal) &&
+              pacedBar.ComparisonText.Contains("35%p 빠름", StringComparison.Ordinal) &&
+              pacedBar.ReadingText.Contains(pacedBar.ComparisonText, StringComparison.Ordinal) &&
+              pacedBar.Tone == PanelTone.Good &&
+              pacedBar.BucketCount == 1,
+            "single bar computes exact used%, elapsed%, pacing comparison, and reading text");
+        Check(pacedRow.Detail.Contains("시작 2035-04-05 KST", StringComparison.Ordinal) &&
+              pacedRow.Detail.Contains("진행 비교: 시간 경과 25%", StringComparison.Ordinal),
+            "detail includes start date and pacing comparison line");
+
+        // 11. Same-name recurring credit grouping (Google AI monthly credits merge; different name stays separate)
+        // Welcome credit: ₩120,000 / ₩150,000 (20% used), 30d elapsed of 90d (33.33% elapsed), expires +60d
+        // Monthly credit (3 stacked buckets with identical Name):
+        //   Bucket A: ₩5,000 / ₩10,000 (elapsed 50%: -50d to +50d)
+        //   Bucket B: ₩10,000 / ₩10,000 (elapsed 25%: -25d to +75d)
+        //   Bucket C: ₩10,000 / ₩10,000 (elapsed 0%: 0d to +100d)
+        // Merged Monthly: remaining ₩25,000 / granted ₩30,000 (16.666...% used),
+        //                 soonest expiry = +50d (so Monthly sorts BEFORE Welcome +60d!),
+        //                 grant-weighted average elapsed = (50 + 25 + 0) / 3 = 25.0%.
+        var googleGrouped = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "KRW",
+                145000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 120000m, 150000m,
+                        Now.AddDays(60), "합성 환영 크레딧", Now.AddDays(-30)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m,
+                        Now.AddDays(50), "합성 월간 크레딧", Now.AddDays(-50)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m,
+                        Now.AddDays(75), "합성 월간 크레딧", Now.AddDays(-25)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m,
+                        Now.AddDays(100), "합성 월간 크레딧", Now)
+                ],
+                Now.AddDays(50)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var googleGroupedSection = ApiCreditPanelModel.Section([googleGrouped], Now)!;
+        var googleGroupedRow = googleGroupedSection.Rows.Single();
+        Check(googleGroupedRow.Bars.Count == 2 && googleGroupedRow.OverflowBarCount == 0,
+            "same-name monthly buckets merge into 1 bar beside distinct welcome bar");
+        Check(googleGroupedRow.Bars[0].LabelText == "합성 월간 크레딧" &&
+              googleGroupedRow.Bars[0].BucketCount == 3 &&
+              googleGroupedRow.Bars[0].ValueText == "₩25,000 (3건) · 16.7% 사용 · 50일 남음" &&
+              Math.Abs(googleGroupedRow.Bars[0].UsedPercent - (5000.0 / 30000.0 * 100.0)) < 0.001 &&
+              googleGroupedRow.Bars[0].ElapsedPercent is { } mergedElapsed && Math.Abs(mergedElapsed - 25.0) < 0.001 &&
+              googleGroupedRow.Bars[0].SoonestExpiryUtc == Now.AddDays(50),
+            "merged recurring bar sorts by soonest expiry, shows (3건), combined used%, and grant-weighted average elapsed%");
+        Check(googleGroupedRow.Bars[1].LabelText == "합성 환영 크레딧" &&
+              googleGroupedRow.Bars[1].BucketCount == 1 &&
+              googleGroupedRow.Bars[1].ValueText == "₩120,000 · 20% 사용 · 60일 남음",
+            "distinct-name welcome bucket stays its own bar");
+
+        // Dynamic disappearance: when welcome credit expires and is absent after re-fetch, bar count drops 2 -> 1 and LayoutKey changes.
+        var googleAfterDisappear = googleGrouped with
+        {
+            Reading = new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "KRW",
+                25000m,
+                googleGrouped.Reading!.Buckets.Skip(1).ToArray(),
+                Now.AddDays(50))
+        };
+        var googleAfterSection = ApiCreditPanelModel.Section([googleAfterDisappear], Now)!;
+        Check(googleAfterSection.Rows.Single().Bars.Count == 1 &&
+              ApiCreditPanelModel.LayoutKey(googleAfterSection) != ApiCreditPanelModel.LayoutKey(googleGroupedSection),
+            "disappearing bucket reduces bar count (2 -> 1) and changes LayoutKey for automatic relayout");
+
+        // 12. Unnamed buckets (OpenAI) remain separate and receive disambiguated ordinal labels
+        var openAiTwoUnnamed = new ApiCreditState(
+            ApiCreditProvider.OpenAI,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.OpenAI,
+                null,
+                "USD",
+                95m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 5m, 5m, Now.AddDays(300), null, Now.AddDays(-65)),
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 90m, 100m, Now.AddDays(2), null, Now.AddDays(-28))
+                ],
+                Now.AddDays(2)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var openAiUnnamedRow = ApiCreditPanelModel.Section([openAiTwoUnnamed], Now)!.Rows.Single();
+        Check(openAiUnnamedRow.Bars.Count == 2 &&
+              openAiUnnamedRow.Bars[0].LabelText == "구매 1" &&
+              openAiUnnamedRow.Bars[0].Tone == PanelTone.Caution &&
+              openAiUnnamedRow.Bars[0].ValueText == "$90.00 · 10% 사용 · 2일 남음" &&
+              openAiUnnamedRow.Bars[1].LabelText == "구매 2" &&
+              openAiUnnamedRow.Bars[1].Tone == PanelTone.Good &&
+              openAiUnnamedRow.Bars[1].ValueText == "$5.00 · 0% 사용 · 300일 남음",
+            "unnamed OpenAI grants stay separate, sort soonest-first, and get distinct labels and tones");
+
+        // 13. Overflow safety cap (>3 distinct groups keeps 3 soonest-expiring bars and reports overflow)
+        var manyBuckets = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "USD",
+                40m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 10m, 20m, null, "No Expiry"),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 10m, 20m, Now.AddDays(40), "Grant D"),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 10m, 20m, Now.AddDays(10), "Grant A"),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 10m, 20m, Now.AddDays(20), "Grant B")
+                ],
+                Now.AddDays(10)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var manySection = ApiCreditPanelModel.Section([manyBuckets], Now)!;
+        var manyRow = manySection.Rows.Single();
+        Check(manyRow.Bars.Count == ApiCreditPanelModel.MaximumVisibleBarsPerProvider &&
+              manyRow.OverflowBarCount == 1 &&
+              manyRow.Bars.Select(b => b.LabelText).SequenceEqual(["Grant A", "Grant B", "Grant D"]) &&
+              manyRow.Detail.Contains("외 1건 · 자세히 보기", StringComparison.Ordinal),
+            "more than 3 distinct groups caps visible bars to 3 soonest-expiring and sets OverflowBarCount");
+
+        // Removing the 4th group keeps 3 bars but drops OverflowBarCount to 0 and changes LayoutKey
+        var exactlyThree = manyBuckets with
+        {
+            Reading = new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "USD", 30m,
+                manyBuckets.Reading!.Buckets.Skip(1).ToArray(), Now.AddDays(10))
+        };
+        var threeSection = ApiCreditPanelModel.Section([exactlyThree], Now)!;
+        Check(threeSection.Rows.Single().Bars.Count == 3 &&
+              threeSection.Rows.Single().OverflowBarCount == 0 &&
+              ApiCreditPanelModel.LayoutKey(threeSection) != ApiCreditPanelModel.LayoutKey(manySection),
+            "LayoutKey changes when overflow notice disappears");
+
+        // 14. Pacing & bar guards: IsPrevious hides elapsed%, expired/LoginRequired/purchased-only/anomalous hide bars
+        var stalePaced = pacedClaude with { IsPrevious = true };
+        var stalePacedBar = ApiCreditPanelModel.Section([stalePaced], Now)!.Rows.Single().Bars.Single();
+        Check(stalePacedBar.Tone == PanelTone.Muted &&
+              stalePacedBar.ElapsedPercent is null &&
+              stalePacedBar.ComparisonText is null &&
+              stalePacedBar.ValueText.Contains("(이전)", StringComparison.Ordinal),
+            "stale/previous reading keeps bar muted with (이전) and hides elapsed pacing marker");
+
+        Check(expiredRow.Bars.Count == 0 && openAiRow.Bars.Count == 0 && zeroExpiredRow.Bars.Count == 0,
+            "expired active bucket, LoginRequired, and purchased-only without GrantedAmount emit 0 bars");
+
+        // Anomalous RemainingAmount > GrantedAmount skips bar rather than inventing denominator
+        var anomalousState = new ApiCreditState(
+            ApiCreditProvider.Claude,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(ApiCreditProvider.Claude, null, "USD", 120m,
+                [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 120m, 100m, endSingle, "Over", startSingle)], endSingle),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        Check(ApiCreditPanelModel.Section([anomalousState], Now)!.Rows.Single().Bars.Count == 0,
+            "anomalous RemainingAmount > GrantedAmount suppresses bar cleanly");
+
+        // Partial missing GrantedAtUtc in merged group suppresses elapsed% while preserving used%
+        var partialStartGroup = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 15000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(30), "합성 월간", Now.AddDays(-10)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(60), "합성 월간", null)
+                ],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var partialBar = ApiCreditPanelModel.Section([partialStartGroup], Now)!.Rows.Single().Bars.Single();
+        Check(Math.Abs(partialBar.UsedPercent - 25.0) < 0.001 &&
+              partialBar.ElapsedPercent is null &&
+              partialBar.ComparisonText is null,
+            "merged group with missing GrantedAtUtc on any member hides elapsed marker while keeping used%");
+
+        // 15. Unnamed buckets with opaque GroupId (remote v2 snapshot) merge by (Kind, GroupId, Currency) without names
+        var remoteOpaqueGrouped = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 45000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 20000m, 40000m, Now.AddDays(30), null, Now.AddDays(-30), GroupId: 1),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(50), null, Now.AddDays(-50), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(75), null, Now.AddDays(-25), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(100), null, Now, GroupId: 2)
+                ],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var opaqueRow = ApiCreditPanelModel.Section([remoteOpaqueGrouped], Now)!.Rows.Single();
+        Check(opaqueRow.Bars.Count == 2 &&
+              opaqueRow.OverflowBarCount == 0 &&
+              opaqueRow.Bars[0].LabelText == "Cloud 크레딧 1" &&
+              opaqueRow.Bars[0].BucketCount == 1 &&
+              opaqueRow.Bars[1].LabelText == "Cloud 크레딧 2" &&
+              opaqueRow.Bars[1].BucketCount == 3 &&
+              opaqueRow.Bars[1].ValueText == "₩25,000 (3건) · 16.7% 사용 · 50일 남음" &&
+              opaqueRow.Bars[1].ElapsedPercent is { } opaqueElapsed && Math.Abs(opaqueElapsed - 25.0) < 0.001,
+            "remote unnamed buckets sharing opaque GroupId merge into one bar with weighted pacing and avoid false overflow");
 
         return count;
     }

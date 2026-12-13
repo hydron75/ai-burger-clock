@@ -56,40 +56,43 @@ internal static class ApiCreditExportTests
         var store = new UsageStore(dbPath);
         await store.InitializeAsync();
 
-        using var stream = typeof(ApiCreditExportTests).Assembly.GetManifestResourceStream("ApiCreditsExportV1Cases.json")
+        // 1a. Backward-compatible v1 synthetic fixture cases (receiver + Sites during v1->v2 rollout).
+        using var streamV1 = typeof(ApiCreditExportTests).Assembly.GetManifestResourceStream("ApiCreditsExportV1Cases.json")
             ?? throw new InvalidOperationException("Missing embedded ApiCreditsExportV1Cases.json fixture.");
-        using var fixtureDoc = JsonDocument.Parse(stream);
-        var fixtureCases = fixtureDoc.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(
+        using var fixtureDocV1 = JsonDocument.Parse(streamV1);
+        var fixtureCasesV1 = fixtureDocV1.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(
             item => item.GetProperty("id").GetString()!, StringComparer.Ordinal);
-        Check(fixtureCases.Count >= 10, "shared fixture has expected case coverage");
+        Check(fixtureCasesV1.Count >= 10, "shared v1 fixture has expected case coverage");
 
-        foreach (var (id, item) in fixtureCases)
+        foreach (var (id, item) in fixtureCasesV1)
         {
             byte[] rawBytes = Encoding.UTF8.GetBytes(item.GetProperty("body").GetRawText());
             bool expectValid = item.GetProperty("expectValid").GetBoolean();
+            if (id == "reject-wrong-schema-version")
+            {
+                // Frozen v1 fixture used schemaVersion=2 (all off) as an unsupported version; dual v1/v2 parser accepts it as v2.
+                var v2Envelope = ApiCreditExportContract.ParseEnvelope(rawBytes);
+                Check(v2Envelope.SchemaVersion == 2 && v2Envelope.Providers.All(p => p.State == "off"),
+                    "frozen v1 schemaVersion=2 all-off fixture parses as valid v2");
+                continue;
+            }
             if (expectValid)
             {
                 var envelope = ApiCreditExportContract.ParseEnvelope(rawBytes);
-                Check(envelope.SchemaVersion == 1 && envelope.Providers.Length == 3, "valid fixture parses: " + id);
+                Check(envelope.SchemaVersion == 1 && envelope.Providers.Length == 3, "valid v1 fixture parses: " + id);
                 foreach (var provider in ApiCreditExportContract.ProviderOrder)
                 {
                     var snapshot = ApiCreditExportContract.ToProviderSnapshot(envelope, provider);
-                    Check(snapshot.Provider == provider, "snapshot provider matches: " + id + ":" + provider);
+                    Check(snapshot.Provider == provider, "v1 snapshot provider matches: " + id + ":" + provider);
                     if (snapshot.State == ApiCreditExportProviderState.Ok)
                     {
-                        Check(snapshot.Reading is not null && snapshot.CheckedAtUtc is not null, "ok snapshot has reading: " + id + ":" + provider);
-                        Check(snapshot.Reading!.AccountLabel is null, "ok snapshot strips AccountLabel: " + id + ":" + provider);
-                        Check(snapshot.Reading.Buckets.All(b => b.Name is null), "ok snapshot strips bucket Name: " + id + ":" + provider);
-                        await store.WriteApiCreditCacheAsync(
-                            new ApiCreditCache(UsageStore.ApiCreditCacheVersion, snapshot.CheckedAtUtc!.Value, snapshot.Reading));
-                        var cached = await store.ReadApiCreditCacheAsync(provider);
-                        Check(cached is not null && cached.SuccessfulAtUtc == snapshot.CheckedAtUtc.Value &&
-                              cached.Reading.TotalAvailable == snapshot.Reading.TotalAvailable,
-                            "remote ok reading round-trips through UsageStore: " + id + ":" + provider);
+                        Check(snapshot.Reading is not null && snapshot.CheckedAtUtc is not null, "v1 ok snapshot has reading: " + id + ":" + provider);
+                        Check(snapshot.Reading!.AccountLabel is null, "v1 ok snapshot strips AccountLabel: " + id + ":" + provider);
+                        Check(snapshot.Reading.Buckets.All(b => b.Name is null && b.GrantedAtUtc is null), "v1 ok snapshot strips Name and leaves GrantedAtUtc null: " + id + ":" + provider);
                     }
                     else
                     {
-                        Check(snapshot.Reading is null && snapshot.CheckedAtUtc is null, "non-ok snapshot has no reading: " + id + ":" + provider);
+                        Check(snapshot.Reading is null && snapshot.CheckedAtUtc is null, "v1 non-ok snapshot has no reading: " + id + ":" + provider);
                     }
                 }
             }
@@ -97,22 +100,90 @@ internal static class ApiCreditExportTests
             {
                 ExpectThrows<InvalidDataException>(
                     () => _ = ApiCreditExportContract.ParseEnvelope(rawBytes),
-                    "invalid fixture rejected: " + id);
+                    "invalid v1 fixture rejected: " + id);
             }
         }
 
-        // 2. Sender serialization matches canonical normal-three fixture and strips private fields.
+        // 1b. Canonical v2 synthetic fixture cases (sender + receiver + Sites with grantedAtUtc and opaque groupId).
+        using var streamV2 = typeof(ApiCreditExportTests).Assembly.GetManifestResourceStream("ApiCreditsExportV2Cases.json")
+            ?? throw new InvalidOperationException("Missing embedded ApiCreditsExportV2Cases.json fixture.");
+        using var fixtureDocV2 = JsonDocument.Parse(streamV2);
+        var fixtureCasesV2 = fixtureDocV2.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(
+            item => item.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        Check(fixtureCasesV2.Count >= 12, "shared v2 fixture has expected case coverage");
+
+        foreach (var (id, item) in fixtureCasesV2)
+        {
+            byte[] rawBytes = Encoding.UTF8.GetBytes(item.GetProperty("body").GetRawText());
+            bool expectValid = item.GetProperty("expectValid").GetBoolean();
+            if (expectValid)
+            {
+                var envelope = ApiCreditExportContract.ParseEnvelope(rawBytes);
+                Check(envelope.SchemaVersion == 2 && envelope.Providers.Length == 3, "valid v2 fixture parses: " + id);
+                foreach (var provider in ApiCreditExportContract.ProviderOrder)
+                {
+                    var snapshot = ApiCreditExportContract.ToProviderSnapshot(envelope, provider);
+                    Check(snapshot.Provider == provider, "v2 snapshot provider matches: " + id + ":" + provider);
+                    if (snapshot.State == ApiCreditExportProviderState.Ok)
+                    {
+                        Check(snapshot.Reading is not null && snapshot.CheckedAtUtc is not null, "v2 ok snapshot has reading: " + id + ":" + provider);
+                        Check(snapshot.Reading!.AccountLabel is null, "v2 ok snapshot strips AccountLabel: " + id + ":" + provider);
+                        Check(snapshot.Reading.Buckets.All(b => b.Name is null), "v2 ok snapshot strips bucket Name: " + id + ":" + provider);
+                        await store.WriteApiCreditCacheAsync(
+                            new ApiCreditCache(UsageStore.ApiCreditCacheVersion, snapshot.CheckedAtUtc!.Value, snapshot.Reading));
+                        var cached = await store.ReadApiCreditCacheAsync(provider);
+                        Check(cached is not null && cached.SuccessfulAtUtc == snapshot.CheckedAtUtc.Value &&
+                              cached.Reading.TotalAvailable == snapshot.Reading.TotalAvailable &&
+                              cached.Reading.Buckets.Select(b => b.GrantedAtUtc)
+                                  .SequenceEqual(snapshot.Reading.Buckets.Select(b => b.GrantedAtUtc)) &&
+                              cached.Reading.Buckets.Select(b => b.GroupId)
+                                  .SequenceEqual(snapshot.Reading.Buckets.Select(b => b.GroupId)),
+                            "remote v2 ok reading round-trips through UsageStore with GrantedAtUtc and GroupId: " + id + ":" + provider);
+                    }
+                    else
+                    {
+                        Check(snapshot.Reading is null && snapshot.CheckedAtUtc is null, "v2 non-ok snapshot has no reading: " + id + ":" + provider);
+                    }
+                }
+            }
+            else
+            {
+                ExpectThrows<InvalidDataException>(
+                    () => _ = ApiCreditExportContract.ParseEnvelope(rawBytes),
+                    "invalid v2 fixture rejected: " + id);
+            }
+        }
+
+        // 2. Sender serialization matches canonical v2 normal-three fixture, assigns groupId by name, and strips private fields.
         var normalStates = BuildSyntheticNormalStates();
         byte[] serializedNormal = ApiCreditExportContract.Serialize(
             normalStates, SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion);
         using (var actualDoc = JsonDocument.Parse(serializedNormal))
         {
-            Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCases["normal-three"].GetProperty("body")),
-                "sender JSON matches normal-three shared fixture exactly");
+            Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCasesV2["normal-three"].GetProperty("body")),
+                "sender JSON matches v2 normal-three shared fixture exactly");
         }
+        // Remote receiver reproduces grouped recurring bars from opaque groupId without exposing bucket names.
+        var remoteNormalEnvelope = ApiCreditExportContract.ParseEnvelope(serializedNormal);
+        var remoteGoogle = ApiCreditExportContract.ToProviderSnapshot(remoteNormalEnvelope, ApiCreditProvider.GoogleAi);
+        Check(remoteGoogle.Reading is not null &&
+              remoteGoogle.Reading.Buckets.Select(b => b.GroupId).SequenceEqual([1, 2, 2]) &&
+              remoteGoogle.Reading.Buckets.All(b => b.Name is null),
+            "remote Google snapshot preserves opaque GroupId [1, 2, 2] while stripping Name");
+        var remoteGoogleState = new ApiCreditState(
+            ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
+            Reading: remoteGoogle.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteGoogle.CheckedAtUtc);
+        var remoteGoogleRow = ApiCreditPanelModel.Section([remoteGoogleState], GeneratedAtUtc)!.Rows.Single();
+        Check(remoteGoogleRow.Bars.Count == 2 &&
+              remoteGoogleRow.Bars[0].BucketCount == 1 &&
+              remoteGoogleRow.Bars[1].BucketCount == 2 &&
+              remoteGoogleRow.Bars[1].ValueText.Contains("(2건)", StringComparison.Ordinal) &&
+              remoteGoogleRow.Bars[1].ElapsedPercent is not null,
+            "remote panel model reproduces grouped recurring bar with (2건) and pacing from opaque GroupId");
         string serializedText = Encoding.UTF8.GetString(serializedNormal);
         Check(!serializedText.Contains("Synthetic Org Secret", StringComparison.Ordinal), "AccountLabel stripped from wire");
         Check(!serializedText.Contains("Synthetic Bucket Label", StringComparison.Ordinal), "bucket Name stripped from wire");
+        Check(!serializedText.Contains("Synthetic Monthly Credit", StringComparison.Ordinal), "recurring bucket Name stripped from wire");
         Check(!serializedText.Contains("\"name\"", StringComparison.Ordinal), "no name property on wire");
         Check(!serializedText.Contains("\"accountLabel\"", StringComparison.Ordinal), "no accountLabel property on wire");
 
@@ -126,7 +197,7 @@ internal static class ApiCreditExportTests
                 LastSuccessfulCheckUtc: kstCheck),
             new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
                 Reading: new(ApiCreditProvider.OpenAI, "Hidden", "USD", 0m,
-                    [new(ApiCreditBucketKind.Purchased, "USD", 0m, null, null, "Hidden")], null),
+                    [new(ApiCreditBucketKind.Purchased, "USD", 0m, null, null)], null),
                 LastSuccessfulCheckUtc: kstCheck,
                 IsPrevious: true,
                 Failure: new(ApiCreditFailureKind.Unreachable, "net.timeout")),
@@ -140,7 +211,7 @@ internal static class ApiCreditExportTests
             mixedStates, SyntheticSourceId, 2, new DateTimeOffset(2035, 4, 15, 10, 0, 0, TimeSpan.FromHours(9)), SyntheticAppVersion);
         using (var actualMixed = JsonDocument.Parse(serializedMixed))
         {
-            Check(JsonElement.DeepEquals(actualMixed.RootElement, fixtureCases["mixed-states-and-zero-balance"].GetProperty("body")),
+            Check(JsonElement.DeepEquals(actualMixed.RootElement, fixtureCasesV2["mixed-states-and-zero-balance"].GetProperty("body")),
                 "sender handles LoginRequired strip, transient failure keep, Off strip, provider reorder, and UTC conversion");
         }
 
@@ -155,7 +226,7 @@ internal static class ApiCreditExportTests
             noneStates, SyntheticSourceId, 3, new DateTimeOffset(2035, 4, 15, 1, 10, 0, TimeSpan.Zero), SyntheticAppVersion);
         using (var actualNone = JsonDocument.Parse(serializedNone))
         {
-            Check(JsonElement.DeepEquals(actualNone.RootElement, fixtureCases["all-none"].GetProperty("body")),
+            Check(JsonElement.DeepEquals(actualNone.RootElement, fixtureCasesV2["all-none"].GetProperty("body")),
                 "active without reading serializes as none");
         }
 
@@ -540,9 +611,13 @@ internal static class ApiCreditExportTests
             Buckets:
             [
                 new(ApiCreditBucketKind.Promotional, "USD", 91.25m, 100.00m,
-                    new DateTimeOffset(2035, 5, 1, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 1"),
+                    new DateTimeOffset(2035, 5, 1, 0, 0, 0, TimeSpan.Zero),
+                    Name: null,
+                    GrantedAtUtc: new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero)),
                 new(ApiCreditBucketKind.Promotional, "USD", 10.00m, 10.00m,
-                    new DateTimeOffset(2036, 2, 15, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 2")
+                    new DateTimeOffset(2036, 2, 15, 0, 0, 0, TimeSpan.Zero),
+                    Name: null,
+                    GrantedAtUtc: new DateTimeOffset(2035, 2, 15, 0, 0, 0, TimeSpan.Zero))
             ],
             SoonestExpiryUtc: new DateTimeOffset(2035, 5, 1, 0, 0, 0, TimeSpan.Zero));
 
@@ -550,13 +625,21 @@ internal static class ApiCreditExportTests
             ApiCreditProvider.GoogleAi,
             AccountLabel: "Synthetic Billing Secret",
             Currency: "KRW",
-            TotalAvailable: 130000.75m,
+            TotalAvailable: 150000.75m,
             Buckets:
             [
                 new(ApiCreditBucketKind.CloudCredit, "KRW", 120000.50m, 150000.00m,
-                    new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 3"),
+                    new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero),
+                    "Synthetic Bucket Label 3",
+                    new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero)),
                 new(ApiCreditBucketKind.CloudCredit, "KRW", 10000.25m, 20000.00m,
-                    new DateTimeOffset(2036, 4, 5, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 4")
+                    new DateTimeOffset(2036, 3, 5, 0, 0, 0, TimeSpan.Zero),
+                    "Synthetic Monthly Credit",
+                    new DateTimeOffset(2035, 3, 5, 0, 0, 0, TimeSpan.Zero)),
+                new(ApiCreditBucketKind.CloudCredit, "KRW", 20000.00m, 20000.00m,
+                    new DateTimeOffset(2036, 4, 5, 0, 0, 0, TimeSpan.Zero),
+                    "Synthetic Monthly Credit",
+                    new DateTimeOffset(2035, 4, 5, 0, 0, 0, TimeSpan.Zero))
             ],
             SoonestExpiryUtc: new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero));
 
@@ -568,7 +651,9 @@ internal static class ApiCreditExportTests
             Buckets:
             [
                 new(ApiCreditBucketKind.Promotional, "USD", 42.15m, 100.00m,
-                    new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero), "Synthetic Bucket Label 5")
+                    new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero),
+                    "Synthetic Bucket Label 5",
+                    new DateTimeOffset(2035, 4, 1, 0, 0, 0, TimeSpan.Zero))
             ],
             SoonestExpiryUtc: new DateTimeOffset(2035, 5, 20, 0, 0, 0, TimeSpan.Zero));
 
