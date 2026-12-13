@@ -4,7 +4,7 @@
 
 - #223·#224에서 Windows와 Mac의 공식 상태 표시 이름을 `Gemini`에서 `Google AI`로 바꿨습니다. 공통 이름은 상태 카드·트레이 툴팁·알림·기록·통계에 적용합니다. Windows 트레이 툴팁이 127자를 넘어가는 경우 전환 시각 줄을 짧게 표시합니다.
 - 상태 상세의 대상 줄은 “Google 공식 대시보드의 Gemini 제품 기준 · Gemini 앱·Antigravity 공통 · Gemini Notebook·기타 제품 제외”입니다. 메인 결정에 따라 `ProviderStatusClient`가 제공하는 상태 사유와 관련 구성 요소의 공식 제품명 `Gemini`를 유지합니다. Gemini·Antigravity 한도 박스와 공식 상태 판정도 그대로입니다.
-- `AiBurgerClock.csproj`의 Release 빌드와 Portable 게시가 모두 `DebugType=embedded`를 쓰도록 맞췄습니다. `Test-WindowsCandidatePdb.ps1`로 후보 EXE 내부의 앱 DLL을 검사하고, 내장 PDB와 후보 해시를 JSON으로 남긴 뒤 영수증을 생성합니다. [Windows 배포 준비 절차](WINDOWS_DEPLOYMENT.md#준비와-사용자-실행)
+- `AiBurgerClock.csproj`의 Release 빌드와 Portable 게시가 모두 `DebugType=embedded`를 쓰도록 맞췄습니다. `Test-WindowsCandidatePdb.ps1`로 후보 EXE 내부의 앱 DLL을 검사하고, 내장 PDB와 후보 해시를 JSON으로 남긴 뒤 영수증을 생성합니다. [Windows 배포 준비 절차](../../WINDOWS_DEPLOYMENT.md#준비와-사용자-실행)
 - 사이트 v22에 공식 상태 제목과 상세 대상 문구를 반영했습니다. 사유의 `Gemini`, 한도 박스 이름, 수신 계약은 유지했습니다. 사이트 소스는 `410af1436a0f867301513d7447cbeb31303cb351`이며, 화면 하단에는 #223 병합 커밋 `37173c4`가 표시됩니다.
 - 앱의 공통 표시는 `ProviderNames.cs`와 `StatusPanelModel.cs`, 툴팁은 `TrayPresentation.cs`에서 바꿨습니다. #226에서 Windows 버전 필드 세 개를 올렸습니다. 이 문서 PR의 신규 파일은 이 배포 기록입니다.
 
@@ -46,7 +46,7 @@
 | `source-candidate.zip` | `E9E384782561951AA5CBE5874A18513BCF5CB7F938A4DB6584F27AC69F9A20DB` |
 | `deployed.exe` | `E7814A570305F3D6B0000B782E3421C973511F9EEEA4C5FA09450C3D4E7351B5` |
 
-복원이 필요하면 Codex 밖에서 앱을 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.14.1.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 앱을 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.14.1.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

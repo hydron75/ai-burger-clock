@@ -12,11 +12,11 @@
 
 **Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
 
-**Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](MAINTENANCE_2_14_2.md)
+**Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](docs/archive/MAINTENANCE_2_14_2.md)
 
-**Windows 2.14.1 기준**으로 `AccountQuotaModels.cs`와 `QuotaPanelModel.cs`가 Windows·Mac 한도 화면에 Antigravity를 xAI보다 먼저 표시합니다. `WindowsQuotaExportSnapshot.cs`는 별도 v3 송신 순서를 사용합니다. `QuotaToolTipUiChecks.cs`는 유휴 Esc 판정에서 해당 한도 팝업의 필터를 직접 확인합니다. [2.14.1 배포 기록](MAINTENANCE_2_14_1.md)
+**Windows 2.14.1 기준**으로 `AccountQuotaModels.cs`와 `QuotaPanelModel.cs`가 Windows·Mac 한도 화면에 Antigravity를 xAI보다 먼저 표시합니다. `WindowsQuotaExportSnapshot.cs`는 별도 v3 송신 순서를 사용합니다. `QuotaToolTipUiChecks.cs`는 유휴 Esc 판정에서 해당 한도 팝업의 필터를 직접 확인합니다. [2.14.1 배포 기록](docs/archive/MAINTENANCE_2_14_1.md)
 
-**Windows 2.14.0 기준**으로 `QuotaPanelModel.cs`가 Antigravity를 별도 한도 박스로 만들고, xAI 로그인 상세에 조회 결과를 사용합니다. `WindowsQuotaExportSnapshot.cs`는 `Traits.Export`에 따라 전송을 요청하고 다섯 Provider와 선택 필드 `resetPrecisionMinutes`를 스키마 v3로 직렬화합니다. `QuotaHistory.cs`는 리셋과 허용 오차가 지난 주기를 닫습니다. [2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
+**Windows 2.14.0 기준**으로 `QuotaPanelModel.cs`가 Antigravity를 별도 한도 박스로 만들고, xAI 로그인 상세에 조회 결과를 사용합니다. `WindowsQuotaExportSnapshot.cs`는 `Traits.Export`에 따라 전송을 요청하고 다섯 Provider와 선택 필드 `resetPrecisionMinutes`를 스키마 v3로 직렬화합니다. `QuotaHistory.cs`는 리셋과 허용 오차가 지난 주기를 닫습니다. [2.14.0 배포 기록](docs/archive/MAINTENANCE_2_14_0.md)
 
 **Windows 2.13.0 기준**으로 `AccountQuotaMonitor.Auth.cs`는 Claude·Codex의 로그인 확인을 한도 조회와 별도 루프에서 실행합니다. Gemini 앱·Antigravity는 마지막 실시간 조회를 근거로 상태를 정하고, `QuotaPanelModel.cs`가 상세 표시를 공통으로 만듭니다. [2.13.0 배포 기록](docs/archive/MAINTENANCE_2_13_0.md)
 

@@ -2,7 +2,7 @@
 
 - **상태:** 설계 확정(2026-11-25, 메인). 독립 검토(opus) 지적 2건 차단·11건 중요·6건 경미를 반영했다. 단계별 PR은 6절 순서로 진행한다.
 - **진행:** P0 특성 검사 #177. P0에서 확인한 실제 동작에 맞춰 3.3-4의 송신 항목 2개를 정정했다.
-- **P4 완료(2026-11-30):** #211·#212를 병합하고 사이트 v20을 먼저 배포했다. Windows 2.14.0·Mac 0.13.0에 독립 Antigravity 박스를 반영했고 Windows v3 수신을 사용자 확인했다. [Windows 배포 기록](MAINTENANCE_2_14_0.md) · [Mac 배포 기록](MACOS_PORT.md#101-0130-배포-main-1e9f97c)
+- **P4 완료(2026-11-30):** #211·#212를 병합하고 사이트 v20을 먼저 배포했다. Windows 2.14.0·Mac 0.13.0에 독립 Antigravity 박스를 반영했고 Windows v3 수신을 사용자 확인했다. [Windows 배포 기록](docs/archive/MAINTENANCE_2_14_0.md) · [Mac 배포 기록](docs/archive/MACOS_PORT_101-103.md#101-0130-배포-main-1e9f97c)
 - **추가(2026-11-26):** Antigravity 웹 조회원(4.7, 단계 P2.5)과 결정 기록. 페이지 probe 결과를 근거로 적었다.
 - **범위:** 계정 한도 조회(`AccountQuota*`, Gemini 웹, Antigravity CLI, Claude 로그인 확인)와 그 표시·알림·송신 연결.
 - **범위 밖:** 공식 서비스 상태(`StatusMonitor`, xAI 피드)와 사이트 파서 통합(9절).
