@@ -555,7 +555,7 @@ internal static class MacApiCreditSmoke
         foreach (var (providers, headings) in new (ApiCreditProvider[], string[])[]
         {
             ([ApiCreditProvider.Claude], ["Claude"]),
-            ([ApiCreditProvider.Claude, ApiCreditProvider.GoogleAi], ["Claude", "Google AI"]),
+            ([ApiCreditProvider.Claude, ApiCreditProvider.OpenAI, ApiCreditProvider.GoogleAi], ["Claude", "OpenAI", "Google AI"]),
             ([ApiCreditProvider.GoogleAi], ["Google AI"])
         })
             foreach (DateTimeOffset expires in new[] { now.AddDays(30), now.AddMinutes(-1) })
@@ -579,7 +579,8 @@ internal static class MacApiCreditSmoke
                 }
                 Check(panel.CreditBelowCheckTimes, "the status check times are under the credit boxes.");
             }
-        Show(ApiCreditPanelModel.Section([State(ApiCreditProvider.Claude, now.AddDays(30)), State(ApiCreditProvider.GoogleAi, now.AddDays(30))], now));
+        Show(ApiCreditPanelModel.Section(
+            [State(ApiCreditProvider.Claude, now.AddDays(30)), State(ApiCreditProvider.OpenAI, now.AddDays(30)), State(ApiCreditProvider.GoogleAi, now.AddDays(30))], now));
         foreach (nfloat usable in new nfloat[] { 776, 616 })
         {
             panel.FitFor(usable);

@@ -3,12 +3,22 @@ using AppKit;
 
 namespace AiBurgerClock;
 
+// Common contract for Mac API credit sources (local WebView providers and remote read-only providers).
+internal interface IMacApiCreditSource
+{
+    ApiCreditProvider Provider { get; }
+    NSMenuItem MenuItem { get; }
+    ApiCreditState State { get; }
+    void Start();
+    Task StopAsync();
+}
+
 // One provider's "API 크레딧 · …" submenu of the menu-bar (right-click) menu, its monitor and its setting file. Manual
 // only (the shared monitor): off until the user signs in, one read right after a completed sign-in, then only
 // "지금 조회". Same behaviour as the Windows host (#281); the messages go to the popover's feedback line instead of a
 // dialog, so nothing modal can hold up quitting. Every provider has its own instance, so none touches another's sign-in,
 // setting or saved reading.
-internal sealed class MacApiCredits
+internal sealed class MacApiCredits : IMacApiCreditSource
 {
     internal const string LoginFailedSuffix = "\n결제 페이지 접근 권한을 확인한 후 다시 시도해 주세요.";
 
@@ -68,23 +78,24 @@ internal sealed class MacApiCredits
         UpdateMenu();
     }
 
-    internal NSMenuItem MenuItem { get; }
+    public NSMenuItem MenuItem { get; }
     internal bool SettingsUnreadable { get; }
     internal ApiCreditProviderSettings Settings => settings;
     // The running menu action (sign-in, off or logout); completed when idle.
     internal Task Action => action;
 
+    public ApiCreditProvider Provider => site.Provider;
     internal MacApiCreditSite Site => site;
-    internal ApiCreditState State => monitor.Snapshot().Single(item => item.Provider == site.Provider);
+    public ApiCreditState State => monitor.Snapshot().Single(item => item.Provider == site.Provider);
 
     // One popover section for every provider that is on, in the shared provider order.
-    internal static ApiCreditSectionText? Section(IEnumerable<MacApiCredits> sources, DateTimeOffset now) =>
+    internal static ApiCreditSectionText? Section(IEnumerable<IMacApiCreditSource> sources, DateTimeOffset now) =>
         ApiCreditPanelModel.Section(sources.Select(source => source.State).ToArray(), now);
 
     internal (bool Refresh, bool Login, bool Off, bool Logout) Items => (refresh.Enabled, login.Enabled, off.Enabled, logout.Enabled);
 
     // After the store is initialized. Restores the cached reading only; an unfinished logout is retried.
-    internal void Start()
+    public void Start()
     {
         if (stopped || started) return;
         monitor.Start();
@@ -234,7 +245,7 @@ internal sealed class MacApiCredits
         finally { File.Delete(temporary); }
     }
 
-    internal async Task StopAsync()
+    public async Task StopAsync()
     {
         if (stopped) return;
         stopped = true;
