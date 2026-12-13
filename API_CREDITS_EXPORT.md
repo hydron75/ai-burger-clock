@@ -12,10 +12,10 @@ Windows 앱에서 조회한 API 크레딧(`Claude` · `OpenAI` · `GoogleAi`)을
 
 | 경로 | 메서드 | 인증 | 용도 |
 |---|---|---|---|
-| `/api/api-credits` | `PUT` | `OAI-Sites-Authorization: Bearer <쓰기 토큰>` | Windows 앱이 최신 API 크레딧 스냅샷을 저장 |
-| `/api/api-credits` | `GET` | `OAI-Sites-Authorization: Bearer <읽기 전용 토큰>` | Mac 앱이 저장된 최신 스냅샷을 읽기 전용으로 조회 |
+| `/api/api-credits` | `PUT` | `OAI-Sites-Authorization: Bearer <서비스 토큰>` | Windows 앱이 최신 API 크레딧 스냅샷을 저장 |
+| `/api/api-credits` | `GET` | `OAI-Sites-Authorization: Bearer <서비스 토큰>` | Mac 앱이 저장된 최신 스냅샷을 읽기 전용으로 조회 |
 
-- **토큰 분리:** 쓰기 토큰(`PUT`)과 읽기 전용 토큰(`GET`)을 분리해 발급합니다. 읽기 전용 토큰으로는 `PUT /api/api-credits`와 `PUT /api/quota`를 호출할 수 없어야 합니다.
+- **단일 서비스 토큰(Sites 제약):** ChatGPT Sites는 사이트당 서비스 토큰을 하나만 지원하며 인증 헤더를 Worker에 전달하기 전에 소비합니다. 따라서 같은 비공개 사이트의 단일 서비스 토큰을 본인 기기(Windows 자격 증명 저장소 · Mac Keychain)에서 함께 사용합니다. 서비스 토큰의 `GET` 허용은 `/api/api-credits`로 한정하고, `/api/quota`·`/api/status`·홈은 계속 `403`으로 차단해 소유자 브라우저 전용으로 유지합니다.
 - **브라우저 조회:** 모바일 사이트의 로그인한 소유자 화면은 기존 브라우저 세션으로 저장된 스냅샷을 함께 표시할 수 있으며, 로그인 브라우저의 `PUT`은 거부합니다.
 - **전송 보안:** HTTPS 전용, 리다이렉트 금지(`AllowAutoRedirect=false`), 쿠키/기본 인증 미사용, OS 기본 TLS 및 인증서 폐기 검사 유지, 요청 타임아웃 15초, 본문 크기 최대 **64 KiB(65,536B)**.
 - **토큰 보관:** Windows는 Windows 자격 증명 저장소, Mac은 Keychain에만 저장하며 설정 파일·SQLite·로그·진단 파일에 토큰이나 본문을 남기지 않습니다.

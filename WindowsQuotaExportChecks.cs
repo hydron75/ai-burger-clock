@@ -130,9 +130,9 @@ internal static class WindowsQuotaExportChecks
     {
         private int updates;
         public WindowsQuotaExportSettings Load() => inner.Load();
-        public WindowsQuotaExportSettings ReserveSequence() => inner.ReserveSequence();
-        public WindowsQuotaExportSettings Update(bool enabled, string siteUrl) => ++updates == 2
-            ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl);
+        public WindowsQuotaExportSettings ReserveSequence(bool credits = false) => inner.ReserveSequence(credits);
+        public WindowsQuotaExportSettings Update(bool enabled, string siteUrl, bool creditsEnabled = false) => ++updates == 2
+            ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl, creditsEnabled);
     }
 
     internal static async Task<int> RunAsync()
@@ -352,7 +352,13 @@ internal static class WindowsQuotaExportChecks
                 await f.Service.WaitForIdleAsync();
                 Check(completions is >= 3 and <= 4 && f.Http.Count > 0, "startup exports the three completion callbacks and at most one standalone Antigravity change");
             }
-            finally { await monitor.StopAsync(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); }
+            finally
+            {
+                await monitor.StopAsync();
+                // The fourth provider can enqueue a final write after the first three completions.
+                await f.Service.WaitForIdleAsync();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            }
         }
 
         foreach (int status in new[] { 200, 202, 204, 400, 401, 403, 404, 408, 413, 429, 500, 503, 302, 307 })

@@ -29,6 +29,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     private readonly CancellationTokenSource lifetime = new();
     private bool started;
 
+    internal WindowsCreditExportBridge Export { get; }
     internal ApiCreditSectionText? Section => ApiCreditPanelModel.Section(monitor.Snapshot(), DateTimeOffset.UtcNow);
 
     internal WindowsApiCredits(Control dispatcher, UsageStore store, Action changed)
@@ -55,6 +56,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             Claude: sessions[ApiCreditProvider.Claude].Settings,
             OpenAI: sessions[ApiCreditProvider.OpenAI].Settings,
             GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId));
+        Export = new(monitor);
         monitor.Changed += changed;
     }
 
@@ -115,7 +117,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         monitor.Start();
         started = true;
         foreach (var (provider, session) in sessions)
-            if (session.Settings.LogoutPending) Begin(provider, () => LogoutAsync(provider));
+            if (session.Settings.LogoutPending) Begin(provider, () => LogoutAsync(provider, notify: false));
     }
 
     internal ToolStripMenuItem CreateMenu(Control dispatcher, ApiCreditProvider provider)
@@ -151,16 +153,16 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         return root;
     }
 
-    internal void TurnOff(ApiCreditProvider provider)
+    internal void TurnOff(ApiCreditProvider provider, bool notify = true)
     {
         var session = sessions[provider];
         session.Persist(new(), session.AccountId);
-        monitor.SetProviderOff(provider);
+        Export.Off(provider, notify);
     }
 
     internal string Refresh(ApiCreditProvider provider)
     {
-        var reason = monitor.RequestProviderRefresh(provider);
+        var reason = Export.Refresh(provider);
         return reason == ApiCreditRefreshBlockReason.None ? "" :
             ApiCreditPanelModel.RefreshBlockMessage(monitor.GetRefreshAvailability(provider) with { Reason = reason });
     }
@@ -197,12 +199,13 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         if (provider == ApiCreditProvider.GoogleAi && session.AccountId != target.AccountId)
         {
             // A restored reading must never cross billing accounts, even when the first read is rate limited.
-            TurnOff(provider);
+            TurnOff(provider, notify: false);
             await monitor.WaitReadAsync(provider, lifetime.Token);
             await monitor.ClearCacheAsync(provider, lifetime.Token);
         }
         lifetime.Token.ThrowIfCancellationRequested();
         session.Persist(new(Enabled: true), target.AccountId);
+        Export.Forget(provider);
         ActivateAfterLogin(monitor, provider, target.AccountId);
     }
 
@@ -215,11 +218,11 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         finally { await profile(); }
     }
 
-    internal async Task LogoutAsync(ApiCreditProvider provider)
+    internal async Task LogoutAsync(ApiCreditProvider provider, bool notify = true)
     {
         var session = sessions[provider];
         session.Persist(new(LogoutPending: true));
-        monitor.SetProviderOff(provider);
+        Export.Off(provider, notify);
         await CleanAsync(async () =>
         {
             await monitor.WaitReadAsync(provider, lifetime.Token);

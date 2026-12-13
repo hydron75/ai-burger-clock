@@ -43,7 +43,7 @@ internal static class WindowsQuotaExportUiChecks
         await Wait(() => window.SaveButton.Enabled);
         var area = Screen.FromControl(window).WorkingArea;
         var desired = new Size((int)Math.Round(490 * window.DeviceDpi / 96d) + window.Width - window.ClientSize.Width,
-            (int)Math.Round(430 * window.DeviceDpi / 96d) + window.Height - window.ClientSize.Height);
+            (int)Math.Round(510 * window.DeviceDpi / 96d) + window.Height - window.ClientSize.Height);
         Check(window.Width == Math.Min(desired.Width, area.Width) && window.Height == Math.Min(desired.Height, area.Height),
             "new settings window scales its client size to native DPI within the work area");
         var layout = window.Controls.OfType<TableLayoutPanel>().Single();
@@ -51,6 +51,8 @@ internal static class WindowsQuotaExportUiChecks
         Check(layout.ClientRectangle.Contains(layout.RectangleToClient(window.SaveButton.RectangleToScreen(window.SaveButton.ClientRectangle))),
             "Save remains reachable in the scrollable settings area");
         layout.AutoScrollPosition = Point.Empty;
+        var credits = layout.Controls.OfType<CheckBox>().Single(box => box.Text.StartsWith("API 크레딧", StringComparison.Ordinal));
+        Check(!credits.Checked && !credits.Enabled, "credit sharing defaults off and requires mobile export");
         Check(!window.EnabledCheck.Checked && !fixture.Service.Status.Enabled, "setting defaults OFF");
         Check(window.CredentialLabel.Text.Contains("저장됨") && !window.CredentialLabel.Text.Contains(WindowsQuotaExportChecks.Credentials.SyntheticToken), "vault presence does not reveal value");
         Check(window.TokenInput.UseSystemPasswordChar && window.TokenInput.TextLength == 0, "replacement field is masked and never prefilled");
@@ -74,8 +76,12 @@ internal static class WindowsQuotaExportUiChecks
         Check(fixture.Http.Count == 1 && !fixture.Service.Status.Enabled, "explicit test sends once while leaving setting OFF");
         await Wait(() => window.StatusLabel.Text.Contains("12:00:00 KST"));
         Check(!window.StatusLabel.Text.Contains(replacement) && !window.StatusLabel.Text.Contains("SYNTHETIC-PRIVATE"), "status has generalized metadata only");
-        window.EnabledCheck.Checked = true; window.SaveButton.PerformClick();
+        window.EnabledCheck.Checked = true;
+        Check(credits.Enabled && !credits.Checked, "enabling mobile export still requires separate credit consent");
+        credits.Checked = true;
+        window.SaveButton.PerformClick();
         await Wait(() => window.TestButton.Enabled && fixture.Service.Status.Enabled);
+        Check(fixture.Service.Status.CreditsEnabled && credits.Checked, "explicit credit opt-in saved");
         Check(fixture.Http.Count == 1, "enabling does not add a startup/configuration transmission");
 
         var server = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,6 +119,7 @@ internal static class WindowsQuotaExportUiChecks
         Check(fixture.Http.Count == 3 && fixture.Service.Status.RetryAtUtc is null, "retry sends latest coalesced snapshot once");
         window.EnabledCheck.Checked = false; window.SaveButton.PerformClick();
         await Wait(() => window.TestButton.Enabled && !fixture.Service.Status.Enabled);
+        Check(!credits.Checked && !credits.Enabled && !fixture.Service.Status.CreditsEnabled, "master off clears credit consent");
         fixture.Time.Advance(TimeSpan.FromHours(2)); fixture.Service.Tick(); fixture.Service.Completed(fixture.States);
         await fixture.Service.WaitForIdleAsync();
         Check(fixture.Http.Count == 3, "disabled UI setting stops automatic completion and heartbeat sends");
