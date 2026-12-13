@@ -948,3 +948,26 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 ### 수행하지 않은 검증 (0.18.0 배포)
 배포 번들 자체의 native smoke, `0.18.0` 교체 직후 Claude·Google AI 재조회 및 OpenAI `연결 해제` 실기 확인, 장시간·절전 복귀 관찰, 0.17.0으로 되돌리기.
 
+## 125. 0.19.0 배포: API 크레딧 잔액 바와 경과선 (main `98d771e`)
+
+2026-12-13. Mac 0.18.0 / build 52를 **0.19.0 / build 53**으로 교체했다. API 크레딧(`Claude` · `OpenAI` · `Google AI`)도 구독 한도와 같은 사용률 바(채움 = 사용%, 세로선 = 조회 시점 기준 기간 경과%, 남은 일수)로 표시하며, 같은 이름의 반복 크레딧(예: 매달 누적되는 Cloud 크레딧)은 바 1개로 자동 합산해 `(N건)`과 부여액 가중 평균 경과선을 표시한다. 이름 없는 OpenAI 크레딧은 개별 바를 유지하고, 항목이 만료·재조회로 사라지면 `LayoutKey` 변화로 팝오버 높이가 자동 재조정된다. 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST이며 실제 잔액·만료일·결제 계정 ID·사이트 주소·서비스 토큰은 기록하지 않았다.
+
+### 포함된 변경과 기준점
+| 항목 | 커밋 / PR |
+|---|---|
+| 공통 바 모델(`ApiCreditBarText`)·시작일 파싱(`GrantedAtUtc`)·v2 송신 계약(`grantedAtUtc` · 비식별 `groupId`, v1 호환) | PR #311 (`58b67f2`, 검증 HEAD `14b5095`) |
+| Mac AppKit API 크레딧 바 UI·`LayoutKey` 자동 `FitContent()`·`ScrollAudit()`·합성 smoke (`Mac/MacStatusPanel.cs`, `Mac/MacApiCreditSmoke.cs`) | PR #313 (`066e26b`, 검증 HEAD `6ed5ec1`) |
+| Mac 버전 `0.19.0 / build 53` 및 `Mac/README.md` 갱신 | PR #314 (`98d771e`, HEAD `817d19c`) |
+
+### 저장소 경로 빌드와 실행
+| 항목 | 결과 |
+|---|---|
+| 빌드 소스 main | `98d771e4003a5c288b87c5f7c948743e03965fa5` (PR #314 병합; 모바일 사이트 v27 및 Windows `2.21.0`과 v2 계약 연동) |
+| 사전 임시 worktree 검증 | PR #311(`14b5095`) · PR #313(`6ed5ec1`) 각각 일반 터미널에서 `check_repo_invariants.py` PASS, `bash Mac/build.sh` 경고·오류 0(`Shared.Tests` 292,744 PASS, IL2026 trimming 경고 없음), `--smoke-test` 종료 코드 0, `lsregister -u` 후 등록 수 1 |
+| 운영 빌드·실행 | `check_repo_invariants.py` PASS 뒤 `bash Mac/build.sh --quit-running` (종료 코드 0) 및 `open` 실행 |
+| 번들 | `CFBundleShortVersionString` **0.19.0**, `CFBundleVersion` **53**, 실행 후 `codesign --verify --deep --strict` 통과(종료 코드 0) |
+| SHA-256 실행 파일 | `0b20aee835815ab04271e6ccb6d0d4530b75f6011fce44fd07d75c771717b06c` |
+| 프로세스 / LaunchServices | 실행 프로세스 **1개**, LaunchServices 등록 수 **1** |
+
+### 수행하지 않은 검증 (0.19.0 배포)
+배포 번들 자체의 native smoke, `Contents/MonoBundle/AI Burger Clock.dll` 개별 SHA-256 측정, `0.19.0` 교체 직후 운영 앱에서의 3개 제공사 실조회 바·경과선 화면 확인, 장시간·절전 복귀 관찰, 0.18.0으로 되돌리기.
