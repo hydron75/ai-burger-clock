@@ -352,7 +352,13 @@ internal static class WindowsQuotaExportChecks
                 await f.Service.WaitForIdleAsync();
                 Check(completions is >= 3 and <= 4 && f.Http.Count > 0, "startup exports the three completion callbacks and at most one standalone Antigravity change");
             }
-            finally { await monitor.StopAsync(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); }
+            finally
+            {
+                await monitor.StopAsync();
+                // The fourth provider can enqueue a final write after the first three completions.
+                await f.Service.WaitForIdleAsync();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            }
         }
 
         foreach (int status in new[] { 200, 202, 204, 400, 401, 403, 404, 408, 413, 429, 500, 503, 302, 307 })
