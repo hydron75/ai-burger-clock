@@ -23,7 +23,7 @@ internal sealed record GoogleStatusSources(OfficialStatus WorkspaceStatus, strin
 [JsonSerializable(typeof(AiStudioPageText))]
 internal sealed partial class AiStudioStatusJson : JsonSerializerContext;
 
-internal static class AiStudioStatusPage
+internal static partial class AiStudioStatusPage
 {
     internal const int MaximumCharacters = 64 * 1024;
     internal const string OperationalBanner = "All Systems Operational";
@@ -146,7 +146,7 @@ internal static class AiStudioStatusPage
         {
             if (incident is null) continue;
             var date = ParseDate(incident.Date, end);
-            string title = Regex.Replace(incident.Title?.Trim() ?? "", @"\s+", " ").TrimEnd('.').TrimEnd();
+            string title = WhitespaceRegex().Replace(incident.Title?.Trim() ?? "", " ").TrimEnd('.').TrimEnd();
             bool titleIsReadable = title.Length is > 0 and <= 240 && !title.Any(char.IsControl);
             hasReadableDate |= date.HasValue;
             hasReadableTitle |= titleIsReadable;
@@ -210,4 +210,7 @@ internal static class AiStudioStatusPage
         OfficialStatus.Degraded => 1,
         _ => 0
     };
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceRegex();
 }
