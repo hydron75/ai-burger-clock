@@ -3,7 +3,7 @@
 ## 변경 범위
 
 - #211의 공통 P4와 #212의 Mac 호스트 변경을 병합했습니다. 한도 영역은 Codex → Claude → Gemini → xAI → Antigravity 다섯 박스로 표시합니다. Gemini 박스는 Gemini 앱 한도만 표시하고, Antigravity 박스는 별도로 5시간·주간 한도와 추정 리셋을 표시합니다. 두 웹 조회원은 기존 Google 세션을 공유합니다.
-- Windows 송신기는 `Traits.Export`를 따릅니다. CLI 세 곳은 조회 완료마다, Gemini 앱·Antigravity는 값과 상태가 바뀔 때 보냅니다. 스키마 v3는 다섯 Provider를 보내고, Antigravity의 추정 리셋 정밀도를 알 때 해당 행에만 `resetPrecisionMinutes`를 넣습니다. 사이트 v20을 먼저 배포해 v2·v3를 모두 수신하고 추정 리셋에는 ‘약’을 표시하도록 했습니다. [송신 계약](WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
+- Windows 송신기는 `Traits.Export`를 따릅니다. CLI 세 곳은 조회 완료마다, Gemini 앱·Antigravity는 값과 상태가 바뀔 때 보냅니다. 스키마 v3는 다섯 Provider를 보내고, Antigravity의 추정 리셋 정밀도를 알 때 해당 행에만 `resetPrecisionMinutes`를 넣습니다. 사이트 v20을 먼저 배포해 v2·v3를 모두 수신하고 추정 리셋에는 ‘약’을 표시하도록 했습니다. [송신 계약](../../WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
 - xAI 상세의 로그인 상태는 마지막 실시간 Grok 한도 조회에서 판정합니다. 조회 성공은 로그인 확인, 인증 필요는 로그인 필요로 표시하며 그 밖의 상태는 상세 절을 숨깁니다.
 - 리셋 시각이 빠진 뒤에도 종료된 주기에 표본이 붙던 문제를 고쳤습니다. 리셋 예정 시각과 허용 오차를 넘으면 관측 시각으로 주기를 닫고 마지막 사용률·마지막 관측 시각·표본 수를 보존합니다. 새 주기는 리셋 시각이 있고 사용률이 0%보다 클 때 엽니다. 기존 기록에 대한 일괄 이관은 없습니다.
 - 기존 파일 가운데 `QuotaPanelModel.cs`, `AccountQuotaView.cs`, `Mac/MacStatusPanel.cs`는 박스 표시를, `QuotaSources.cs`와 `WindowsQuotaExportSnapshot.cs`는 조회 결과와 송신을, `QuotaHistory.cs`는 기록 경계를 바꿨습니다. #214는 `AiBurgerClock.csproj`의 버전 필드 세 개를 올렸습니다. 이 문서 PR에서 신규 파일은 이 배포 기록입니다.
@@ -48,7 +48,7 @@
 | `source-candidate.zip` | `E5B67074F28A74D199ABF85AF91B221E5024BDFA9C9627EAEB8E28AF6DC50C48` |
 | `deployed.exe` | `BC8BDD036A6ABDE3185F45BBE2CFD46D25410DF00E4A11D02FAC2679CCB5B15B` |
 
-복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.13.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 앱을 정상 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.13.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

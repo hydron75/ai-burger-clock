@@ -68,7 +68,7 @@ Claude 콘솔의 API 크레딧 잔액과 Google Cloud 결제 계정의 크레딧
 
 ## 0.13.1: 한도 박스 순서
 
-공통 원본의 한도 박스 화면 순서 변경(PR #216)과 Mac 호스트(PR #218)를 싣는 버전입니다. 팝오버의 한도 박스 순서가 Codex → Claude → Gemini → Antigravity → xAI가 됩니다. 아래 0.13.0 이하 버전 절의 박스 순서는 그 버전 기준입니다. 기록: [MACOS_PORT 102절](../MACOS_PORT.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트), [103절](../MACOS_PORT.md#103-0131-정리-한도-박스-화면-순서)
+공통 원본의 한도 박스 화면 순서 변경(PR #216)과 Mac 호스트(PR #218)를 싣는 버전입니다. 팝오버의 한도 박스 순서가 Codex → Claude → Gemini → Antigravity → xAI가 됩니다. 아래 0.13.0 이하 버전 절의 박스 순서는 그 버전 기준입니다. 기록: [MACOS_PORT 102절](../docs/archive/MACOS_PORT_101-103.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트), [103절](../docs/archive/MACOS_PORT_101-103.md#103-0131-정리-한도-박스-화면-순서)
 
 ## 0.13.0: 한도 박스 분리
 
@@ -88,7 +88,7 @@ Claude 콘솔의 API 크레딧 잔액과 Google Cloud 결제 계정의 크레딧
 
 - **켜기:** `Gemini 사용량` → `Antigravity 사용량 조회`(기본 꺼짐). Gemini 앱 조회가 켜져 있어야 하며 같은 Google 로그인을 씁니다. `끄기`는 둘 다 멈추고 선택은 남깁니다. `로그아웃`은 선택과 저장 값까지 지웁니다.
 - **읽기:** 1시간마다, 그리고 Refresh를 직접 눌렀을 때(최소 10분 간격) `antigravity.google.com`의 사용량 화면을 읽습니다. 읽는 몇 초 동안만 완전히 투명한 창을 전체 화면 앱이 없는 디스플레이에 만들고 바로 해제합니다. 화면이 잠겼거나 모든 디스플레이가 잠들었거나 전체 화면 앱에 덮여 있으면 읽지 않고 5분 뒤 다시 봅니다.
-- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../docs/archive/MACOS_PORT_97-100.md#99-한도-박스-분리p4-pr-211의-mac-호스트)). 0.13.1부터는 Antigravity가 네 번째, xAI가 다섯 번째입니다([MACOS_PORT 102절](../MACOS_PORT.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트)).
+- **팝오버:** 켜면 Gemini 박스가 `Gemini 앱`과 `Antigravity` 두 부분이 됩니다. Antigravity의 리셋 시각은 페이지 문구에서 계산한 추정이라 상세에 `약`이 붙습니다. 두 부분 표시는 0.12.0까지입니다. 0.13.0부터는 Gemini 앱 박스와 Antigravity 박스가 따로이고, Antigravity가 다섯 번째 박스입니다([MACOS_PORT 99절](../docs/archive/MACOS_PORT_97-100.md#99-한도-박스-분리p4-pr-211의-mac-호스트)). 0.13.1부터는 Antigravity가 네 번째, xAI가 다섯 번째입니다([MACOS_PORT 102절](../docs/archive/MACOS_PORT_101-103.md#102-한도-박스-화면-순서-변경pr-216의-mac-호스트)).
 
 ## 0.10.0: 한도 조회 구조 정리
 

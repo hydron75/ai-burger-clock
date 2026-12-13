@@ -40,15 +40,15 @@
 ## Windows 2.14.2에 반영 · Google AI 상태 표시와 내장 PDB
 
 - #223·#224의 Google AI 공식 상태 표시와 상세 범위를 배포하고 사이트 v22에 반영했습니다. 상태 사유의 Gemini와 한도 박스 이름은 유지했습니다.
-- Windows Release 빌드와 게시의 내장 PDB 설정을 맞추고 배포 후보 검사 절차를 추가했습니다. 후보의 내장 PDB와 첫 smoke 1,229건을 확인했고, 외부 배포 성공과 운영 화면은 사용자 확인입니다. [Windows 2.14.2 배포 기록](MAINTENANCE_2_14_2.md)
+- Windows Release 빌드와 게시의 내장 PDB 설정을 맞추고 배포 후보 검사 절차를 추가했습니다. 후보의 내장 PDB와 첫 smoke 1,229건을 확인했고, 외부 배포 성공과 운영 화면은 사용자 확인입니다. [Windows 2.14.2 배포 기록](docs/archive/MAINTENANCE_2_14_2.md)
 
 ## Windows 2.14.1에 반영 · 한도 화면 순서와 Esc 검사
 
-- #216·#218의 ChatGPT → Claude → Gemini → Antigravity → xAI 화면 순서를 Windows와 사이트 v21에 반영했습니다. v3 송신 순서는 유지했습니다. 후보의 첫 smoke는 수정한 상세 Esc 검사를 포함해 1,229건 통과했고, 외부 배포와 운영 화면 순서를 사용자가 확인했습니다. [Windows 2.14.1 배포 기록](MAINTENANCE_2_14_1.md)
+- #216·#218의 ChatGPT → Claude → Gemini → Antigravity → xAI 화면 순서를 Windows와 사이트 v21에 반영했습니다. v3 송신 순서는 유지했습니다. 후보의 첫 smoke는 수정한 상세 Esc 검사를 포함해 1,229건 통과했고, 외부 배포와 운영 화면 순서를 사용자가 확인했습니다. [Windows 2.14.1 배포 기록](docs/archive/MAINTENANCE_2_14_1.md)
 
 ## Windows 2.14.0에 반영 · P4 송신 일반화와 Antigravity 분리
 
-- #211/#212의 독립 Antigravity 박스, Gemini 앱 단일 박스, xAI 로그인 상태 표시, 한도 기록 주기 경계 보정을 배포했습니다. 사이트 v20에서 v2·v3를 함께 받도록 먼저 배포했고, Windows 배포 뒤 Antigravity 표시로 v3 수신을 사용자가 확인했습니다. [Windows 2.14.0 배포 기록](MAINTENANCE_2_14_0.md)
+- #211/#212의 독립 Antigravity 박스, Gemini 앱 단일 박스, xAI 로그인 상태 표시, 한도 기록 주기 경계 보정을 배포했습니다. 사이트 v20에서 v2·v3를 함께 받도록 먼저 배포했고, Windows 배포 뒤 Antigravity 표시로 v3 수신을 사용자가 확인했습니다. [Windows 2.14.0 배포 기록](docs/archive/MAINTENANCE_2_14_0.md)
 
 ## Windows 2.13.0에 반영 · 로그인 상태 일반화 P3
 

@@ -2,7 +2,7 @@
 
 ## 변경 범위
 
-- #216·#218에서 Windows와 Mac 한도 박스와 상세의 화면 순서를 ChatGPT(Codex) → Claude → Gemini → Antigravity → xAI로 바꿨습니다. v3의 `providers` 순서는 Codex → Claude → Gemini → Xai → Antigravity로 유지합니다. [송신 계약](WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
+- #216·#218에서 Windows와 Mac 한도 박스와 상세의 화면 순서를 ChatGPT(Codex) → Claude → Gemini → Antigravity → xAI로 바꿨습니다. v3의 `providers` 순서는 Codex → Claude → Gemini → Xai → Antigravity로 유지합니다. [송신 계약](../../WINDOWS_QUOTA_EXPORT.md#p4-계약--schemaversion-3)
 - Windows의 유휴 상세 팝업 Esc 검사는 해당 한도 뷰의 메시지 필터에 직접 전달하도록 범위를 좁혔습니다. 열린 팝업을 닫고 표시 대기를 취소하는 검사는 기존 전체 메시지 경로로 진행합니다.
 - 사이트 v21은 #216 병합 커밋 `59a18be`를 하단에 표시하고 같은 화면 순서를 적용했습니다. v2·v3 수신 검증과 송신 순서는 유지합니다.
 - 기존 `AccountQuotaModels.cs`와 `QuotaPanelModel.cs`는 화면 순서를, `WindowsQuotaExportSnapshot.cs`는 송신 순서를 정합니다. `QuotaToolTipUiChecks.cs`에 Esc 검사 보정을 반영했고 Windows·Mac smoke의 화면 순서 기대값을 맞췄습니다. #220은 `AiBurgerClock.csproj`의 버전 필드 세 개를 올렸습니다. 이 문서 PR의 신규 파일은 이 배포 기록입니다.
@@ -46,7 +46,7 @@
 | `source-candidate.zip` | `970AAA681F1476A1B4FDBAD9D2A5FC7D5C6E173394CB48077DEF1083CD065F36` |
 | `deployed.exe` | `D037EB423223A4ADEF42D67B5FC7C6372B45494A727AE53793BF7603831A7A29` |
 
-복원이 필요하면 Codex 밖에서 앱을 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.14.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](WINDOWS_DEPLOYMENT.md)
+복원이 필요하면 Codex 밖에서 앱을 종료하고 `previous.exe`의 신원을 확인한 뒤 운영 경로의 EXE를 교체합니다. 교체 후 `2.14.0.0`과 이전 SHA-256을 대조합니다. DB·로그·등록은 보존합니다. [외부 배포와 복원 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

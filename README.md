@@ -12,11 +12,11 @@
 
 **Windows 2.16.0(2026-12-01 KST)**은 Google AI 상태 카드에 Gemini 앱과 Gemini API·AI Studio의 공식 상태를 함께 표시합니다. AI Studio는 15분마다 확인합니다. 앱에서 실행하는 Antigravity CLI의 자동 업데이트도 끕니다. [2.16.0 변경·검사·외부 배포](MAINTENANCE_2_16_0.md)
 
-**Windows 2.14.2(2026-11-30 KST)**는 공식 상태 카드에 **Google AI**를 표시합니다. 상태 사유의 Gemini와 Gemini·Antigravity 한도 박스 이름은 그대로입니다. 사이트 v22에도 같은 상태 표시를 적용했으며, Windows 배포 후보는 내장 PDB를 검사합니다. [2.14.2 변경·검사·외부 배포](MAINTENANCE_2_14_2.md)
+**Windows 2.14.2(2026-11-30 KST)**는 공식 상태 카드에 **Google AI**를 표시합니다. 상태 사유의 Gemini와 Gemini·Antigravity 한도 박스 이름은 그대로입니다. 사이트 v22에도 같은 상태 표시를 적용했으며, Windows 배포 후보는 내장 PDB를 검사합니다. [2.14.2 변경·검사·외부 배포](docs/archive/MAINTENANCE_2_14_2.md)
 
-**Windows 2.14.1(2026-11-30 KST)**은 한도 박스를 ChatGPT → Claude → Gemini → Antigravity → xAI 순서로 표시합니다. 사이트 v21에도 같은 순서를 적용했으며 v3 송신 순서는 유지합니다. 상세 팝업의 Esc 검사 범위를 보정했습니다. [2.14.1 변경·검사·외부 배포](MAINTENANCE_2_14_1.md)
+**Windows 2.14.1(2026-11-30 KST)**은 한도 박스를 ChatGPT → Claude → Gemini → Antigravity → xAI 순서로 표시합니다. 사이트 v21에도 같은 순서를 적용했으며 v3 송신 순서는 유지합니다. 상세 팝업의 Esc 검사 범위를 보정했습니다. [2.14.1 변경·검사·외부 배포](docs/archive/MAINTENANCE_2_14_1.md)
 
-**Windows 2.14.0(2026-11-30 KST)**은 Antigravity를 다섯 번째 한도 박스로 분리하고, xAI의 한도 상세에 로그인 상태를 표시합니다. 사이트 v20을 먼저 배포해 v2와 v3를 함께 받고 Antigravity의 추정 리셋을 표시합니다. Windows 한도 기록은 종료된 주기에 새 표본을 계속 붙이지 않도록 보정했습니다. [2.14.0 변경·검사·외부 배포](MAINTENANCE_2_14_0.md)
+**Windows 2.14.0(2026-11-30 KST)**은 Antigravity를 다섯 번째 한도 박스로 분리하고, xAI의 한도 상세에 로그인 상태를 표시합니다. 사이트 v20을 먼저 배포해 v2와 v3를 함께 받고 Antigravity의 추정 리셋을 표시합니다. Windows 한도 기록은 종료된 주기에 새 표본을 계속 붙이지 않도록 보정했습니다. [2.14.0 변경·검사·외부 배포](docs/archive/MAINTENANCE_2_14_0.md)
 
 **Windows 2.13.0(2026-11-29 KST)**은 한도 상세의 로그인 상태 표시를 공통화했습니다. Claude와 Codex는 공식 CLI의 상태 명령을 사용하고, Gemini 앱·Antigravity는 첫 조회 뒤 상태를 표시합니다. xAI의 미확인 상태는 숨깁니다. [2.13.0 변경·검사·외부 배포](docs/archive/MAINTENANCE_2_13_0.md)
 
@@ -431,9 +431,9 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_16_1.md](MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_0.md](MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
 - [MAINTENANCE_2_15_0.md](MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
-- [MAINTENANCE_2_14_2.md](MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
-- [MAINTENANCE_2_14_1.md](MAINTENANCE_2_14_1.md)에는 한도 박스 순서, 사이트 v21, Esc 검사 결과와 단일 EXE 번들 비교가 있습니다.
-- [MAINTENANCE_2_14_0.md](MAINTENANCE_2_14_0.md)에는 P4 한도 박스 분리, 사이트 v20과 송신 v3, 실행별 smoke 결과와 외부 배포 기록이 있습니다.
+- [MAINTENANCE_2_14_2.md](docs/archive/MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
+- [MAINTENANCE_2_14_1.md](docs/archive/MAINTENANCE_2_14_1.md)에는 한도 박스 순서, 사이트 v21, Esc 검사 결과와 단일 EXE 번들 비교가 있습니다.
+- [MAINTENANCE_2_14_0.md](docs/archive/MAINTENANCE_2_14_0.md)에는 P4 한도 박스 분리, 사이트 v20과 송신 v3, 실행별 smoke 결과와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_13_0.md](docs/archive/MAINTENANCE_2_13_0.md)에는 P3 로그인 상태 표시와 Codex 확인 경로, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_12_0.md](docs/archive/MAINTENANCE_2_12_0.md)에는 30분 고정 조회, 한도 주기 기록·CSV, 외부 배포 결과가 있습니다.
 - [MAINTENANCE_2_11_0.md](docs/archive/MAINTENANCE_2_11_0.md)에서 Antigravity 첫 켜기 확인, P2 관찰 결정, 후보 검사와 외부 배포 기록을 확인할 수 있습니다.
