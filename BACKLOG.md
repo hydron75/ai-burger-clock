@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.21.2에 반영 · 종료 처리와 검사 안정성
+
+- #326·#327에서 API 크레딧 조회 중 종료 처리와 Claude 경고 예외 처리를 개선하고 자체 클래스의 비공개 멤버 리플렉션을 검사에서 제거했습니다. [Windows 2.21.2 배포 기록](MAINTENANCE_2_21_2.md)
+
 ## Windows 2.21.1에 반영 · 만료일별 API 크레딧 표시
 
 - #322의 KST 만료일별 묶음과 #323의 Windows Smoke 검사 수정을 반영했습니다. 사이트 v28에도 같은 만료일 기준을 적용했습니다. [Windows 2.21.1 배포 기록](MAINTENANCE_2_21_1.md)
@@ -47,7 +51,7 @@
 ## Windows 2.15.0에 반영 · P5 Antigravity 공식 CLI
 
 - #229·#230의 공식 `agy` headless `/usage` 조회를 배포했습니다. 이전 웹 캐시는 보존하고 CLI 전용 캐시는 별도로 저장합니다. Gemini 웹과 분리했고 한도 기록 행 ID와 송신 v3는 유지합니다.
-- #231·#232 병합 뒤 main에서 게시한 단일 EXE 자체 검사 293,110건과 고정 after smoke 1,233건이 통과했습니다. 외부 배포와 운영 확인은 배포 기록을 참고합니다. [Windows 2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
+- #231·#232 병합 뒤 main에서 게시한 단일 EXE 자체 검사 293,110건과 고정 after smoke 1,233건이 통과했습니다. 외부 배포와 운영 확인은 배포 기록을 참고합니다. [Windows 2.15.0 배포 기록](docs/archive/MAINTENANCE_2_15_0.md)
 
 ## Windows 2.14.2에 반영 · Google AI 상태 표시와 내장 PDB
 
