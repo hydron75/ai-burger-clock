@@ -382,8 +382,8 @@ internal sealed class MacOpenAiSetupWindow(Action<Action> runOnMainThread) : IMa
     }
 }
 
-// Mac OpenAI API credit host: strictly manual read-only GET /api/api-credits via ApiCreditRemoteClient.
-// No WKWebView login, no automatic polling. Preserves Windows's original checkedAtUtc as SuccessfulAtUtc in UsageStore.
+// Mac OpenAI API credit host: read-only GET /api/api-credits via ApiCreditRemoteClient.
+// No WKWebView login; polls hourly at MacAutoRefreshMinute (:32) plus manual '지금 조회'. Preserves Windows's original checkedAtUtc as SuccessfulAtUtc in UsageStore.
 internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 {
     internal const string ConfigureLabel = "원격 연결 설정…";
@@ -400,12 +400,15 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     private readonly Func<DateTimeOffset> utcNow;
     private readonly Action<string, MacOpenAiRemoteSettings> saveSettings;
     private readonly Func<Task>? beforeBackgroundRestore;
+    private readonly int? autoRefreshMinute;
+    private readonly Func<SemaphoreSlim, TimeSpan, CancellationToken, Task<bool>> waitForAutoWake;
     private readonly string settingsPath;
     private readonly string keychainAccount;
     private readonly Action<string, bool, bool> notify;
     private readonly Action changed;
     private readonly object sync = new();
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly SemaphoreSlim autoWake = new(0, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly MenuUpdater updater;
     private readonly NSMenuItem refresh;
@@ -445,8 +448,12 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         HttpMessageHandler? httpHandler = null,
         Func<DateTimeOffset>? utcNow = null,
         Action<string, MacOpenAiRemoteSettings>? saveSettings = null,
-        Func<Task>? beforeBackgroundRestore = null)
+        Func<Task>? beforeBackgroundRestore = null,
+        int? autoRefreshMinute = ApiCreditMonitor.MacAutoRefreshMinute,
+        Func<SemaphoreSlim, TimeSpan, CancellationToken, Task<bool>>? waitForAutoWake = null)
     {
+        if (autoRefreshMinute is < 0 or > 59)
+            throw new ArgumentOutOfRangeException(nameof(autoRefreshMinute));
         this.store = store;
         this.secrets = secrets;
         this.setup = setup;
@@ -455,6 +462,8 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.saveSettings = saveSettings ?? MacOpenAiRemoteSettings.Save;
         this.beforeBackgroundRestore = beforeBackgroundRestore;
+        this.autoRefreshMinute = autoRefreshMinute;
+        this.waitForAutoWake = waitForAutoWake ?? ((wake, delay, token) => wake.WaitAsync(delay, token));
         client = new ApiCreditRemoteClient(httpHandler);
 
         string directory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
@@ -517,6 +526,8 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             action = ExecuteAsync(DisconnectCoreAsync, openOnFailure: false);
         else if (current.Enabled)
             restoreTask = TrackBackground(() => RestoreAsync(0, lifetime.Token));
+        if (autoRefreshMinute.HasValue)
+            TrackBackground(RunAutoRefreshLoopAsync);
         UpdateMenu();
     }
 
@@ -530,13 +541,15 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         disconnect.Enabled = ready;
     }
 
-    internal void Refresh()
+    internal void Refresh() => _ = TryStartRefresh(isAuto: false);
+
+    private Task? TryStartRefresh(bool isAuto)
     {
-        if (IsStopped || !started) return;
+        if (IsStopped || !started) return null;
         if (!action.IsCompleted)
         {
-            notify("OpenAI 원격 연결 설정을 처리 중입니다.", false, true);
-            return;
+            if (!isAuto) notify("OpenAI 원격 연결 설정을 처리 중입니다.", false, true);
+            return null;
         }
 
         long gen;
@@ -547,7 +560,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         lock (sync)
         {
-            if (stopped) return;
+            if (stopped) return null;
             DateTimeOffset now = utcNow().ToUniversalTime();
             ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
                 state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc);
@@ -572,12 +585,62 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         if (isBlocked)
         {
-            notify(ApiCreditPanelModel.RefreshBlockMessage(blocked), false, true);
-            return;
+            if (!isAuto) notify(ApiCreditPanelModel.RefreshBlockMessage(blocked), false, true);
+            return null;
         }
 
         RaiseChanged();
-        refreshTask = TrackBackground(() => RunRefreshAsync(gen, origin, fetchCts));
+        Task task = TrackBackground(() => RunRefreshAsync(gen, origin, fetchCts, isAuto));
+        refreshTask = task;
+        return task;
+    }
+
+    private async Task RunAutoRefreshLoopAsync()
+    {
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                bool canSchedule;
+                lock (sync)
+                {
+                    canSchedule = !stopped &&
+                        state.Mode == ApiCreditSourceMode.Active &&
+                        state.Failure?.Kind != ApiCreditFailureKind.LoginRequired;
+                }
+                if (!canSchedule)
+                {
+                    await autoWake.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                DateTimeOffset now = utcNow().ToUniversalTime();
+                DateTimeOffset nextUtc = ApiCreditMonitor.NextScheduledRefreshUtc(now, autoRefreshMinute!.Value);
+                TimeSpan delay = nextUtc - now;
+                if (delay < TimeSpan.FromMilliseconds(1)) delay = TimeSpan.FromMilliseconds(1);
+                bool signaled = await waitForAutoWake(autoWake, delay, lifetime.Token).ConfigureAwait(false);
+                if (!signaled && !lifetime.IsCancellationRequested)
+                {
+                    Task? run = TryStartRefresh(isAuto: true);
+                    if (run is not null)
+                    {
+                        try { await run.ConfigureAwait(false); }
+                        catch { }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    private void SignalAutoWake()
+    {
+        try
+        {
+            if (autoWake.CurrentCount == 0) autoWake.Release();
+        }
+        catch (ObjectDisposedException) { }
+        catch (SemaphoreFullException) { }
     }
 
     internal void Configure()
@@ -725,6 +788,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 DailyCountUsed: dailyCountUsed);
         }
         CancelQuietly(toCancel);
+        SignalAutoWake();
         RaiseChanged();
         return gen;
     }
@@ -745,6 +809,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 DailyCountUsed: dailyCountUsed);
         }
         CancelQuietly(toCancel);
+        SignalAutoWake();
         RaiseChanged();
     }
 
@@ -900,7 +965,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
     }
 
-    private async Task RunRefreshAsync(long gen, string? origin, CancellationTokenSource fetchCts)
+    private async Task RunRefreshAsync(long gen, string? origin, CancellationTokenSource fetchCts, bool isAuto)
     {
         bool gateAcquired = false;
         bool httpAttempted = false;
@@ -912,9 +977,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             ApiCreditMonitor.DailyCountLoadStatus loadStatus = await EnsureDailyCountLoadedAsync(fetchCts.Token).ConfigureAwait(false);
             if (loadStatus != ApiCreditMonitor.DailyCountLoadStatus.Loaded)
             {
-                notify(loadStatus == ApiCreditMonitor.DailyCountLoadStatus.Corrupt
-                    ? ApiCreditMonitor.DailyCountCorruptErrorText
-                    : ApiCreditMonitor.DailyCountReadErrorText, true, true);
+                if (!isAuto)
+                    notify(loadStatus == ApiCreditMonitor.DailyCountLoadStatus.Corrupt
+                        ? ApiCreditMonitor.DailyCountCorruptErrorText
+                        : ApiCreditMonitor.DailyCountReadErrorText, true, true);
                 return;
             }
 
@@ -937,7 +1003,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             }
             if (isBlocked)
             {
-                notify(ApiCreditPanelModel.RefreshBlockMessage(blocked), false, true);
+                if (!isAuto) notify(ApiCreditPanelModel.RefreshBlockMessage(blocked), false, true);
                 return;
             }
 
@@ -949,7 +1015,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             }
             catch (ArgumentException)
             {
-                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.InvalidAddress, utcNow());
+                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.InvalidAddress, utcNow(), isAuto);
                 return;
             }
 
@@ -957,19 +1023,19 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             try { token = secrets.Read(keychainAccount); }
             catch (Exception)
             {
-                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.CredentialStoreReadFailed, utcNow());
+                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.CredentialStoreReadFailed, utcNow(), isAuto);
                 return;
             }
 
             if (string.IsNullOrEmpty(token))
             {
-                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.MissingCredential, utcNow());
+                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.MissingCredential, utcNow(), isAuto);
                 return;
             }
             try { ApiCreditExportContract.ValidateServiceToken(token); }
             catch (ArgumentException)
             {
-                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.InvalidCredential, utcNow());
+                ApplyLocalFailure(gen, ApiCreditRemoteLocalFailure.InvalidCredential, utcNow(), isAuto);
                 return;
             }
 
@@ -1005,7 +1071,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             fetchCts.Token.ThrowIfCancellationRequested();
 
             DateTimeOffset now = utcNow().ToUniversalTime();
-            await ApplyFetchResultAsync(gen, fetch, now, fetchCts.Token).ConfigureAwait(false);
+            await ApplyFetchResultAsync(gen, fetch, now, isAuto, fetchCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (fetchCts.IsCancellationRequested) { }
         finally
@@ -1024,7 +1090,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     }
 
     private async Task ApplyFetchResultAsync(long gen, ApiCreditRemoteFetchResult fetch, DateTimeOffset now,
-        CancellationToken cancellationToken)
+        bool isAuto, CancellationToken cancellationToken)
     {
         ApiCreditRemoteReduction reduction;
         lock (sync)
@@ -1047,11 +1113,11 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 if (generation == gen) state = state with { CacheError = cacheError };
         }
 
-        if (reduction.Notice.Length > 0)
+        if (!isAuto && reduction.Notice.Length > 0)
             notify(reduction.Notice, reduction.NoticeIsError, true);
     }
 
-    private void ApplyLocalFailure(long gen, ApiCreditRemoteLocalFailure failure, DateTimeOffset now)
+    private void ApplyLocalFailure(long gen, ApiCreditRemoteLocalFailure failure, DateTimeOffset now, bool isAuto)
     {
         ApiCreditRemoteReduction reduction;
         lock (sync)
@@ -1060,7 +1126,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             reduction = ApiCreditRemotePolicy.ReduceLocalFailure(state, failure, now);
             state = reduction.State;
         }
-        if (reduction.Notice.Length > 0)
+        if (!isAuto && reduction.Notice.Length > 0)
             notify(reduction.Notice, reduction.NoticeIsError, true);
     }
 
@@ -1122,6 +1188,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             try { await Task.WhenAll(pending); } catch { }
         }
         client.Dispose();
+        autoWake.Dispose();
         gate.Dispose();
         lifetime.Dispose();
     }

@@ -63,7 +63,8 @@ internal sealed class MacApiCredits : IMacApiCreditSource
         }
         monitor = new(web, store, site.PicksAccount
             ? new ApiCreditSettings(GoogleAi: settings, GoogleBillingAccountId: accountId)
-            : new ApiCreditSettings(Claude: settings));
+            : new ApiCreditSettings(Claude: settings),
+            autoRefreshMinute: ApiCreditMonitor.MacAutoRefreshMinute);
         monitor.Changed += changed;
 
         refresh = new NSMenuItem(ApiCreditMenuText.RefreshLabel, (_, _) => Refresh());

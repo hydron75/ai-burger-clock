@@ -86,7 +86,7 @@ internal static class ApiCreditPanelModelTests
                 CheckedAtUtc: Now,
                 Failure: new ApiCreditFailure(ApiCreditFailureKind.LoginRequired, "openai.challenge"),
                 DailyCountDateKst: "2035-04-15",
-                DailyCountUsed: 20)
+                DailyCountUsed: ApiCreditMonitor.DailyRefreshLimit)
         };
 
         var section = ApiCreditPanelModel.Section(states, Now);
@@ -106,10 +106,10 @@ internal static class ApiCreditPanelModelTests
             "Claude row always shows checked timestamp and reports cooldown availability");
         Check(claudeRow.Detail.Contains("구매: $0.00", StringComparison.Ordinal) &&
               claudeRow.Detail.Contains("프로모션 (Synthetic Max Credit): $42.15 / $100.00 · 만료 2035-05-20 09:00 KST", StringComparison.Ordinal) &&
-              claudeRow.Detail.Contains("오늘 조회: 1 / 20회", StringComparison.Ordinal) &&
+              claudeRow.Detail.Contains($"오늘 조회: 1 / {ApiCreditMonitor.DailyRefreshLimit}회", StringComparison.Ordinal) &&
               claudeRow.Detail.Contains("잠시 후 다시 조회 가능 (45초)", StringComparison.Ordinal) &&
-              claudeRow.Detail.Contains("수동 조회 전용", StringComparison.Ordinal),
-            "Claude detail contains breakdown, daily count, cooldown notice, and manual-only copy");
+              claudeRow.Detail.Contains("매시간 자동 조회", StringComparison.Ordinal),
+            "Claude detail contains breakdown, daily count, cooldown notice, and hourly auto-refresh copy");
 
         var openAiRow = section.Rows[1];
         Check(openAiRow.NameText == "OpenAI" &&
@@ -117,7 +117,7 @@ internal static class ApiCreditPanelModelTests
               openAiRow.Tone == PanelTone.Danger &&
               !openAiRow.Detail.Contains("$50.00", StringComparison.Ordinal) &&
               openAiRow.Detail.Contains("진단 코드: openai.challenge", StringComparison.Ordinal) &&
-              openAiRow.Detail.Contains("오늘 조회 한도(20회)", StringComparison.Ordinal) &&
+              openAiRow.Detail.Contains($"오늘 조회 한도({ApiCreditMonitor.DailyRefreshLimit}회)", StringComparison.Ordinal) &&
               openAiRow.Refresh.Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
             "LoginRequired hides balance, shows Danger tone, diagnostic rule, and daily limit notice");
 

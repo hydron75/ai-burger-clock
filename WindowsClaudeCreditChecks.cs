@@ -197,7 +197,7 @@ internal static class WindowsApiCreditChecks
                 await login.RefreshProviderIfRequestedAsync(google);
                 var row = ApiCreditPanelModel.Section(login.Snapshot(), now)!.Rows.Single();
                 Check(googleReader.Calls == 1 && row.NameText == "Google AI" &&
-                    row.Refresh is { DailyCountUsed: 1, CooldownRemainingSeconds: 60, DailyLimit: 20 },
+                    row.Refresh is { DailyCountUsed: 1, CooldownRemainingSeconds: 60, DailyLimit: ApiCreditMonitor.DailyRefreshLimit },
                     "Google login consumes one independent lookup");
                 Check(login.RequestProviderRefresh(google) == ApiCreditRefreshBlockReason.Cooldown, "Google cooldown");
                 await login.StopAsync();
