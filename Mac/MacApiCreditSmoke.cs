@@ -601,10 +601,10 @@ internal static class MacApiCreditSmoke
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
         var googleMerged = new ApiCreditState(ApiCreditProvider.GoogleAi, ApiCreditSourceMode.Active,
             new(ApiCreditProvider.GoogleAi, null, "KRW", 225000m,
-                [new(ApiCreditBucketKind.CloudCredit, "KRW", 50000m, 100000m, now.AddDays(20), "Synthetic monthly credit", now.AddDays(-20)),
+                [new(ApiCreditBucketKind.CloudCredit, "KRW", 50000m, 100000m, now.AddDays(30), "Synthetic monthly credit", now.AddDays(-30)),
                  new(ApiCreditBucketKind.CloudCredit, "KRW", 150000m, 200000m, now.AddDays(30), "Synthetic monthly credit", now.AddDays(-10)),
-                 new(ApiCreditBucketKind.CloudCredit, "KRW", 25000m, 100000m, now.AddDays(10), "Synthetic monthly credit", now.AddDays(-30))],
-                now.AddDays(10)),
+                 new(ApiCreditBucketKind.CloudCredit, "KRW", 25000m, 100000m, now.AddDays(30), "Synthetic monthly credit", now.AddDays(-90))],
+                now.AddDays(30)),
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
 
         ApiCreditSectionText barSection = ApiCreditPanelModel.Section([claudeSingle, openAiTwo, googleMerged], now)!;

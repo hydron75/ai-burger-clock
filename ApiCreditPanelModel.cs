@@ -247,9 +247,10 @@ internal static class ApiCreditPanelModel
         public DateTimeOffset? SoonestExpiryUtc { get; set; }
     }
 
-    // Group active granted buckets that share the same non-empty (Kind, Name, Currency), or the same opaque
-    // (Kind, GroupId, Currency) from remote v2 snapshots, so recurring monthly credits roll up into one bar
-    // while ungrouped unnamed grants (e.g. OpenAI) remain separate per grant.
+    // Group active granted buckets that share the same non-empty (Kind, Name, Currency, ExpiryDateKst), or the same
+    // opaque (Kind, GroupId, Currency, ExpiryDateKst) from remote v2 snapshots. Buckets with different KST expiration
+    // dates always stay separate so expiring balances and pacing markers remain accurate per expiry cohort, while
+    // ungrouped unnamed grants (e.g. OpenAI) remain separate per grant.
     private static (IReadOnlyList<ApiCreditBarText> Bars, int OverflowCount) BuildBars(
         ApiCreditReading reading,
         DateTimeOffset? lastSuccessfulCheckUtc,
@@ -257,8 +258,8 @@ internal static class ApiCreditPanelModel
         DateTimeOffset now)
     {
         var groups = new List<BucketGroup>();
-        var namedIndex = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency), BucketGroup>();
-        var opaqueIndex = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency), BucketGroup>();
+        var namedIndex = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency, DateTime? ExpiryDateKst), BucketGroup>();
+        var opaqueIndex = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency, DateTime? ExpiryDateKst), BucketGroup>();
 
         for (int i = 0; i < reading.Buckets.Count; i++)
         {
@@ -271,11 +272,15 @@ internal static class ApiCreditPanelModel
                 continue;
             }
 
+            DateTime? expiryDateKst = bucket.ExpiresAtUtc is { } bucketExp
+                ? AgentSchedule.ToKst(bucketExp).Date
+                : null;
+
             BucketGroup group;
             if (!string.IsNullOrWhiteSpace(bucket.Name))
             {
                 string trimmedName = bucket.Name.Trim();
-                var key = (bucket.Kind, trimmedName, bucket.Currency);
+                var key = (bucket.Kind, trimmedName, bucket.Currency, expiryDateKst);
                 if (!namedIndex.TryGetValue(key, out group!))
                 {
                     group = new BucketGroup
@@ -291,7 +296,7 @@ internal static class ApiCreditPanelModel
             }
             else if (bucket.GroupId is { } groupId and >= 1)
             {
-                var key = (bucket.Kind, groupId, bucket.Currency);
+                var key = (bucket.Kind, groupId, bucket.Currency, expiryDateKst);
                 if (!opaqueIndex.TryGetValue(key, out group!))
                 {
                     group = new BucketGroup

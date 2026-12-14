@@ -310,14 +310,14 @@ internal static class ApiCreditPanelModelTests
               pacedRow.Detail.Contains("진행 비교: 시간 경과 25%", StringComparison.Ordinal),
             "detail includes start date and pacing comparison line");
 
-        // 11. Same-name recurring credit grouping (Google AI monthly credits merge; different name stays separate)
+        // 11. Same-name + same KST expiry date grouping (same-day grants merge; different name stays separate)
         // Welcome credit: ₩120,000 / ₩150,000 (20% used), 30d elapsed of 90d (33.33% elapsed), expires +60d
-        // Monthly credit (3 stacked buckets with identical Name):
-        //   Bucket A: ₩5,000 / ₩10,000 (elapsed 50%: -50d to +50d)
-        //   Bucket B: ₩10,000 / ₩10,000 (elapsed 25%: -25d to +75d)
-        //   Bucket C: ₩10,000 / ₩10,000 (elapsed 0%: 0d to +100d)
+        // Monthly credit (3 stacked buckets with identical Name and same KST expiry date +30d):
+        //   Bucket A: ₩5,000 / ₩10,000 (elapsed 50%: -30d to +30d)
+        //   Bucket B: ₩10,000 / ₩10,000 (elapsed 25%: -10d to +30d)
+        //   Bucket C: ₩10,000 / ₩10,000 (elapsed 0%: 0d to +30d)
         // Merged Monthly: remaining ₩25,000 / granted ₩30,000 (16.666...% used),
-        //                 soonest expiry = +50d (so Monthly sorts BEFORE Welcome +60d!),
+        //                 soonest expiry = +30d (so Monthly sorts BEFORE Welcome +60d!),
         //                 grant-weighted average elapsed = (50 + 25 + 0) / 3 = 25.0%.
         var googleGrouped = new ApiCreditState(
             ApiCreditProvider.GoogleAi,
@@ -331,30 +331,62 @@ internal static class ApiCreditPanelModelTests
                     new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 120000m, 150000m,
                         Now.AddDays(60), "합성 환영 크레딧", Now.AddDays(-30)),
                     new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m,
-                        Now.AddDays(50), "합성 월간 크레딧", Now.AddDays(-50)),
+                        Now.AddDays(30), "합성 월간 크레딧", Now.AddDays(-30)),
                     new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m,
-                        Now.AddDays(75), "합성 월간 크레딧", Now.AddDays(-25)),
+                        Now.AddDays(30), "합성 월간 크레딧", Now.AddDays(-10)),
                     new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m,
-                        Now.AddDays(100), "합성 월간 크레딧", Now)
+                        Now.AddDays(30), "합성 월간 크레딧", Now)
                 ],
-                Now.AddDays(50)),
+                Now.AddDays(30)),
             CheckedAtUtc: Now,
             LastSuccessfulCheckUtc: Now);
         var googleGroupedSection = ApiCreditPanelModel.Section([googleGrouped], Now)!;
         var googleGroupedRow = googleGroupedSection.Rows.Single();
         Check(googleGroupedRow.Bars.Count == 2 && googleGroupedRow.OverflowBarCount == 0,
-            "same-name monthly buckets merge into 1 bar beside distinct welcome bar");
+            "same-name same-expiry buckets merge into 1 bar beside distinct welcome bar");
         Check(googleGroupedRow.Bars[0].LabelText == "합성 월간 크레딧" &&
               googleGroupedRow.Bars[0].BucketCount == 3 &&
-              googleGroupedRow.Bars[0].ValueText == "₩25,000 (3건) · 16.7% 사용 · 50일 남음" &&
+              googleGroupedRow.Bars[0].ValueText == "₩25,000 (3건) · 16.7% 사용 · 30일 남음" &&
               Math.Abs(googleGroupedRow.Bars[0].UsedPercent - (5000.0 / 30000.0 * 100.0)) < 0.001 &&
               googleGroupedRow.Bars[0].ElapsedPercent is { } mergedElapsed && Math.Abs(mergedElapsed - 25.0) < 0.001 &&
-              googleGroupedRow.Bars[0].SoonestExpiryUtc == Now.AddDays(50),
-            "merged recurring bar sorts by soonest expiry, shows (3건), combined used%, and grant-weighted average elapsed%");
+              googleGroupedRow.Bars[0].SoonestExpiryUtc == Now.AddDays(30),
+            "merged same-expiry bar sorts by soonest expiry, shows (3건), combined used%, and grant-weighted average elapsed%");
         Check(googleGroupedRow.Bars[1].LabelText == "합성 환영 크레딧" &&
               googleGroupedRow.Bars[1].BucketCount == 1 &&
               googleGroupedRow.Bars[1].ValueText == "₩120,000 · 20% 사용 · 60일 남음",
             "distinct-name welcome bucket stays its own bar");
+
+        // 11b. Same-name buckets with DIFFERENT KST expiration dates must stay separate (e.g. recurring monthly grants)
+        var claudeDifferentExpiry = new ApiCreditState(
+            ApiCreditProvider.Claude,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.Claude,
+                null,
+                "USD",
+                120.50m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 100.00m, 100.00m,
+                        Now.AddDays(30), "Synthetic Max Credit", Now.AddDays(-1)),
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 20.50m, 100.00m,
+                        Now.AddDays(2), "Synthetic Max Credit", Now.AddDays(-28))
+                ],
+                Now.AddDays(2)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var claudeSplitRow = ApiCreditPanelModel.Section([claudeDifferentExpiry], Now)!.Rows.Single();
+        Check(claudeSplitRow.Bars.Count == 2 && claudeSplitRow.OverflowBarCount == 0 &&
+              claudeSplitRow.Bars[0].LabelText == "Synthetic Max Credit" &&
+              claudeSplitRow.Bars[0].BucketCount == 1 &&
+              claudeSplitRow.Bars[0].Tone == PanelTone.Caution &&
+              claudeSplitRow.Bars[0].ValueText == "$20.50 · 79.5% 사용 · 2일 남음" &&
+              claudeSplitRow.Bars[0].ElapsedPercent is { } expiringElapsed && Math.Abs(expiringElapsed - (28.0 / 30.0 * 100.0)) < 0.001 &&
+              claudeSplitRow.Bars[1].LabelText == "Synthetic Max Credit" &&
+              claudeSplitRow.Bars[1].BucketCount == 1 &&
+              claudeSplitRow.Bars[1].Tone == PanelTone.Good &&
+              claudeSplitRow.Bars[1].ValueText == "$100.00 · 0% 사용 · 30일 남음" &&
+              claudeSplitRow.Bars[1].ElapsedPercent is { } freshElapsed && Math.Abs(freshElapsed - (1.0 / 31.0 * 100.0)) < 0.001,
+            "same-name buckets with different expiration dates render as separate bars sorted soonest-first with accurate tones and pacing");
 
         // Dynamic disappearance: when welcome credit expires and is absent after re-fetch, bar count drops 2 -> 1 and LayoutKey changes.
         var googleAfterDisappear = googleGrouped with
@@ -365,7 +397,7 @@ internal static class ApiCreditPanelModelTests
                 "KRW",
                 25000m,
                 googleGrouped.Reading!.Buckets.Skip(1).ToArray(),
-                Now.AddDays(50))
+                Now.AddDays(30))
         };
         var googleAfterSection = ApiCreditPanelModel.Section([googleAfterDisappear], Now)!;
         Check(googleAfterSection.Rows.Single().Bars.Count == 1 &&
@@ -460,7 +492,7 @@ internal static class ApiCreditPanelModelTests
         Check(ApiCreditPanelModel.Section([anomalousState], Now)!.Rows.Single().Bars.Count == 0,
             "anomalous RemainingAmount > GrantedAmount suppresses bar cleanly");
 
-        // Partial missing GrantedAtUtc in merged group suppresses elapsed% while preserving used%
+        // Partial missing GrantedAtUtc in merged same-expiry group suppresses elapsed% while preserving used%
         var partialStartGroup = new ApiCreditState(
             ApiCreditProvider.GoogleAi,
             Mode: ApiCreditSourceMode.Active,
@@ -468,7 +500,7 @@ internal static class ApiCreditPanelModelTests
                 ApiCreditProvider.GoogleAi, null, "KRW", 15000m,
                 [
                     new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(30), "합성 월간", Now.AddDays(-10)),
-                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(60), "합성 월간", null)
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(30), "합성 월간", null)
                 ],
                 Now.AddDays(30)),
             CheckedAtUtc: Now,
@@ -479,31 +511,35 @@ internal static class ApiCreditPanelModelTests
               partialBar.ComparisonText is null,
             "merged group with missing GrantedAtUtc on any member hides elapsed marker while keeping used%");
 
-        // 15. Unnamed buckets with opaque GroupId (remote v2 snapshot) merge by (Kind, GroupId, Currency) without names
+        // 15. Unnamed buckets with opaque GroupId (remote v2 snapshot) merge only when sharing the same KST expiry date
         var remoteOpaqueGrouped = new ApiCreditState(
             ApiCreditProvider.GoogleAi,
             Mode: ApiCreditSourceMode.Active,
             Reading: new ApiCreditReading(
-                ApiCreditProvider.GoogleAi, null, "KRW", 45000m,
+                ApiCreditProvider.GoogleAi, null, "KRW", 55000m,
                 [
-                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 20000m, 40000m, Now.AddDays(30), null, Now.AddDays(-30), GroupId: 1),
-                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(50), null, Now.AddDays(-50), GroupId: 2),
-                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(75), null, Now.AddDays(-25), GroupId: 2),
-                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(100), null, Now, GroupId: 2)
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 20000m, 40000m, Now.AddDays(20), null, Now.AddDays(-20), GroupId: 1),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 10000m, Now.AddDays(30), null, Now.AddDays(-30), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(30), null, Now.AddDays(-10), GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(30), null, Now, GroupId: 2),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 10000m, Now.AddDays(60), null, Now, GroupId: 2)
                 ],
-                Now.AddDays(30)),
+                Now.AddDays(20)),
             CheckedAtUtc: Now,
             LastSuccessfulCheckUtc: Now);
         var opaqueRow = ApiCreditPanelModel.Section([remoteOpaqueGrouped], Now)!.Rows.Single();
-        Check(opaqueRow.Bars.Count == 2 &&
+        Check(opaqueRow.Bars.Count == 3 &&
               opaqueRow.OverflowBarCount == 0 &&
               opaqueRow.Bars[0].LabelText == "Cloud 크레딧 1" &&
               opaqueRow.Bars[0].BucketCount == 1 &&
               opaqueRow.Bars[1].LabelText == "Cloud 크레딧 2" &&
               opaqueRow.Bars[1].BucketCount == 3 &&
-              opaqueRow.Bars[1].ValueText == "₩25,000 (3건) · 16.7% 사용 · 50일 남음" &&
-              opaqueRow.Bars[1].ElapsedPercent is { } opaqueElapsed && Math.Abs(opaqueElapsed - 25.0) < 0.001,
-            "remote unnamed buckets sharing opaque GroupId merge into one bar with weighted pacing and avoid false overflow");
+              opaqueRow.Bars[1].ValueText == "₩25,000 (3건) · 16.7% 사용 · 30일 남음" &&
+              opaqueRow.Bars[1].ElapsedPercent is { } opaqueElapsed && Math.Abs(opaqueElapsed - 25.0) < 0.001 &&
+              opaqueRow.Bars[2].LabelText == "Cloud 크레딧 3" &&
+              opaqueRow.Bars[2].BucketCount == 1 &&
+              opaqueRow.Bars[2].ValueText == "₩10,000 · 0% 사용 · 60일 남음",
+            "remote unnamed buckets sharing opaque GroupId merge on same KST expiry date and stay separate across different expiry dates");
 
         return count;
     }
