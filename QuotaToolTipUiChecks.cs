@@ -502,10 +502,26 @@ internal static class QuotaToolTipUiChecks
                 [new("weekly", "주간", 50, now.AddDays(2), 10080)]), now, now, now.AddHours(6))];
             UpdateFixture(now);
             var other = view.Controls.OfType<Panel>().Single(box => box.Name == "ClaudeQuotaBox");
-            view.ScrollControlIntoView(other);
-            pointer = other.PointToScreen(new Point(2, 2));
-            Move(other);
-            await WaitFor(() => view.Details.Visible, "Moving directly to another Provider opens its own tooltip");
+            // The fixture injects MouseMove directly. A queued native move over a different
+            // box after layout must not replace the controlled pointer's pending Provider.
+            var moves = new FixtureMouseMoves(view);
+            Application.AddMessageFilter(moves);
+            try
+            {
+                view.ScrollControlIntoView(other);
+                await Task.Yield();
+                var visible = Rectangle.Intersect(view.RectangleToScreen(view.ClientRectangle),
+                    other.RectangleToScreen(other.ClientRectangle));
+                check(visible.Width > 4 && visible.Height > 4, "Second Provider is visible after scrolling");
+                pointer = new Point(visible.Left + 2, visible.Top + 2);
+                Move(other);
+                await WaitFor(() => view.Details.Visible, "Moving directly to another Provider opens its own tooltip");
+            }
+            finally
+            {
+                Application.RemoveMessageFilter(moves);
+                TraceState($"second-provider nativeMoves={moves.Count}");
+            }
             check(view.Details.DetailText.StartsWith("Claude", StringComparison.Ordinal),
                 "Dismissing one Provider does not block a different Provider");
         }
@@ -589,6 +605,19 @@ internal static class QuotaToolTipUiChecks
         view.UpdateQuotas(states, now.AddSeconds(1), credits: credits);
         view.CheckDetailPointer(pointer);
         check(!view.Details.Visible, "Refreshing over credits leaves no stale Provider detail");
+    }
+
+    private sealed class FixtureMouseMoves(Control view) : IMessageFilter
+    {
+        internal int Count { get; private set; }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x0200 || Control.FromHandle(m.HWnd) is not { } target || !view.Contains(target))
+                return false;
+            Count++;
+            return true;
+        }
     }
 
     private sealed class DetailTestHost : Form
