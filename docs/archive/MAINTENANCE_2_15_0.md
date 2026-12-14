@@ -59,7 +59,7 @@ CSV 내보내기의 원본인 한도 주기 표에서 행 ID와 관측 시각만
 | `source-candidate.zip` | `ECAA141D398E8A61120762FAD663FE2D756F7933948F180F103688BFBCB4CDC6` |
 | `deployed.exe` | `B8C935EC2CA8ADDA0AA867456C4EB43AFA3F78878FBDD56422BBBDA4CC961F56` |
 
-이전 EXE의 복원이 필요한 경우 사용자 외부 종료 뒤 백업의 `previous.exe`와 위 해시를 대조하는 기존 절차를 적용합니다. [Windows 배포 절차](WINDOWS_DEPLOYMENT.md)
+이전 EXE의 복원이 필요한 경우 사용자 외부 종료 뒤 백업의 `previous.exe`와 위 해시를 대조하는 기존 절차를 적용합니다. [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

@@ -1,6 +1,6 @@
 # 소스코드, 쉬운 말로 읽기
 
-**Windows 2.21.1 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 제공사별 60초 대기와 하루 20회 제한을 적용합니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 종류·이름(원격은 그룹 번호)·통화와 KST 만료일로 지급분을 묶고 [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 v2로 송신하고 v1·v2를 읽습니다. [배포 기록](MAINTENANCE_2_21_1.md)
+**Windows 2.21.2 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 제공사별 60초 대기와 하루 20회 제한을 적용합니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 종류·이름(원격은 그룹 번호)·통화와 KST 만료일로 지급분을 묶고 [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 v2로 송신하고 v1·v2를 읽습니다. [배포 기록](MAINTENANCE_2_21_2.md)
 
 **Windows 2.16.4 기준**으로 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)와 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)가 주간 조기 초기화 판정과 대기 알림의 재검증에 새 주간 창 조건을 적용합니다. [2.16.4 배포 기록](MAINTENANCE_2_16_4.md)
 
@@ -10,7 +10,7 @@
 
 **Windows 2.16.0 기준**으로 [AiStudioStatusPage.cs](AiStudioStatusPage.cs)가 공개 상태 화면에서 읽은 문구를 판정하고, [StatusMonitor.cs](StatusMonitor.cs)가 15분마다 별도 조회해 Workspace와 상태를 합칩니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 조회 동안만 별도 WebView2를 만들고 해제합니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 앱에서 시작한 agy에 자동 업데이트 비활성화 환경 변수를 전달합니다. [2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
 
-**Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](MAINTENANCE_2_15_0.md)
+**Windows 2.15.0 기준**으로 [AntigravityUsageCli.cs](AntigravityUsageCli.cs)가 공식 `agy`의 headless `/usage` 응답에서 Gemini Models의 5시간·주간 한도와 정확한 리셋 시각을 읽습니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 CLI를 실행하고 [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 CLI 캐시를 별도로 저장합니다. 화면과 내보내기는 기존 행 ID를 이어 씁니다. [2.15.0 배포 기록](docs/archive/MAINTENANCE_2_15_0.md)
 
 **Windows 2.14.2 기준**으로 `ProviderNames.cs`가 공식 상태의 표시 이름을 Google AI로 변환하고, `StatusPanelModel.cs`가 상세 대상 문구를 구성합니다. `ProviderStatusClient.cs`의 공식 제품명 Gemini는 사유에 남습니다. `tools/Test-WindowsCandidatePdb.ps1`은 배포 후보의 앱 DLL에 내장 PDB가 있는지 확인합니다. [2.14.2 배포 기록](docs/archive/MAINTENANCE_2_14_2.md)
 
@@ -410,7 +410,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.21.1 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 40개, 공통 검사 입구 1개로 총 224개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.21.2 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 42개, 공통 검사 입구 1개로 총 226개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -618,6 +618,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | 파일 | 맡은 일 |
 |---|---|
 | [Mac/Program.cs](Mac/Program.cs) | Mac 실행 입구, 중복 실행 잠금, 임시 DB native smoke 분기 |
+| [Mac/MacApplication.Smoke.cs](Mac/MacApplication.Smoke.cs), [Mac/MacStatusPanel.Smoke.cs](Mac/MacStatusPanel.Smoke.cs) | Mac 앱과 상태 패널의 Smoke 검사 |
 | [Mac/MacApplication.cs](Mac/MacApplication.cs) | AppKit 메뉴바와 공통 조회·저장·알림·복귀·종료 연결 |
 | [Mac/MacStatusIcon.cs](Mac/MacStatusIcon.cs) | 20-point 상태색 원과 흰색 F/B의 1x·2x 이미지 생성. 같은 그리기 코드가 알림 그림에도 쓰임. native smoke에서 실제 색·투명도·글자 픽셀 확인 |
 | [Mac/MacStatusPanel.cs](Mac/MacStatusPanel.cs) | 공통 본문을 표시하는 AppKit 상태·한도 팝오버와 카드 기록 메뉴 |

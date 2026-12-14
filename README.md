@@ -1,8 +1,10 @@
-# AI Burger Clock 2.21.1
+# AI Burger Clock 2.21.2
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.21.1(2026-12-14 KST)**에서 같은 이름의 API 크레딧도 KST 만료일이 다르면 별도 막대로 표시합니다. [최신 변경·검사·배포](MAINTENANCE_2_21_1.md)
+**Windows 2.21.2(2026-12-14 KST)**에서 API 크레딧 조회 중 앱을 종료할 때의 대기 처리와 Claude 로그인 경고의 예외 처리를 개선했습니다. [최신 변경·검사·배포](MAINTENANCE_2_21_2.md)
+
+**Windows 2.21.1(2026-12-14 KST)**에서 같은 이름의 API 크레딧도 KST 만료일이 다르면 별도 막대로 표시합니다. [2.21.1 변경·검사·배포](MAINTENANCE_2_21_1.md)
 
 **Windows 2.19.0(2026-12-13 KST)**에서 Google AI API 크레딧을 추가했습니다. 트레이에서 결제 계정을 선택하면 한도 화면에서 Claude·OpenAI와 함께 확인할 수 있습니다. [2.19.0 변경·검사·배포](MAINTENANCE_2_19_0.md)
 
@@ -217,7 +219,7 @@ Google AI 조회는 기본으로 꺼져 있습니다. **API 크레딧 · Google 
 
 ### 계정 한도는 어떻게 보나요?
 
-**현재 Windows의 Antigravity 박스**는 시작 시 공식 `agy`의 `/usage`로 조회합니다. 두 한도 행에 정확한 리셋 시각을 표시하며 전용 켜기 메뉴는 제거됐습니다. Antigravity CLI 로그인이 필요하면 예약을 멈추고 수동 새로 고침에서 상태를 다시 확인합니다. Gemini 박스는 Gemini 앱 한도만 표시합니다. [2.15.0 변경 범위](MAINTENANCE_2_15_0.md#변경-범위)
+**현재 Windows의 Antigravity 박스**는 시작 시 공식 `agy`의 `/usage`로 조회합니다. 두 한도 행에 정확한 리셋 시각을 표시하며 전용 켜기 메뉴는 제거됐습니다. Antigravity CLI 로그인이 필요하면 예약을 멈추고 수동 새로 고침에서 상태를 다시 확인합니다. Gemini 박스는 Gemini 앱 한도만 표시합니다. [2.15.0 변경 범위](docs/archive/MAINTENANCE_2_15_0.md#변경-범위)
 
 **2.4.0**에서는 ‘한도 보기’를 누르면 같은 작은 창 안에서 **ChatGPT·Claude·Gemini**의 사용률·막대, 간략 리셋 시간, 마지막 성공·다음 조회 시각을 보여줍니다. 이전 2.3.0은 잔여율과 기존 카운트다운 표시였습니다. ChatGPT 제목 아래의 **Work/Codex**와 Gemini 아래의 **Antigravity · Gemini 모델**은 실제 조회 범위이며, 일반 ChatGPT나 Gemini Apps의 모든 한도를 뜻하지 않습니다. 이전 **2.2.4에는 ChatGPT와 Claude 한도만** 있었으며 Gemini 서비스 상태·기록·통계는 기존에도 있었습니다.
 
@@ -430,6 +432,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_21_2.md](MAINTENANCE_2_21_2.md)는 Windows 2.21.2의 종료 처리와 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_1.md](MAINTENANCE_2_21_1.md)는 KST 만료일별 크레딧 표시와 Windows 2.21.1 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_0.md](MAINTENANCE_2_21_0.md)는 API 크레딧 바와 송신 계약 v2, Windows 2.21.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_20_0.md](MAINTENANCE_2_20_0.md)는 API 크레딧 선택 송신과 Windows 2.20.0 검사·배포 결과를 설명합니다.
@@ -441,7 +444,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)는 xAI 미해결 추적 수정과 Quit·Smoke·Deploy·Run을 이용한 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_1.md](MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_0.md](MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
-- [MAINTENANCE_2_15_0.md](MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
+- [MAINTENANCE_2_15_0.md](docs/archive/MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_2.md](docs/archive/MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_1.md](docs/archive/MAINTENANCE_2_14_1.md)에는 한도 박스 순서, 사이트 v21, Esc 검사 결과와 단일 EXE 번들 비교가 있습니다.
 - [MAINTENANCE_2_14_0.md](docs/archive/MAINTENANCE_2_14_0.md)에는 P4 한도 박스 분리, 사이트 v20과 송신 v3, 실행별 smoke 결과와 외부 배포 기록이 있습니다.
