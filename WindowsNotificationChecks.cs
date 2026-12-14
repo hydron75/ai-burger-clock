@@ -163,12 +163,9 @@ internal static class WindowsNotificationChecks
             await context.Initialization;
             // Services are disabled in this fixture. Model completed settings load,
             // as the existing holiday fixture does, without starting any monitors.
-            typeof(TrayApplicationContext).GetField("holidaySettingsReady",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(context, true);
+            context.MarkHolidaySettingsReadyForTest();
             _ = context.StatusWindow.Handle;
-            var timer = (System.Windows.Forms.Timer)typeof(TrayApplicationContext).GetField("timer",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(context)!;
-            timer.Stop();
+            context.StopTimerForTest();
             void Check(bool condition, string message)
             {
                 if (!condition) throw new InvalidOperationException("Notification timing: " + message);
@@ -179,9 +176,7 @@ internal static class WindowsNotificationChecks
             ProviderStatus[] States(OfficialStatus first) => Enum.GetValues<ProviderKind>()
                 .Select(provider => new ProviderStatus(provider, provider == ProviderKind.OpenAI ? first : OfficialStatus.Operational,
                     now, now, "Synthetic service state", Source: "synthetic")).ToArray();
-            var apply = typeof(TrayApplicationContext).GetMethod("UpdateProviderDisplay",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer), true]);
+            void Apply(ProviderStatus[] states) => context.UpdateProviderDisplay(ticker.Tick(schedule, states, TickReason.Timer), true);
             async Task CompleteOnWorker(WindowsNotificationRequest request)
             {
                 await Task.Run(() => context.CompleteNotification(request));
@@ -228,16 +223,14 @@ internal static class WindowsNotificationChecks
             Apply(States(OfficialStatus.Operational));
             Check(requests.Count == 5, "The next pending request submits at exactly 6.5 seconds after an early completion");
             Check(fallbackCalls == 0, "Normal status dispatch makes zero balloon calls");
-            var fallback = typeof(TrayApplicationContext).GetMethod("ShowFallbackNotification",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            fallback.Invoke(context, [first]);
+            context.ShowFallbackNotification(first);
             ProviderBalloonChecks.CompleteNativeBalloon(context.TrayIcon);
             Apply(States(OfficialStatus.Degraded));
             milliseconds = 54000;
             Apply(States(OfficialStatus.Degraded));
             Check(requests.Count == 5, "A late native fallback completion cannot release a newer toast's banner wait");
-            fallback.Invoke(context, [first]);
-            fallback.Invoke(context, [requests[^1]]);
+            context.ShowFallbackNotification(first);
+            context.ShowFallbackNotification(requests[^1]);
             ProviderBalloonChecks.CompleteNativeBalloon(context.TrayIcon);
             Apply(States(OfficialStatus.Degraded));
             Check(requests.Count == 5 && fallbackCalls == 3, "Overlapping fallback events without a submission ID are ignored instead of releasing the wrong request");

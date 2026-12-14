@@ -789,25 +789,36 @@ internal sealed class ApiCreditMonitor : IDisposable
     {
         Task? run;
         Task? cancel;
+        bool entered = false;
         lock (sync)
         {
             if (handlesDisposed) return;
+            activeHolders++;
+            entered = true;
             lifetimeCancellation ??= lifetime.CancelAsync();
             cancel = lifetimeCancellation;
             run = runner;
         }
-        try { await cancel.ConfigureAwait(false); }
-        catch { }
-        if (run is not null)
+        try
         {
-            try { await run.ConfigureAwait(false); }
+            try { await cancel.ConfigureAwait(false); }
             catch { }
+            if (run is not null)
+            {
+                try { await run.ConfigureAwait(false); }
+                catch { }
+            }
+        }
+        finally
+        {
+            if (entered) ExitHolder();
         }
     }
 
     public void Dispose()
     {
-        Task? cancel = null;
+        bool shouldCancel = false;
+        bool entered = false;
         bool shouldDisposeHandles = false;
         lock (sync)
         {
@@ -815,19 +826,28 @@ internal sealed class ApiCreditMonitor : IDisposable
             disposed = true;
             if (!handlesDisposed)
             {
-                lifetimeCancellation ??= lifetime.CancelAsync();
-                cancel = lifetimeCancellation;
-                if (activeHolders == 0)
+                if (lifetimeCancellation is null)
+                {
+                    activeHolders++;
+                    entered = true;
+                    shouldCancel = true;
+                }
+                else if (activeHolders == 0)
                 {
                     handlesDisposed = true;
                     shouldDisposeHandles = true;
                 }
             }
         }
-        if (cancel is not null)
+        if (shouldCancel)
         {
-            try { cancel.GetAwaiter().GetResult(); }
-            catch { }
+            try { lifetime.Cancel(); }
+            catch (ObjectDisposedException) { }
+            finally
+            {
+                if (entered) ExitHolder();
+            }
+            return;
         }
         if (shouldDisposeHandles) DisposeHandles();
     }
