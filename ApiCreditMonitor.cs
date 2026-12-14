@@ -28,11 +28,20 @@ internal interface IApiCreditStore
     Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken);
 }
 
+internal enum ApiCreditRefreshKind
+{
+    Manual,
+    Auto,
+    LoginInitial
+}
+
 internal sealed class ApiCreditMonitor : IDisposable
 {
     internal static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromSeconds(60);
     internal static readonly TimeSpan StaleThreshold = TimeSpan.FromHours(24);
-    internal const int DailyRefreshLimit = 20;
+    internal const int WindowsAutoRefreshMinute = 11;
+    internal const int MacAutoRefreshMinute = 32;
+    internal const int DailyRefreshLimit = 30;
     internal const string DailyCountReadErrorText = "조회 횟수 확인 실패 · 잠시 후 다시 시도";
     internal const string DailyCountCorruptErrorText = "저장된 API 크레딧 조회 횟수가 손상되어 오늘은 조회를 제한합니다.";
 
@@ -91,7 +100,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal readonly SemaphoreSlim Wake = new(0, 1);
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal long Generation;
-        internal bool ManualRequested;
+        internal ApiCreditRefreshKind? PendingKind;
         internal bool DailyCountLoaded;
         internal string? DailyCountDateKst;
         internal int DailyCountUsed;
@@ -104,6 +113,8 @@ internal sealed class ApiCreditMonitor : IDisposable
     private readonly IApiCreditStore? store;
     private readonly Func<DateTimeOffset> utcNow;
     private readonly TimeZoneInfo timeZone;
+    private readonly int? autoRefreshMinute;
+    private readonly Func<SemaphoreSlim, TimeSpan, CancellationToken, Task<bool>> waitForWake;
     private readonly object sync = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<ApiCreditProvider, ProviderRun> runs;
@@ -115,14 +126,16 @@ internal sealed class ApiCreditMonitor : IDisposable
     private bool handlesDisposed;
 
     public event Action? Changed;
+    internal event Action<ApiCreditProvider, ApiCreditRefreshKind>? ReadCompleted;
 
     public ApiCreditMonitor(
         IApiCreditPageReader? reader,
         UsageStore? store = null,
         ApiCreditSettings? initialSettings = null,
         Func<DateTimeOffset>? utcNow = null,
-        TimeZoneInfo? timeZone = null)
-        : this(reader, store is null ? null : new UsageStoreApiCreditAdapter(store), initialSettings, utcNow, timeZone)
+        TimeZoneInfo? timeZone = null,
+        int? autoRefreshMinute = null)
+        : this(reader, store is null ? null : new UsageStoreApiCreditAdapter(store), initialSettings, utcNow, timeZone, autoRefreshMinute)
     { }
 
     internal ApiCreditMonitor(
@@ -130,12 +143,18 @@ internal sealed class ApiCreditMonitor : IDisposable
         IApiCreditStore? creditStore,
         ApiCreditSettings? initialSettings = null,
         Func<DateTimeOffset>? utcNow = null,
-        TimeZoneInfo? timeZone = null)
+        TimeZoneInfo? timeZone = null,
+        int? autoRefreshMinute = null,
+        Func<SemaphoreSlim, TimeSpan, CancellationToken, Task<bool>>? waitForWake = null)
     {
+        if (autoRefreshMinute is < 0 or > 59)
+            throw new ArgumentOutOfRangeException(nameof(autoRefreshMinute));
         this.reader = reader;
         store = creditStore;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         this.timeZone = timeZone ?? TimeZoneInfo.Local;
+        this.autoRefreshMinute = autoRefreshMinute;
+        this.waitForWake = waitForWake ?? ((wake, delay, token) => wake.WaitAsync(delay, token));
 
         string? initialGoogleId = initialSettings?.GoogleBillingAccountId;
         googleBillingAccountId = ApiCreditPages.IsValidGoogleBillingAccountId(initialGoogleId)
@@ -148,6 +167,17 @@ internal sealed class ApiCreditMonitor : IDisposable
 
     internal static string KstDateKey(DateTimeOffset utc) =>
         AgentSchedule.ToKst(utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    internal static DateTimeOffset NextScheduledRefreshUtc(DateTimeOffset nowUtc, int minuteOfHour)
+    {
+        if (minuteOfHour is < 0 or > 59)
+            throw new ArgumentOutOfRangeException(nameof(minuteOfHour));
+        DateTimeOffset kst = AgentSchedule.ToKst(nowUtc.ToUniversalTime());
+        DateTimeOffset candidate = new(kst.Year, kst.Month, kst.Day, kst.Hour, minuteOfHour, 0, kst.Offset);
+        if (candidate <= kst)
+            candidate = candidate.AddHours(1);
+        return candidate.ToUniversalTime();
+    }
 
     internal static ApiCreditRefreshAvailability EvaluateRefreshAvailability(ApiCreditState state, DateTimeOffset nowUtc)
     {
@@ -271,7 +301,7 @@ internal sealed class ApiCreditMonitor : IDisposable
             var availability = EvaluateRefreshAvailability(effectiveState, now);
             if (!availability.CanRefresh) return availability.Reason;
 
-            entry.ManualRequested = true;
+            entry.PendingKind = ApiCreditRefreshKind.Manual;
             SignalLocked(entry);
             return ApiCreditRefreshBlockReason.None;
         }
@@ -306,7 +336,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 CooldownUntilUtc: entry.CooldownUntilUtc,
                 DailyCountDateKst: entry.DailyCountDateKst,
                 DailyCountUsed: entry.DailyCountUsed);
-            entry.ManualRequested = triggerInitialRead;
+            entry.PendingKind = triggerInitialRead ? ApiCreditRefreshKind.LoginInitial : null;
             entry.ReadCancellation ??= entry.ActiveRead?.CancelAsync();
             SignalLocked(entry);
         }
@@ -331,7 +361,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 CooldownUntilUtc: entry.CooldownUntilUtc,
                 DailyCountDateKst: entry.DailyCountDateKst,
                 DailyCountUsed: entry.DailyCountUsed);
-            entry.ManualRequested = false;
+            entry.PendingKind = null;
             entry.ReadCancellation ??= entry.ActiveRead?.CancelAsync();
             SignalLocked(entry);
         }
@@ -525,10 +555,38 @@ internal sealed class ApiCreditMonitor : IDisposable
             {
                 await RefreshProviderIfRequestedAsync(entry.Provider, lifetime.Token).ConfigureAwait(false);
                 bool hasPending;
-                lock (sync) hasPending = entry.State.Mode == ApiCreditSourceMode.Active && entry.ManualRequested;
+                bool canAutoSchedule;
+                lock (sync)
+                {
+                    hasPending = entry.State.Mode == ApiCreditSourceMode.Active && entry.PendingKind is not null;
+                    canAutoSchedule = autoRefreshMinute.HasValue &&
+                        entry.State.Mode == ApiCreditSourceMode.Active &&
+                        entry.State.Failure?.Kind != ApiCreditFailureKind.LoginRequired;
+                }
                 if (hasPending) continue;
-                // Manual-only: sleep indefinitely until an explicit RequestProviderRefresh or lifecycle change.
-                await entry.Wake.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                if (!canAutoSchedule)
+                {
+                    await entry.Wake.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                DateTimeOffset now = utcNow().ToUniversalTime();
+                DateTimeOffset nextUtc = NextScheduledRefreshUtc(now, autoRefreshMinute!.Value);
+                TimeSpan delay = nextUtc - now;
+                if (delay < TimeSpan.FromMilliseconds(1)) delay = TimeSpan.FromMilliseconds(1);
+                bool signaled = await waitForWake(entry.Wake, delay, lifetime.Token).ConfigureAwait(false);
+                if (!signaled)
+                {
+                    lock (sync)
+                    {
+                        if (entry.State.Mode == ApiCreditSourceMode.Active &&
+                            entry.State.Failure?.Kind != ApiCreditFailureKind.LoginRequired &&
+                            entry.PendingKind is null)
+                        {
+                            entry.PendingKind = ApiCreditRefreshKind.Auto;
+                        }
+                    }
+                }
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -543,13 +601,15 @@ internal sealed class ApiCreditMonitor : IDisposable
         try
         {
             lock (sync)
-                if (entry.State.Mode != ApiCreditSourceMode.Active || !entry.ManualRequested) return;
+                if (entry.State.Mode != ApiCreditSourceMode.Active || entry.PendingKind is null) return;
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
             if (!await entry.Gate.WaitAsync(0, linked.Token).ConfigureAwait(false)) return;
             gateAcquired = true;
 
             bool started = false;
+            bool readCompleted = false;
+            ApiCreditRefreshKind kind = ApiCreditRefreshKind.Manual;
             long generation = 0;
             string? url = null;
             string? googleId = null;
@@ -560,15 +620,15 @@ internal sealed class ApiCreditMonitor : IDisposable
                 var loadStatus = await EnsureDailyCountLoadedAsync(entry, linked.Token).ConfigureAwait(false);
                 if (loadStatus != DailyCountLoadStatus.Loaded)
                 {
-                    // Clear ManualRequested so RunAsync sleeps until the next explicit manual request
+                    // Clear PendingKind so RunAsync sleeps until the next explicit or scheduled request
                     // instead of spinning, and skip cooldown/counter increment.
-                    lock (sync) entry.ManualRequested = false;
+                    lock (sync) entry.PendingKind = null;
                     return;
                 }
 
                 lock (sync)
                 {
-                    if (disposed || entry.State.Mode != ApiCreditSourceMode.Active || !entry.ManualRequested)
+                    if (disposed || entry.State.Mode != ApiCreditSourceMode.Active || entry.PendingKind is null)
                         return;
 
                     var startNow = utcNow().ToUniversalTime();
@@ -584,7 +644,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     };
                     if (!EvaluateRefreshAvailability(effectiveState, startNow).CanRefresh)
                     {
-                        entry.ManualRequested = false;
+                        entry.PendingKind = null;
                         return;
                     }
 
@@ -592,7 +652,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     {
                         if (!ApiCreditPages.IsValidGoogleBillingAccountId(googleBillingAccountId))
                         {
-                            entry.ManualRequested = false;
+                            entry.PendingKind = null;
                             return;
                         }
                         googleId = googleBillingAccountId;
@@ -612,8 +672,9 @@ internal sealed class ApiCreditMonitor : IDisposable
                     countToPersist = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, todayKst, usedToday);
 
                     generation = entry.Generation;
+                    kind = entry.PendingKind.Value;
                     entry.ActiveRead = linked;
-                    entry.ManualRequested = false;
+                    entry.PendingKind = null;
                     entry.State = entry.State with
                     {
                         IsRefreshing = true,
@@ -691,6 +752,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                         if (loginRequired && store is not null)
                             storeTask = DeleteCacheOnLoginRequiredAsync(provider);
                     }
+                    readCompleted = true;
                 }
 
                 if (storeTask is not null)
@@ -732,6 +794,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     gateAcquired = false;
                 }
                 if (started) RaiseChanged();
+                if (readCompleted) RaiseReadCompleted(provider, kind);
             }
         }
         catch (OperationCanceledException) { }
@@ -781,6 +844,17 @@ internal sealed class ApiCreditMonitor : IDisposable
         foreach (Action handler in handlers.GetInvocationList())
         {
             try { handler(); }
+            catch { }
+        }
+    }
+
+    private void RaiseReadCompleted(ApiCreditProvider provider, ApiCreditRefreshKind kind)
+    {
+        var handlers = ReadCompleted;
+        if (handlers is null) return;
+        foreach (Action<ApiCreditProvider, ApiCreditRefreshKind> handler in handlers.GetInvocationList())
+        {
+            try { handler(provider, kind); }
             catch { }
         }
     }

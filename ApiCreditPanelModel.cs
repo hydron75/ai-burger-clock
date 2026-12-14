@@ -579,7 +579,7 @@ internal static class ApiCreditPanelModel
 
         lines.Add("");
         lines.Add("조회 방식");
-        lines.Add($"수동 조회 전용 · 자동 조회 없음 · 쿨다운 {(int)ApiCreditMonitor.ManualRefreshCooldown.TotalSeconds}초 · 하루 최대 {ApiCreditMonitor.DailyRefreshLimit}회(KST 자정 초기화)");
+        lines.Add($"매시간 자동 조회 · 수동 조회 쿨다운 {(int)ApiCreditMonitor.ManualRefreshCooldown.TotalSeconds}초 · 하루 최대 {ApiCreditMonitor.DailyRefreshLimit}회(KST 자정 초기화)");
         lines.Add("공식 웹 결제 페이지를 읽기 전용으로 확인합니다. 세션이 만료되면 저장된 캐시를 삭제하고 재로그인을 안내합니다.");
         return string.Join('\n', lines);
     }

@@ -55,7 +55,8 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         monitor = new(this, store, new ApiCreditSettings(
             Claude: sessions[ApiCreditProvider.Claude].Settings,
             OpenAI: sessions[ApiCreditProvider.OpenAI].Settings,
-            GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId));
+            GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId),
+            autoRefreshMinute: ApiCreditMonitor.WindowsAutoRefreshMinute);
         Export = new(monitor);
         monitor.Changed += changed;
     }

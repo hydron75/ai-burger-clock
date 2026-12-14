@@ -633,6 +633,89 @@ internal static class ApiCreditMonitorTests
                 "next KST day lookup succeeds and heals persisted counter to 1");
         }
 
+        // 11. Hourly clock-aligned auto-refresh scheduling (Windows :11, Mac :32), ReadCompleted kind, and LoginRequired pause
+        Check(ApiCreditMonitor.WindowsAutoRefreshMinute == 11 && ApiCreditMonitor.MacAutoRefreshMinute == 32 &&
+              ApiCreditMonitor.DailyRefreshLimit == 30,
+            "shared auto-refresh minute constants and daily limit");
+
+        // 2035-04-27 13:05:00Z = 22:05:00 KST -> Windows :11 is +6m, Mac :32 is +27m
+        var tBefore = new DateTimeOffset(2035, 4, 27, 13, 5, 0, TimeSpan.Zero);
+        Check(ApiCreditMonitor.NextScheduledRefreshUtc(tBefore, ApiCreditMonitor.WindowsAutoRefreshMinute) ==
+              new DateTimeOffset(2035, 4, 27, 13, 11, 0, TimeSpan.Zero),
+            "NextScheduledRefreshUtc schedules Windows :11 in current hour");
+        Check(ApiCreditMonitor.NextScheduledRefreshUtc(tBefore, ApiCreditMonitor.MacAutoRefreshMinute) ==
+              new DateTimeOffset(2035, 4, 27, 13, 32, 0, TimeSpan.Zero),
+            "NextScheduledRefreshUtc schedules Mac :32 in current hour");
+
+        // Exact minute boundary advances to next hour (never double-fires)
+        var tExact = new DateTimeOffset(2035, 4, 27, 13, 11, 0, TimeSpan.Zero);
+        Check(ApiCreditMonitor.NextScheduledRefreshUtc(tExact, ApiCreditMonitor.WindowsAutoRefreshMinute) ==
+              new DateTimeOffset(2035, 4, 27, 14, 11, 0, TimeSpan.Zero),
+            "NextScheduledRefreshUtc at exact :11 advances to next hour");
+
+        // Midnight rollover (23:40 KST = 14:40Z -> 00:32 KST next day = 15:32Z)
+        var tLate = new DateTimeOffset(2035, 4, 27, 14, 40, 0, TimeSpan.Zero);
+        Check(ApiCreditMonitor.NextScheduledRefreshUtc(tLate, ApiCreditMonitor.MacAutoRefreshMinute) ==
+              new DateTimeOffset(2035, 4, 27, 15, 32, 0, TimeSpan.Zero),
+            "NextScheduledRefreshUtc rolls across KST midnight");
+
+        now = new DateTimeOffset(2035, 4, 27, 13, 5, 0, TimeSpan.Zero); // 22:05 KST
+        var recordedDelays = new List<TimeSpan>();
+        var recordedKinds = new List<(ApiCreditProvider Provider, ApiCreditRefreshKind Kind)>();
+        var firstAutoDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loginAutoDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int wakeStep = 0;
+        ApiCreditPageLoad autoLoad = new(ApiCreditPages.ClaudeUrl, ClaudeOkText);
+        var autoReader = new FakePageReader((_, _, _) => Task.FromResult(autoLoad));
+
+        using (var autoMon = new ApiCreditMonitor(
+                   autoReader, creditStore: null,
+                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+                   utcNow: Clock, timeZone: Kst,
+                   autoRefreshMinute: ApiCreditMonitor.MacAutoRefreshMinute,
+                   waitForWake: async (wake, delay, ct) =>
+                   {
+                       int step = Interlocked.Increment(ref wakeStep);
+                       lock (recordedDelays) recordedDelays.Add(delay);
+                       if (step == 1)
+                       {
+                           now = now.Add(delay); // 22:32 KST
+                           return false; // timer fired -> auto refresh #1 (success)
+                       }
+                       if (step == 2)
+                       {
+                           autoLoad = new(ApiCreditPages.ClaudeUrl, "Just a moment...\nVerify you are human");
+                           now = now.Add(delay); // 23:32 KST
+                           return false; // timer fired -> auto refresh #2 (LoginRequired)
+                       }
+                       return await wake.WaitAsync(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                   }))
+        {
+            autoMon.ReadCompleted += (provider, kind) =>
+            {
+                lock (recordedKinds) recordedKinds.Add((provider, kind));
+                if (autoReader.Calls == 1) firstAutoDone.TrySetResult();
+                else if (autoReader.Calls == 2) loginAutoDone.TrySetResult();
+            };
+            autoMon.Start();
+            await firstAutoDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await loginAutoDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(50);
+
+            var finalAuto = autoMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
+            Check(autoReader.Calls == 2 &&
+                  recordedDelays.Count == 2 &&
+                  recordedDelays[0] == TimeSpan.FromMinutes(27) &&
+                  recordedDelays[1] == TimeSpan.FromHours(1) &&
+                  recordedKinds.SequenceEqual([
+                      (ApiCreditProvider.Claude, ApiCreditRefreshKind.Auto),
+                      (ApiCreditProvider.Claude, ApiCreditRefreshKind.Auto)
+                  ]) &&
+                  finalAuto.Failure?.Kind == ApiCreditFailureKind.LoginRequired,
+                "auto-refresh fires at :32 then +1h, emits Auto ReadCompleted, and pauses on LoginRequired");
+            await autoMon.StopAsync();
+        }
+
         return count;
     }
 
