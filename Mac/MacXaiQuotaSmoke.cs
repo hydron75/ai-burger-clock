@@ -9,7 +9,7 @@ namespace AiBurgerClock;
 internal static class MacXaiQuotaSmoke
 {
     // Same limit as MacStatusPanel.MaximumQuotaHeight.
-    private const double MaximumQuotaAreaHeight = 340;
+    private const double MaximumQuotaAreaHeight = MacStatusPanel.MaximumQuotaHeight;
     private const string RowId = AccountQuotaParsers.GrokWeeklyWindowId;
 
     private static void Check(bool condition, string message)

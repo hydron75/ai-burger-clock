@@ -9,16 +9,15 @@ namespace AiBurgerClock;
 // lays them out with AppKit and maps tones to system colors.
 internal sealed partial class MacStatusPanel : IDisposable
 {
-    internal const int PanelWidth = 380;
     private const int Inset = 14;
-    private const int ContentWidth = PanelWidth - Inset * 2;
+    private const int ColumnGap = 12;
+    private const int ContentWidth = 352;
+    internal const int PanelWidth = Inset * 2 + ContentWidth * 2 + ColumnGap;
     private const int CardPadding = 8;
-    // Quota area grows with its boxes up to this height. 340pt was sized for three boxes with usage bars (ChatGPT, Claude,
-    // Gemini: about 326pt). There are five boxes now (ChatGPT, Claude, Gemini, Antigravity, xAI); the limit stays and the
-    // quota area scrolls instead of growing the popover whenever the boxes exceed it.
-    private const int MaximumQuotaHeight = 340;
+    // Two-column layout gives the left column room to show all five quota boxes (~474pt) without scrolling.
+    internal const int MaximumQuotaHeight = 600;
     // On a short screen the quota area gives up height first, down to about one box. Below that the whole panel
-    // scrolls (four provider cards plus a box do not fit a 1024x640 screen), with the quota area at its full height.
+    // scrolls so every card, box and control stays reachable.
     private const int MinimumQuotaHeight = 90;
     // Room kept for the popover arrow and the gap below the menu bar.
     private const int ScreenMargin = 24;
@@ -31,7 +30,10 @@ internal sealed partial class MacStatusPanel : IDisposable
     private readonly NSView content;
     private readonly NSScrollView pageScroll;
     private readonly NSView page;
-    private readonly NSStackView root;
+    private readonly NSView root;
+    private readonly NSStackView leftColumn;
+    private readonly NSStackView rightColumn;
+    private readonly NSLayoutConstraint rootHeight;
     private readonly NSLayoutConstraint quotaHeight;
     private readonly NSTextField title;
     private readonly NSTextField quotaTitle;
@@ -73,33 +75,38 @@ internal sealed partial class MacStatusPanel : IDisposable
     {
         this.smoke = smoke;
         aiStudioLink = new(AiStudioLinkLabel, ProviderStatusPages.AiStudio.AbsoluteUri, openAiStudio);
-        root = Stack(vertical: true, spacing: 3);
-        root.EdgeInsets = new NSEdgeInsets(12, Inset, 12, Inset);
+        root = new FlippedView { TranslatesAutoresizingMaskIntoConstraints = false };
         root.WidthAnchor.ConstraintEqualTo(PanelWidth).Active = true;
+        rootHeight = root.HeightAnchor.ConstraintEqualTo(0);
+        rootHeight.Active = true;
 
-        // Alignment rule: section titles sit on the outer edge; items sit in boxes whose text starts
-        // CardPadding further in. Provider cards and quota boxes share the same box and padding.
-        title = Add(Line(StatusPanelModel.Title, 11, bold: true));
+        leftColumn = Stack(vertical: true, spacing: 3);
+        leftColumn.WidthAnchor.ConstraintEqualTo(ContentWidth).Active = true;
+        rightColumn = Stack(vertical: true, spacing: 3);
+        rightColumn.WidthAnchor.ConstraintEqualTo(ContentWidth).Active = true;
+        root.AddSubview(leftColumn);
+        root.AddSubview(rightColumn);
+        NSLayoutConstraint.ActivateConstraints([
+            leftColumn.TopAnchor.ConstraintEqualTo(root.TopAnchor, 12),
+            leftColumn.LeadingAnchor.ConstraintEqualTo(root.LeadingAnchor, Inset),
+            rightColumn.TopAnchor.ConstraintEqualTo(root.TopAnchor, 12),
+            rightColumn.LeadingAnchor.ConstraintEqualTo(leftColumn.TrailingAnchor, ColumnGap),
+            rightColumn.TrailingAnchor.ConstraintEqualTo(root.TrailingAnchor, -Inset)]);
+
+        // Left column: schedule header + personal account quotas (all five boxes visible without scrolling).
+        // Alignment rule: section titles sit on the column outer edge; items sit in boxes whose text starts
+        // CardPadding further in. Provider cards and quota boxes share the same box width and padding.
+        title = Add(leftColumn, Line(StatusPanelModel.Title, 11, bold: true));
         title.TextColor = NSColor.SecondaryLabel;
-        state = Add(Line("", 22, bold: true));
-        countdown = Add(Line("", 15));
-        next = Add(Line("", 12));
-        timeZone = Add(Line("", 11));
+        state = Add(leftColumn, Line("", 22, bold: true));
+        countdown = Add(leftColumn, Line("", 15));
+        next = Add(leftColumn, Line("", 12));
+        timeZone = Add(leftColumn, Line("", 11));
         timeZone.TextColor = NSColor.SecondaryLabel;
-        root.SetCustomSpacing(10, timeZone);
+        leftColumn.SetCustomSpacing(10, timeZone);
 
-        foreach (ProviderKind provider in Enum.GetValues<ProviderKind>())
-        {
-            var card = CreateCard(provider, openPage, record);
-            cards.Add(provider, card);
-            root.AddArrangedSubview(card.View);
-            root.SetCustomSpacing(6, card.View);
-        }
-        // The last provider card (xAI) ends the card group; the quota title follows with the wider gap.
-        root.SetCustomSpacing(10, cards[Enum.GetValues<ProviderKind>()[^1]].View);
-
-        quotaTitle = Add(Line(QuotaPanelModel.AccessibleName, 13, bold: true));
-        root.SetCustomSpacing(6, quotaTitle);
+        quotaTitle = Add(leftColumn, Line(QuotaPanelModel.AccessibleName, 13, bold: true));
+        leftColumn.SetCustomSpacing(6, quotaTitle);
         quotaStack = Stack(vertical: true, spacing: 6);
         var document = new FlippedView { TranslatesAutoresizingMaskIntoConstraints = false };
         document.AddSubview(quotaStack);
@@ -116,26 +123,35 @@ internal sealed partial class MacStatusPanel : IDisposable
         quotaScroll.WidthAnchor.ConstraintEqualTo(ContentWidth).Active = true;
         quotaHeight = quotaScroll.HeightAnchor.ConstraintEqualTo(0);
         quotaHeight.Active = true;
-        root.AddArrangedSubview(quotaScroll);
-        root.SetCustomSpacing(8, quotaScroll);
+        leftColumn.AddArrangedSubview(quotaScroll);
 
-        checkedCaption = Add(Line(StatusPanelModel.WaitingCaption, 11, lines: 2));
-        root.SetCustomSpacing(8, checkedCaption);
+        // Right column: four official status cards + status check times + API credits (when on) + controls.
+        foreach (ProviderKind provider in Enum.GetValues<ProviderKind>())
+        {
+            var card = CreateCard(provider, openPage, record);
+            cards.Add(provider, card);
+            rightColumn.AddArrangedSubview(card.View);
+            rightColumn.SetCustomSpacing(6, card.View);
+        }
+        rightColumn.SetCustomSpacing(10, cards[Enum.GetValues<ProviderKind>()[^1]].View);
+
+        checkedCaption = Add(rightColumn, Line(StatusPanelModel.WaitingCaption, 11, lines: 2));
+        rightColumn.SetCustomSpacing(8, checkedCaption);
         refresh = PushButton("Refresh", requestRefresh);
         var buttons = Stack(vertical: false, spacing: 8);
         buttons.AddArrangedSubview(refresh);
         buttons.AddArrangedSubview(PushButton("Statistics", showStatistics));
-        root.AddArrangedSubview(buttons);
-        root.SetCustomSpacing(6, buttons);
-        feedback = Add(Line(DefaultFeedback, 11, lines: 2));
+        rightColumn.AddArrangedSubview(buttons);
+        rightColumn.SetCustomSpacing(6, buttons);
+        feedback = Add(rightColumn, Line(DefaultFeedback, 11, lines: 2));
         feedback.TextColor = NSColor.SecondaryLabel;
         feedback.ToolTip = DefaultFeedback;
-        root.SetCustomSpacing(6, feedback);
+        rightColumn.SetCustomSpacing(6, feedback);
 
-        holiday = Add(Checkbox(StatusPanelModel.HolidayOption, () => changeHoliday(holiday!.State == NSCellStateValue.On)));
+        holiday = Add(rightColumn, Checkbox(StatusPanelModel.HolidayOption, () => changeHoliday(holiday!.State == NSCellStateValue.On)));
         holiday.ToolTip = StatusPanelModel.HolidayOptionDetail;
         holiday.Enabled = false;
-        autoStart = Add(Checkbox("로그인 시 자동 실행", () => changeAutoStart(autoStart!.State == NSCellStateValue.On)));
+        autoStart = Add(rightColumn, Checkbox("로그인 시 자동 실행", () => changeAutoStart(autoStart!.State == NSCellStateValue.On)));
         autoStart.Enabled = !smoke;
 
         // Opaque background under the stack: the default popover material is translucent.
@@ -205,13 +221,17 @@ internal sealed partial class MacStatusPanel : IDisposable
         nfloat quota = (nfloat)Math.Min(MaximumQuotaHeight, Math.Ceiling(quotaStack.FittingSize.Height));
         quotaHeight.Constant = quota;
         content.LayoutSubtreeIfNeeded();
-        nfloat height = (nfloat)Math.Ceiling(root.FittingSize.Height);
-        if (height > availableHeight && quota - (height - availableHeight) >= MinimumQuotaHeight)
+        nfloat leftHeight = (nfloat)Math.Ceiling(leftColumn.FittingSize.Height) + 24;
+        if (leftHeight > availableHeight && quota - (leftHeight - availableHeight) >= MinimumQuotaHeight)
         {
-            quotaHeight.Constant = quota - (height - availableHeight);
+            quotaHeight.Constant = quota - (leftHeight - availableHeight);
             content.LayoutSubtreeIfNeeded();
-            height = (nfloat)Math.Ceiling(root.FittingSize.Height);
+            leftHeight = (nfloat)Math.Ceiling(leftColumn.FittingSize.Height) + 24;
         }
+        nfloat rightHeight = (nfloat)Math.Ceiling(rightColumn.FittingSize.Height) + 24;
+        nfloat height = (nfloat)Math.Max(leftHeight, rightHeight);
+        rootHeight.Constant = height;
+        content.LayoutSubtreeIfNeeded();
         nfloat visible = (nfloat)Math.Min(height, availableHeight);
         popover.ContentSize = new CGSize(PanelWidth, visible);
         // Smoke with the popover not shown (screen checks skipped): give the content the size the popover would,
@@ -425,7 +445,7 @@ internal sealed partial class MacStatusPanel : IDisposable
             creditLayoutKey = key;
             if (creditSection is not null)
             {
-                root.RemoveView(creditSection);
+                rightColumn.RemoveView(creditSection);
                 creditSection.RemoveFromSuperview();
                 creditSection = null;
                 credits.Clear();
@@ -476,8 +496,8 @@ internal sealed partial class MacStatusPanel : IDisposable
                     creditSection.AddArrangedSubview(box);
                     credits.Add(new(row.Provider, box, heading, value, barViews, overflow));
                 }
-                root.InsertArrangedSubview(creditSection, Array.IndexOf(root.ArrangedSubviews, checkedCaption) + 1);
-                root.SetCustomSpacing(8, creditSection);
+                rightColumn.InsertArrangedSubview(creditSection, Array.IndexOf(rightColumn.ArrangedSubviews, checkedCaption) + 1);
+                rightColumn.SetCustomSpacing(8, creditSection);
                 refit = true;
             }
         }
@@ -510,7 +530,9 @@ internal sealed partial class MacStatusPanel : IDisposable
 
     // Smoke: the section stays below the check times, so that they are not read as the credit's.
     internal bool CreditBelowCheckTimes => creditSection is not null &&
-        Array.IndexOf(root.ArrangedSubviews, creditSection) > Array.IndexOf(root.ArrangedSubviews, checkedCaption);
+        Array.IndexOf(rightColumn.ArrangedSubviews, creditSection) > Array.IndexOf(rightColumn.ArrangedSubviews, checkedCaption);
+
+    internal nfloat CreditSectionHeight => creditSection is null ? 0 : (nfloat)Math.Ceiling(creditSection.FittingSize.Height);
 
     // Smoke: the credit boxes as drawn.
     internal IReadOnlyList<(NSView Box, string Heading, string Value, string Detail, bool Interactive)> CreditBoxes =>
@@ -641,9 +663,9 @@ internal sealed partial class MacStatusPanel : IDisposable
         return (view, stack);
     }
 
-    private T Add<T>(T view) where T : NSView
+    private static T Add<T>(NSStackView column, T view) where T : NSView
     {
-        root.AddArrangedSubview(view);
+        column.AddArrangedSubview(view);
         return view;
     }
 

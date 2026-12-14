@@ -382,8 +382,9 @@ internal sealed partial class MacApplication
             var smallScroll = panel.ScrollAudit();
             if (small.Height > 640 - MenuBarAndMargin)
                 throw new InvalidOperationException($"Popover {small.Height}pt is cut off on a 1024x640 screen.");
-            if (smallScroll.Unreachable is not null || !smallScroll.Scrolls || smallScroll.Visible > small.Height + 0.5 ||
-                smallScroll.Document <= smallScroll.Visible || !QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable))
+            if (smallScroll.Unreachable is not null || smallScroll.Visible > small.Height + 0.5 ||
+                smallQuota <= 0 || smallQuota > panel.QuotaRowsHeight + 0.5 ||
+                !QuotaProviders.Boxes.All(panel.QuotaBoxLinesReachable))
                 throw new InvalidOperationException($"On a 1024x640 screen {smallScroll.Unreachable ?? "the panel or a quota box line"} cannot be scrolled into view.");
             panel.FitFor(layout.UsableHeight);
             if (panel.ScrollAudit().Unreachable is { } unreachable)
