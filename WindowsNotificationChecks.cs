@@ -181,7 +181,7 @@ internal static class WindowsNotificationChecks
                     now, now, "Synthetic service state", Source: "synthetic")).ToArray();
             var apply = typeof(TrayApplicationContext).GetMethod("UpdateProviderDisplay",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer)]);
+            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer), true]);
             async Task CompleteOnWorker(WindowsNotificationRequest request)
             {
                 await Task.Run(() => context.CompleteNotification(request));
