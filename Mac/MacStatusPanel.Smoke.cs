@@ -141,14 +141,13 @@ internal sealed partial class MacStatusPanel
                 throw new InvalidOperationException($"{section.Provider} quota box must not be clickable.");
         }
 
-        // Alignment rule: titles on the outer edge, every boxed line one CardPadding further in.
+        // Alignment rule: titles on the column outer edge, every boxed line one CardPadding further in.
         nfloat X(NSView view) => view.ConvertPointToView(CGPoint.Empty, content).X;
         nfloat titleX = X(title);
         if (Math.Abs(X(quotaTitle) - titleX) > 0.5)
             throw new InvalidOperationException($"Quota title x {X(quotaTitle)} differs from the panel title x {titleX}.");
-        NSView[] boxed = cards.Values.SelectMany(card => new NSView[] { card.Heading, card.Official, card.Reason })
-            .Concat(quotas.Values.SelectMany(q => new NSView?[] { q.Heading, q.Scope, q.Metadata }.OfType<NSView>()).Where(view => !view.Hidden))
-            .ToArray();
+        NSView[] quotaBoxed = quotas.Values.SelectMany(q => new NSView?[] { q.Heading, q.Scope, q.Metadata }.OfType<NSView>()).Where(view => !view.Hidden).ToArray();
+        NSView[] cardBoxed = cards.Values.SelectMany(card => new NSView[] { card.Heading, card.Official, card.Reason }).ToArray();
         // A label's frame sits a couple of points left of where its text starts (its alignment rect), so
         // a bar must start at its row's alignment-rect x, i.e. exactly where that row's text starts, and
         // span the text width. A quota row view starts exactly where its name text starts, so its frame x
@@ -168,12 +167,18 @@ internal sealed partial class MacStatusPanel
                         $"A usage bar does not line up with its row text (bar x {bar.Frame.X}, text x {textStart}, width {bar.Frame.Width}).");
             }
         }
-        nfloat boxX = X(cards[ProviderKind.OpenAI].Heading);
-        if (boxed.Any(view => Math.Abs(X(view) - boxX) > 0.5) || Math.Abs(boxX - titleX - CardPadding) > 0.5)
-            throw new InvalidOperationException("Card and quota box text do not start at the same x: " +
-                string.Join(", ", boxed.Select(X).Distinct().Select(x => x.ToString("0.#"))));
-        if (Math.Abs(X(cards[ProviderKind.OpenAI].View) - X(quotas.Values.First().Box)) > 0.5)
-            throw new InvalidOperationException("Provider cards and quota boxes are not aligned.");
+        nfloat quotaBoxX = X(quotas.Values.First().Heading);
+        nfloat cardBoxX = X(cards[ProviderKind.OpenAI].Heading);
+        nfloat leftColX = X(quotas.Values.First().Box);
+        nfloat rightColX = X(cards[ProviderKind.OpenAI].View);
+        if (quotaBoxed.Any(view => Math.Abs(X(view) - quotaBoxX) > 0.5) || Math.Abs(quotaBoxX - titleX - CardPadding) > 0.5)
+            throw new InvalidOperationException("Quota box text does not align with the left column: " +
+                string.Join(", ", quotaBoxed.Select(X).Distinct().Select(x => x.ToString("0.#"))));
+        if (cardBoxed.Any(view => Math.Abs(X(view) - cardBoxX) > 0.5) || Math.Abs(cardBoxX - (quotaBoxX + ContentWidth + ColumnGap)) > 0.5)
+            throw new InvalidOperationException("Provider card text does not align with the right column: " +
+                string.Join(", ", cardBoxed.Select(X).Distinct().Select(x => x.ToString("0.#"))));
+        if (Math.Abs(leftColX - Inset) > 0.5 || Math.Abs(rightColX - (leftColX + ContentWidth + ColumnGap)) > 0.5)
+            throw new InvalidOperationException("Two-column boxes are not aligned to their column edges.");
 
         // With room, the quota area fits its boxes exactly: no scrolling and no gap below them.
         CGSize size = popover.ContentSize;
@@ -183,18 +188,27 @@ internal sealed partial class MacStatusPanel
             throw new InvalidOperationException($"Quota area {quotaScroll.Frame.Height}pt does not fit its {rowsHeight}pt of boxes.");
         if (size.Width != PanelWidth || size.Height > availableHeight)
             throw new InvalidOperationException($"Popover {size.Width}x{size.Height} does not fit {PanelWidth}x{availableHeight}.");
-        NSView[] rows = root.ArrangedSubviews;
-        for (int i = 0; i < rows.Length; i++)
+        static void VerifyStack(NSStackView stack, string name)
         {
-            CGRect frame = rows[i].Frame;
-            if (frame.Width <= 0 || frame.Height <= 0 || frame.X < 0 || frame.Y < 0 ||
-                frame.Right > root.Bounds.Width + 0.5 || frame.Bottom > root.Bounds.Height + 0.5)
-                throw new InvalidOperationException("A popover row is outside the visible content.");
-            for (int j = i + 1; j < rows.Length; j++)
-                if (frame.IntersectsWith(rows[j].Frame))
-                    throw new InvalidOperationException("Popover rows overlap.");
+            NSView[] items = stack.ArrangedSubviews;
+            for (int i = 0; i < items.Length; i++)
+            {
+                CGRect frame = items[i].GetAlignmentRectForFrame(items[i].Frame);
+                if (frame.Width <= 0 || frame.Height <= 0 || frame.X < -0.5 || frame.Y < -0.5 ||
+                    frame.Right > stack.Bounds.Width + 0.5 || frame.Bottom > stack.Bounds.Height + 0.5)
+                    throw new InvalidOperationException($"A popover {name} item is outside the visible content.");
+                for (int j = i + 1; j < items.Length; j++)
+                    if (frame.IntersectsWith(items[j].GetAlignmentRectForFrame(items[j].Frame)))
+                        throw new InvalidOperationException($"Popover {name} items overlap.");
+            }
         }
-        return new(size, titleX, boxX, availableHeight, ContentWidth - CardPadding * 2);
+        if (leftColumn.Frame.IntersectsWith(rightColumn.Frame) ||
+            leftColumn.Frame.Right > root.Bounds.Width + 0.5 || rightColumn.Frame.Right > root.Bounds.Width + 0.5 ||
+            leftColumn.Frame.Bottom > root.Bounds.Height + 0.5 || rightColumn.Frame.Bottom > root.Bounds.Height + 0.5)
+            throw new InvalidOperationException("Two-column stacks overlap or exceed the popover content.");
+        VerifyStack(leftColumn, "left-column");
+        VerifyStack(rightColumn, "right-column");
+        return new(size, titleX, quotaBoxX, availableHeight, ContentWidth - CardPadding * 2);
     }
 
     // Smoke: the size the four provider cards share (xAI is the last one), for the smoke summary.

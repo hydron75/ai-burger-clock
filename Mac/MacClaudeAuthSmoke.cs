@@ -98,7 +98,7 @@ internal static class MacClaudeAuthSmoke
             Check(Math.Abs((double)tip.Size.Width - MacDetailTip.Width) < 0.5 && tip.PlacedCharacters == tip.Characters,
                 where + $"the tip does not lay out whole at {MacDetailTip.Width}pt (placed {tip.PlacedCharacters} of {tip.Characters}).");
             largestTip = Math.Max(largestTip, (double)tip.Size.Height);
-            Check(panel.QuotaAreaHeight <= 340.5 && layout.Size.Height <= layout.UsableHeight, where + "the popover or quota area is too tall.");
+            Check(panel.QuotaAreaHeight <= MacStatusPanel.MaximumQuotaHeight + 0.5 && layout.Size.Height <= layout.UsableHeight, where + "the popover or quota area is too tall.");
             names.Add(name);
         }
 

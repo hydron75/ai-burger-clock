@@ -11,7 +11,7 @@ namespace AiBurgerClock;
 internal static class MacGeminiQuotaOffSmoke
 {
     // Same limit as MacStatusPanel.MaximumQuotaHeight: the quota area never grows past it and scrolls.
-    private const double MaximumQuotaAreaHeight = 340;
+    private const double MaximumQuotaAreaHeight = MacStatusPanel.MaximumQuotaHeight;
     private const double MenuBarAndMargin = 25 + 24;
 
     private static void Check(bool condition, string message)

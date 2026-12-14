@@ -47,7 +47,7 @@ internal static class MacQuotaAuthSmoke
             QuotaState[] states = [first, claude, app, grok, other];
             panel.Update(schedule, providers, states, false, now.AddMinutes(5), "");
             MacStatusPanel.Layout layout = panel.Verify(schedule, providers, states);
-            Check(panel.QuotaAreaHeight <= 340.5 && layout.Size.Height <= layout.UsableHeight, "the popover or quota area is too tall.");
+            Check(panel.QuotaAreaHeight <= MacStatusPanel.MaximumQuotaHeight + 0.5 && layout.Size.Height <= layout.UsableHeight, "the popover or quota area is too tall.");
             var details = new Dictionary<QuotaProvider, string>();
             foreach (QuotaSectionText section in QuotaPanelModel.Sections(states, now))
             {

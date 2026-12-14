@@ -655,7 +655,8 @@ internal static class MacApiCreditSmoke
                 now.AddDays(10)),
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
         Show(ApiCreditPanelModel.Section([claudeFour], now));
-        CGSize withOverflow = panel.Verify(snapshot, states, quotas).Size;
+        panel.Verify(snapshot, states, quotas);
+        nfloat withOverflowHeight = panel.CreditSectionHeight;
         string keyWithOverflow = panel.CreditLayoutKey;
         var cappedBars = panel.CreditBars(ApiCreditProvider.Claude);
         Check(cappedBars.Count == 3 &&
@@ -672,16 +673,18 @@ internal static class MacApiCreditSmoke
                 now.AddDays(10)),
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
         Show(ApiCreditPanelModel.Section([claudeThree], now));
-        CGSize withoutOverflow = panel.Verify(snapshot, states, quotas).Size;
+        panel.Verify(snapshot, states, quotas);
+        nfloat withoutOverflowHeight = panel.CreditSectionHeight;
         Check(panel.CreditOverflowText(ApiCreditProvider.Claude) is null &&
               panel.CreditLayoutKey != keyWithOverflow &&
               panel.CreditLayoutKey.EndsWith("/3/0", StringComparison.Ordinal) &&
-              withoutOverflow.Height < withOverflow.Height,
-            "removing overflow notice did not rebuild credit section or shrink popover height.");
+              withoutOverflowHeight < withOverflowHeight,
+            "removing overflow notice did not rebuild credit section or shrink credit section height.");
 
-        // Shrinking buckets 2 -> 1 -> 0 changes LayoutKey and automatically shrinks popover height with no blank gap.
+        // Shrinking buckets 2 -> 1 -> 0 changes LayoutKey and automatically shrinks credit section height with no blank gap.
         Show(ApiCreditPanelModel.Section([openAiTwo], now));
-        CGSize height2 = panel.Verify(snapshot, states, quotas).Size;
+        panel.Verify(snapshot, states, quotas);
+        nfloat height2 = panel.CreditSectionHeight;
         string key2 = panel.CreditLayoutKey;
 
         var openAiOne = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
@@ -690,7 +693,8 @@ internal static class MacApiCreditSmoke
                 now.AddDays(15)),
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
         Show(ApiCreditPanelModel.Section([openAiOne], now));
-        CGSize height1 = panel.Verify(snapshot, states, quotas).Size;
+        panel.Verify(snapshot, states, quotas);
+        nfloat height1 = panel.CreditSectionHeight;
         string key1 = panel.CreditLayoutKey;
 
         var openAiZeroBars = new ApiCreditState(ApiCreditProvider.OpenAI, ApiCreditSourceMode.Active,
@@ -699,12 +703,13 @@ internal static class MacApiCreditSmoke
                 null),
             CheckedAtUtc: now, LastSuccessfulCheckUtc: now);
         Show(ApiCreditPanelModel.Section([openAiZeroBars], now));
-        CGSize height0 = panel.Verify(snapshot, states, quotas).Size;
+        panel.Verify(snapshot, states, quotas);
+        nfloat height0 = panel.CreditSectionHeight;
         string key0 = panel.CreditLayoutKey;
         Check(key2 != key1 && key1 != key0 &&
               panel.CreditBars(ApiCreditProvider.OpenAI).Count == 0 &&
-              height2.Height > height1.Height && height1.Height > height0.Height,
-            $"shrinking credit bars 2 -> 1 -> 0 did not relayout cleanly ({height2.Height} -> {height1.Height} -> {height0.Height}).");
+              height2 > height1 && height1 > height0,
+            $"shrinking credit bars 2 -> 1 -> 0 did not relayout cleanly ({height2} -> {height1} -> {height0}).");
 
         // Expired, LoginRequired, and Previous (Muted, pacing hidden) bar states.
         var claudeExpired = new ApiCreditState(ApiCreditProvider.Claude, ApiCreditSourceMode.Active,
