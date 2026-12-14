@@ -47,7 +47,7 @@ internal static class ProviderBalloonChecks
             ProviderStatus[] States(params OfficialStatus[] statuses) => Enum.GetValues<ProviderKind>()
                 .Select((provider, index) => new ProviderStatus(provider, statuses[index], now, now,
                     "Synthetic service state", Source: "synthetic")).ToArray();
-            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer)]);
+            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer), true]);
             var healthy = States(OfficialStatus.Operational, OfficialStatus.Operational, OfficialStatus.Operational, OfficialStatus.Operational);
             _ = ticker.Tick(schedule, healthy, TickReason.Initial);
             var outages = States(OfficialStatus.Degraded, OfficialStatus.PartialOutage, OfficialStatus.MajorOutage, OfficialStatus.Degraded);
