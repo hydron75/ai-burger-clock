@@ -45,7 +45,7 @@ internal static class StatusToolTipUiChecks
         var states = fixtures.Where(f => f.Scenario == "normal").Select(f => f.State).ToArray();
         var panels = host.Controls.OfType<Panel>().Where(panel => panel != host.QuotaView).ToArray();
         var controller = host.StatusDetails;
-        var legacy = (ToolTip)typeof(StatusWindow).GetField("details", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!;
+        var legacy = host.LegacyDetailsToolTipForTest;
         var measurements = new List<object>();
         var opened = new List<ProviderKind>();
         int records = 0;

@@ -17,6 +17,7 @@ internal sealed class StatusWindow : Form
     private readonly CheckBox autoStartCheckBox;
     private readonly CheckBox holidayCheckBox;
     private readonly ToolTip details = new() { AutoPopDelay = 25000 };
+    internal ToolTip LegacyDetailsToolTipForTest => details;
     private readonly StatusDetailController statusDetails;
     private readonly Dictionary<ProviderKind, (Label Heading, Label Official, Label Reason)> rows = new();
     private readonly List<ContextMenuStrip> recordingMenus = new();

@@ -213,6 +213,16 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         return state.Failure?.Kind == QuotaFailureKind.LoginRequired ? null : TimeSpan.Zero;
     }
 
+    internal async Task WaitForIdleAsync(TimeSpan timeout)
+    {
+        foreach (var entry in sources.Values)
+        {
+            if (!await entry.Gate.WaitAsync(timeout).ConfigureAwait(false))
+                throw new TimeoutException("Initial quota callback did not finish.");
+            entry.Gate.Release();
+        }
+    }
+
     private async Task RestoreCacheAsync(SourceRun entry)
     {
         lock (sync)

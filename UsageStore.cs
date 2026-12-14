@@ -18,6 +18,7 @@ internal sealed partial class UsageStore(string? databasePath = null)
     private const string ClaudeAuthWarningEnabledKey = "ClaudeAuthExpiryNotificationsEnabled";
     private const string ClaudeAuthWarnedExpiryKey = "ClaudeAuthWarnedExpiryUtc";
     private readonly SemaphoreSlim gate = new(1, 1);
+    internal SemaphoreSlim OperationGateForTest => gate;
     private Exception? schemaInitializationFailure;
     private string? cachedConnectionString;
     private string? cachedDirectory;
