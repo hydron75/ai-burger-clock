@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Net;
 
 namespace AiBurgerClock;
@@ -34,8 +33,7 @@ internal static class WindowsQuotaExportUiChecks
         using var context = new TrayApplicationContext(true, fixture.Time.GetUtcNow, enableServices: false,
             usageStore: new UsageStore(Path.Combine(fixture.DirectoryPath, "ui.db")), mobileExportService: fixture.Service,
             notificationSink: _ => throw new InvalidOperationException("Synthetic UI must not submit notifications"));
-        var timer = (System.Windows.Forms.Timer)typeof(TrayApplicationContext).GetField("timer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context)!;
-        timer.Stop();
+        context.StopTimerForTest();
         Check(context.MobileExportMenuItem.Text == "모바일 사이트 연동…", "tray entry text");
         context.MobileExportMenuItem.PerformClick();
         using var window = Application.OpenForms.OfType<WindowsQuotaExportWindow>().Single();

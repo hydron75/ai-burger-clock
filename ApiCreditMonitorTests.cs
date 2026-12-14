@@ -452,6 +452,26 @@ internal static class ApiCreditMonitorTests
         await inFlightTask.WaitAsync(TimeSpan.FromSeconds(5));
         Check(true, "direct Dispose during in-flight read completes without ObjectDisposedException");
 
+        // 8b. Concurrent StopAsync() + Dispose() during in-flight read never throws ObjectDisposedException or deadlocks
+        var raceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var raceReader = new FakePageReader(async (_, _, token) =>
+        {
+            raceEntered.TrySetResult();
+            await Task.Delay(TimeSpan.FromSeconds(30), token);
+            return ApiCreditPageLoad.LoadFailed;
+        });
+        var raceMon = new ApiCreditMonitor(
+            raceReader,
+            initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
+            utcNow: Clock, timeZone: Kst);
+        raceMon.Start();
+        raceMon.RequestProviderRefresh(ApiCreditProvider.Claude);
+        await raceEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var concurrentStop = raceMon.StopAsync();
+        raceMon.Dispose();
+        await concurrentStop.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(true, "concurrent StopAsync and Dispose complete cleanly without ObjectDisposedException");
+
         // 9. Transient daily-count read failure:
         //    - blocks lookup (LoadAsync 0, WriteDailyCount 0, no cooldown)
         //    - clears ManualRequested so RunAsync performs strictly 1 read attempt per manual request (no spin)

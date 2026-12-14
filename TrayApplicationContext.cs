@@ -464,7 +464,10 @@ namespace AiBurgerClock
         private IReadOnlyList<ProviderStatus> CurrentProviders() => monitor?.Snapshot() ??
             Enum.GetValues<ProviderKind>().Select(p => ProviderStatus.Unknown(p)).ToArray();
 
-        private void UpdateProviderDisplay(TickResult result, bool updateWindow)
+        internal void StopTimerForTest() => timer.Stop();
+        internal void MarkHolidaySettingsReadyForTest() => holidaySettingsReady = true;
+
+        internal void UpdateProviderDisplay(TickResult result, bool updateWindow)
         {
             if (result.AppearanceChanged)
             {
@@ -646,7 +649,7 @@ namespace AiBurgerClock
             showNotification(request);
         }
 
-        private void ShowFallbackNotification(WindowsNotificationRequest request)
+        internal void ShowFallbackNotification(WindowsNotificationRequest request)
         {
             // NotifyIcon's legacy completion event carries no submission ID. If an
             // unclosed fallback is replaced, later raw events cannot be attributed

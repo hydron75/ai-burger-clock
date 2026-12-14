@@ -36,18 +36,15 @@ internal static class ProviderBalloonChecks
                 });
             await context.Initialization;
             // Own the test clock and decisions; the product timer must not inject UNKNOWN snapshots.
-            var timer = (System.Windows.Forms.Timer)typeof(TrayApplicationContext)
-                .GetField("timer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context)!;
-            timer.Stop();
+            context.StopTimerForTest();
             context.ProviderNotificationRequested += (provider, _) => events.Add(provider);
-            var apply = typeof(TrayApplicationContext).GetMethod("UpdateProviderDisplay", BindingFlags.Instance | BindingFlags.NonPublic)!;
             void CloseBalloon() => context.CompleteNotification(requests[^1]);
             var ticker = new StatusTicker(WindowsProviderNames.Provider);
             var schedule = AgentSchedule.GetSnapshot(now, false);
             ProviderStatus[] States(params OfficialStatus[] statuses) => Enum.GetValues<ProviderKind>()
                 .Select((provider, index) => new ProviderStatus(provider, statuses[index], now, now,
                     "Synthetic service state", Source: "synthetic")).ToArray();
-            void Apply(ProviderStatus[] states) => apply.Invoke(context, [ticker.Tick(schedule, states, TickReason.Timer), true]);
+            void Apply(ProviderStatus[] states) => context.UpdateProviderDisplay(ticker.Tick(schedule, states, TickReason.Timer), true);
             var healthy = States(OfficialStatus.Operational, OfficialStatus.Operational, OfficialStatus.Operational, OfficialStatus.Operational);
             _ = ticker.Tick(schedule, healthy, TickReason.Initial);
             var outages = States(OfficialStatus.Degraded, OfficialStatus.PartialOutage, OfficialStatus.MajorOutage, OfficialStatus.Degraded);
@@ -118,8 +115,7 @@ internal static class ProviderBalloonChecks
             int beforeHoliday = sent.Count;
             // Services are disabled in this fixture; model the completed settings
             // load without starting any background HTTP or CLI monitors.
-            typeof(TrayApplicationContext).GetField("holidaySettingsReady", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(context, true);
+            context.MarkHolidaySettingsReadyForTest();
             await context.SetHolidayAdjustmentAsync(false);
             Check(sent.Count == beforeHoliday,
                 "A holiday-policy confirmation never replaces a still-active official Provider balloon");

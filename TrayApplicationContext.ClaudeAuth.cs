@@ -48,6 +48,19 @@ internal sealed partial class TrayApplicationContext
 
     private async void TryShowClaudeAuthWarning()
     {
+        try
+        {
+            await TryShowClaudeAuthWarningAsync();
+        }
+        catch
+        {
+            // async void boundary: never allow an unexpected exception to crash the tray message loop.
+            if (!exiting && !disposed) statusWindow.SetFeedback("Claude 로그인 만료 알림을 처리하지 못했습니다.", true);
+        }
+    }
+
+    private async Task TryShowClaudeAuthWarningAsync()
+    {
         if (exiting || disposed || !claudeAuthWarningMenuItem.Enabled || !claudeAuthWarningEnabled) return;
         long nowMs = notificationMilliseconds();
         if (pendingProviderAlerts.Count > 0 || nowMs < providerBalloonExpires || nowMs < quotaNotificationNotBefore) return;

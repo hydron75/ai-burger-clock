@@ -504,10 +504,12 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         }
     }
 
+    private bool IsStopped { get { lock (sync) return stopped; } }
+
     // Restores cached OpenAI reading & daily count only; never makes an HTTP call on start.
     public void Start()
     {
-        if (stopped || started) return;
+        if (IsStopped || started) return;
         started = true;
         if (SettingsUnreadable) notify(SettingsUnreadableText, true, false);
         MacOpenAiRemoteSettings current = Settings;
@@ -520,7 +522,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
     internal void UpdateMenu()
     {
-        bool ready = started && action.IsCompleted && !stopped;
+        bool ready = started && action.IsCompleted && !IsStopped;
         ApiCreditState snapshot = State;
         bool active = snapshot.Mode == ApiCreditSourceMode.Active;
         refresh.Enabled = off.Enabled = ready && active;
@@ -530,7 +532,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
     internal void Refresh()
     {
-        if (stopped || !started) return;
+        if (IsStopped || !started) return;
         if (!action.IsCompleted)
         {
             notify("OpenAI 원격 연결 설정을 처리 중입니다.", false, true);
@@ -545,6 +547,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         lock (sync)
         {
+            if (stopped) return;
             DateTimeOffset now = utcNow().ToUniversalTime();
             ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
                 state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc);
@@ -595,7 +598,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
     private void Begin(Func<Task> operation)
     {
-        if (started && action.IsCompleted && !stopped) action = ExecuteAsync(operation, openOnFailure: true);
+        if (started && action.IsCompleted && !IsStopped) action = ExecuteAsync(operation, openOnFailure: true);
         UpdateMenu();
     }
 
@@ -1100,11 +1103,14 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
     public async Task StopAsync()
     {
-        if (stopped) return;
-        stopped = true;
-        lifetime.Cancel();
         CancellationTokenSource? toCancel;
-        lock (sync) toCancel = activeFetch;
+        lock (sync)
+        {
+            if (stopped) return;
+            stopped = true;
+            toCancel = activeFetch;
+        }
+        lifetime.Cancel();
         CancelQuietly(toCancel);
         setup.CloseSetup();
         try { await action; } catch { }
