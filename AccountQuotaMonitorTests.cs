@@ -573,8 +573,7 @@ internal static class AccountQuotaMonitorTests
         await store.InitializeAsync();
         // Hold the existing operation gate to pause precisely at cache persistence,
         // rather than relying on SQLite timing or adding a production-only test hook.
-        var storeGate = (SemaphoreSlim)typeof(UsageStore).GetField("gate",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(store)!;
+        var storeGate = store.OperationGateForTest;
         await storeGate.WaitAsync();
         var client = new FakeClient((provider, _) => Task.FromResult(Reading(provider, 5)));
         using var monitor = new AccountQuotaMonitor(client, store, () => Now);

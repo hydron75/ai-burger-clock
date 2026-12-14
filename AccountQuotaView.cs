@@ -211,7 +211,15 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
         if (ProviderAt(screenPoint) != pendingDetail && !details.CanInteractAt(screenPoint)) HideDetail();
     }
 
-    private QuotaProvider? ProviderAt(Point screenPoint)
+    internal System.Windows.Forms.Timer DetailDelayTimerForTest => detailDelay;
+    internal System.Windows.Forms.Timer DetailLifetimeTimerForTest => detailLifetime;
+    internal System.Windows.Forms.Timer DetailPointerMonitorTimerForTest => detailPointerMonitor;
+    internal string LayoutKeyForTest => layoutKey;
+    internal QuotaProvider? PendingDetailForTest => pendingDetail;
+    internal QuotaProvider? DismissedDetailForTest => dismissedDetail;
+    internal bool FilteringDetailInputForTest => filteringDetailInput;
+
+    internal QuotaProvider? ProviderAt(Point screenPoint)
     {
         if (!Visible || !RectangleToScreen(ClientRectangle).Contains(screenPoint)) return null;
         foreach (var box in Controls.OfType<Panel>())

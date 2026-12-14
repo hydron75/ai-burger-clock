@@ -295,14 +295,7 @@ internal static class GeminiPollingPolicyTests
             () => monitor.Snapshot().Where(s => QuotaNames.HasCliRoute(s.Provider)).All(s => s.CheckedAtUtc.HasValue && !s.IsRefreshing), milliseconds: 5000);
         // IsRefreshing is already false inside Succeeded, before the gate is released.
         // Wait for actual completion in this fixture, without a sleep or another read.
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var sources = (System.Collections.IDictionary)typeof(AccountQuotaMonitor).GetField("sources", flags)!.GetValue(monitor)!;
-        foreach (var entry in sources.Values)
-        {
-            var gate = (SemaphoreSlim)entry!.GetType().GetField("Gate", flags)!.GetValue(entry)!;
-            if (!await gate.WaitAsync(TimeSpan.FromSeconds(5))) throw new TimeoutException("Initial quota callback did not finish.");
-            gate.Release();
-        }
+        await monitor.WaitForIdleAsync(TimeSpan.FromSeconds(5));
     }
     private static long Scalar(string path, string sql)
     {

@@ -294,10 +294,8 @@ internal static class QuotaToolTipUiChecks
             check(!popup.Visible, "Pointer watchdog dismisses Provider detail when its owner is hidden: " + provider);
             if (ownerVisible) owner.Show();
             view.ShowDetail(provider, pointer);
-            var lifetime = (System.Windows.Forms.Timer)typeof(AccountQuotaView).GetField("detailLifetime",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(view)!;
-            var watchdog = (System.Windows.Forms.Timer)typeof(AccountQuotaView).GetField("detailPointerMonitor",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(view)!;
+            var lifetime = view.DetailLifetimeTimerForTest;
+            var watchdog = view.DetailPointerMonitorTimerForTest;
             check(lifetime.Enabled && lifetime.Interval == 10000 && watchdog.Enabled && watchdog.Interval == 100,
                 "Tooltip lifetime is bounded and the independent pointer watchdog is active: " + provider);
             typeof(System.Windows.Forms.Timer).GetMethod("OnTick",
@@ -363,8 +361,7 @@ internal static class QuotaToolTipUiChecks
                 hostHandleCreated = host.IsHandleCreated,
                 viewDisposed = view.IsDisposed, viewDisposing = view.Disposing, viewVisible = view.Visible,
                 viewHandleCreated = view.IsHandleCreated,
-                layoutKey = typeof(AccountQuotaView).GetField("layoutKey", System.Reflection.BindingFlags.Instance |
-                    System.Reflection.BindingFlags.NonPublic)!.GetValue(view),
+                layoutKey = view.LayoutKeyForTest,
                 parent = view.Parent?.GetType().Name,
                 controls = view.Controls.Cast<Control>().Select(child => new { child.Name, type = child.GetType().Name, child.IsDisposed }).ToArray()
             }));
@@ -481,8 +478,7 @@ internal static class QuotaToolTipUiChecks
             check(view.Details.Visible, "Provider can reopen after an Escape dismissal and actual box exit");
             Leave();
             Hover(); // Cancel before the hover delay has fired.
-            var pendingHover = (System.Windows.Forms.Timer)typeof(AccountQuotaView).GetField("detailDelay",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(view)!;
+            var pendingHover = view.DetailDelayTimerForTest;
             check(!Input(0x0104, Keys.Escape, 1 << 29) && !view.Details.Visible && pendingHover.Enabled,
                 "Alt+Escape passes through the input filter without cancelling a pending tooltip hover");
             check(Input(0x0100, Keys.Escape), "Escape cancels a pending hover as well as a visible detail");
@@ -534,13 +530,10 @@ internal static class QuotaToolTipUiChecks
 
         void TraceState(string phase)
         {
-            object? Field(string name) => typeof(AccountQuotaView).GetField(name,
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(view);
-            var delay = (System.Windows.Forms.Timer)Field("detailDelay")!;
-            var watchdog = (System.Windows.Forms.Timer)Field("detailPointerMonitor")!;
-            var at = typeof(AccountQuotaView).GetMethod("ProviderAt", System.Reflection.BindingFlags.Instance |
-                System.Reflection.BindingFlags.NonPublic)!.Invoke(view, [pointer]);
-            Console.WriteLine($"INFO: tooltip fixture {phase}: host={host.Visible}, view={view.Visible}, popup={view.Details.Visible}, pending={Field("pendingDetail")}, dismissed={Field("dismissedDetail")}, delay={delay.Enabled}, watchdog={watchdog.Enabled}, filter={Field("filteringDetailInput")}, pointerProvider={at}.");
+            var delay = view.DetailDelayTimerForTest;
+            var watchdog = view.DetailPointerMonitorTimerForTest;
+            var at = view.ProviderAt(pointer);
+            Console.WriteLine($"INFO: tooltip fixture {phase}: host={host.Visible}, view={view.Visible}, popup={view.Details.Visible}, pending={view.PendingDetailForTest}, dismissed={view.DismissedDetailForTest}, delay={delay.Enabled}, watchdog={watchdog.Enabled}, filter={view.FilteringDetailInputForTest}, pointerProvider={at}.");
         }
     }
 

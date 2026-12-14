@@ -158,7 +158,7 @@ internal sealed partial class QuotaP0Harness : IDisposable
         await store!.InitializeAsync().ConfigureAwait(false);
         // The existing store gate lets the test stop a real persistence request
         // at a deterministic boundary with no change to the production API.
-        var gate = (SemaphoreSlim)typeof(UsageStore).GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(store)!;
+        var gate = store.OperationGateForTest;
         if (!await gate.WaitAsync(Limit).ConfigureAwait(false)) throw new TimeoutException("Test cache gate is busy.");
         return new CachePause(gate);
     }
