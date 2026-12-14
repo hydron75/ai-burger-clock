@@ -174,12 +174,25 @@ internal static class ApiCreditExportTests
             ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
             Reading: remoteGoogle.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteGoogle.CheckedAtUtc);
         var remoteGoogleRow = ApiCreditPanelModel.Section([remoteGoogleState], GeneratedAtUtc)!.Rows.Single();
-        Check(remoteGoogleRow.Bars.Count == 2 &&
-              remoteGoogleRow.Bars[0].BucketCount == 1 &&
-              remoteGoogleRow.Bars[1].BucketCount == 2 &&
-              remoteGoogleRow.Bars[1].ValueText.Contains("(2건)", StringComparison.Ordinal) &&
-              remoteGoogleRow.Bars[1].ElapsedPercent is not null,
-            "remote panel model reproduces grouped recurring bar with (2건) and pacing from opaque GroupId");
+        Check(remoteGoogleRow.Bars.Count == 3 &&
+              remoteGoogleRow.Bars.All(b => b.BucketCount == 1 && !b.ValueText.Contains("(2건)", StringComparison.Ordinal) && b.ElapsedPercent is not null),
+            "remote panel model keeps different-expiry buckets separate even when sharing opaque GroupId");
+
+        // Same-expiry remote buckets sharing opaque GroupId still merge into a single (2건) bar with pacing.
+        var sameExpiryGoogleBuckets = remoteGoogle.Reading!.Buckets
+            .Select(b => b.GroupId == 2 ? b with { ExpiresAtUtc = new DateTimeOffset(2036, 3, 5, 0, 0, 0, TimeSpan.Zero) } : b)
+            .ToArray();
+        var sameExpiryRemoteState = remoteGoogleState with
+        {
+            Reading = remoteGoogle.Reading! with { Buckets = sameExpiryGoogleBuckets }
+        };
+        var sameExpiryRemoteRow = ApiCreditPanelModel.Section([sameExpiryRemoteState], GeneratedAtUtc)!.Rows.Single();
+        Check(sameExpiryRemoteRow.Bars.Count == 2 &&
+              sameExpiryRemoteRow.Bars[0].BucketCount == 1 &&
+              sameExpiryRemoteRow.Bars[1].BucketCount == 2 &&
+              sameExpiryRemoteRow.Bars[1].ValueText.Contains("(2건)", StringComparison.Ordinal) &&
+              sameExpiryRemoteRow.Bars[1].ElapsedPercent is not null,
+            "remote panel model merges same-expiry buckets sharing opaque GroupId with (2건) and pacing");
         string serializedText = Encoding.UTF8.GetString(serializedNormal);
         Check(!serializedText.Contains("Synthetic Org Secret", StringComparison.Ordinal), "AccountLabel stripped from wire");
         Check(!serializedText.Contains("Synthetic Bucket Label", StringComparison.Ordinal), "bucket Name stripped from wire");
