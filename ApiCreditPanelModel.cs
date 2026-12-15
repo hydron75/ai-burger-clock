@@ -54,8 +54,115 @@ internal static class ApiCreditPanelModel
     public const string RefreshingValue = "확인 중";
     public const string WaitingValue = "조회 대기";
     public const int MaximumVisibleBarsPerProvider = 3;
+    internal const string GoogleMonthlyCreditMarker = "CREDIT_TYPE_MONTHLY";
+    internal const string GoogleMonthlyBarLabel = "월 지급분";
+    internal const string GoogleWelcomeCreditName = "Welcome credit";
+    internal const string GoogleWelcomeBarLabel = "Vertex 체험";
+    internal const string GoogleWelcomeDetailLabel = "Vertex 체험 크레딧";
 
     private static readonly TimeSpan ExpiryCautionWindow = TimeSpan.FromDays(3);
+
+    private enum GoogleBucketCategory
+    {
+        Other,
+        Monthly,
+        Welcome
+    }
+
+    private readonly record struct RowSummary(
+        decimal TotalAvailable,
+        decimal? TotalGranted,
+        DateTimeOffset? SoonestExpiryUtc,
+        bool HasWelcomeCredit,
+        decimal WelcomeTotalAvailable);
+
+    private static GoogleBucketCategory ClassifyGoogleBucket(ApiCreditBucket bucket)
+    {
+        if (bucket.Kind != ApiCreditBucketKind.CloudCredit || string.IsNullOrWhiteSpace(bucket.Name))
+            return GoogleBucketCategory.Other;
+        string trimmed = bucket.Name.Trim();
+        if (string.Equals(trimmed, GoogleWelcomeCreditName, StringComparison.OrdinalIgnoreCase))
+            return GoogleBucketCategory.Welcome;
+        if (trimmed.Contains(GoogleMonthlyCreditMarker, StringComparison.OrdinalIgnoreCase))
+            return GoogleBucketCategory.Monthly;
+        return GoogleBucketCategory.Other;
+    }
+
+    private static RowSummary SummarizeRow(ApiCreditReading reading)
+    {
+        if (reading.Provider != ApiCreditProvider.GoogleAi)
+        {
+            return new(
+                reading.TotalAvailable,
+                ComputeRowGranted(reading.Buckets),
+                reading.SoonestExpiryUtc,
+                HasWelcomeCredit: false,
+                WelcomeTotalAvailable: 0m);
+        }
+
+        decimal monthlyTotal = 0m;
+        decimal welcomeTotal = 0m;
+        bool hasWelcome = false;
+        DateTimeOffset? monthlySoonest = null;
+        var monthlyBuckets = new List<ApiCreditBucket>();
+
+        foreach (var bucket in reading.Buckets)
+        {
+            var category = ClassifyGoogleBucket(bucket);
+            if (category == GoogleBucketCategory.Monthly)
+            {
+                monthlyBuckets.Add(bucket);
+                monthlyTotal += bucket.RemainingAmount;
+                if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } exp &&
+                    (monthlySoonest is null || exp < monthlySoonest.Value))
+                {
+                    monthlySoonest = exp;
+                }
+            }
+            else if (category == GoogleBucketCategory.Welcome)
+            {
+                hasWelcome = true;
+                welcomeTotal += bucket.RemainingAmount;
+            }
+        }
+
+        return new(
+            monthlyTotal,
+            ComputeRowGranted(monthlyBuckets),
+            monthlySoonest,
+            hasWelcome,
+            welcomeTotal);
+    }
+
+    private static decimal? ComputeRowGranted(IReadOnlyList<ApiCreditBucket> buckets)
+    {
+        decimal grantedSum = 0m;
+        bool hasUngrantedRemaining = false;
+        foreach (var bucket in buckets)
+        {
+            if (bucket.GrantedAmount is { } granted && granted > 0m)
+                grantedSum += granted;
+            else if (bucket.RemainingAmount > 0m)
+                hasUngrantedRemaining = true;
+        }
+        return !hasUngrantedRemaining && grantedSum > 0m ? grantedSum : null;
+    }
+
+    private static PanelTone ToneForAmountsAndExpiry(
+        decimal remaining,
+        decimal? granted,
+        DateTimeOffset? soonestExpiryUtc,
+        bool isPrevious,
+        DateTimeOffset now)
+    {
+        if (isPrevious) return PanelTone.Muted;
+        if (remaining <= 0m) return PanelTone.Danger;
+        if (granted is { } totalGranted && totalGranted > 0m && remaining * 10m < totalGranted)
+            return PanelTone.Caution;
+        if (soonestExpiryUtc is { } soonest && soonest <= now + ExpiryCautionWindow)
+            return PanelTone.Caution;
+        return PanelTone.Good;
+    }
 
     public static ApiCreditSectionText? Section(IReadOnlyList<ApiCreditState> states, DateTimeOffset now)
     {
@@ -204,13 +311,14 @@ internal static class ApiCreditPanelModel
             }
             else
             {
-                string amount = FormatMoney(reading.Currency, reading.TotalAvailable);
+                var summary = SummarizeRow(reading);
+                string amount = FormatMoney(reading.Currency, summary.TotalAvailable);
                 string prevSuffix = visibleState.IsPrevious ? " (이전)" : "";
-                string expirySuffix = reading.SoonestExpiryUtc is { } soonest
+                string expirySuffix = summary.SoonestExpiryUtc is { } soonest
                     ? " · " + FormatShortExpiry(soonest)
                     : "";
                 valueText = $"{amount}{prevSuffix}{expirySuffix} · {checkedText}";
-                tone = ToneForReading(reading, visibleState.IsPrevious, now);
+                tone = ToneForReading(summary, visibleState.IsPrevious, now);
                 (bars, overflowBarCount) = BuildBars(reading, visibleState.LastSuccessfulCheckUtc, visibleState.IsPrevious, now);
             }
         }
@@ -243,14 +351,14 @@ internal static class ApiCreditPanelModel
         public required string Currency { get; init; }
         public string? Name { get; init; }
         public required int FirstIndex { get; init; }
+        public bool SuppressPacing { get; init; }
         public List<ApiCreditBucket> Buckets { get; } = [];
         public DateTimeOffset? SoonestExpiryUtc { get; set; }
     }
 
-    // Group active granted buckets that share the same non-empty (Kind, Name, Currency, ExpiryDateKst), or the same
-    // opaque (Kind, GroupId, Currency, ExpiryDateKst) from remote v2 snapshots. Buckets with different KST expiration
-    // dates always stay separate so expiring balances and pacing markers remain accurate per expiry cohort, while
-    // ungrouped unnamed grants (e.g. OpenAI) remain separate per grant.
+    // Google monthly CloudCredit buckets (name containing CREDIT_TYPE_MONTHLY) merge into one bar labeled "월 지급분"
+    // across different expiration dates with soonest expiry and no pacing marker; "Welcome credit" renders as "Vertex 체험".
+    // All other named/opaque buckets keep per-KST-expiry-date grouping (#322) so expiring cohorts and pacing stay accurate.
     private static (IReadOnlyList<ApiCreditBarText> Bars, int OverflowCount) BuildBars(
         ApiCreditReading reading,
         DateTimeOffset? lastSuccessfulCheckUtc,
@@ -260,6 +368,7 @@ internal static class ApiCreditPanelModel
         var groups = new List<BucketGroup>();
         var namedIndex = new Dictionary<(ApiCreditBucketKind Kind, string Name, string Currency, DateTime? ExpiryDateKst), BucketGroup>();
         var opaqueIndex = new Dictionary<(ApiCreditBucketKind Kind, int GroupId, string Currency, DateTime? ExpiryDateKst), BucketGroup>();
+        var googleMonthlyIndex = new Dictionary<string, BucketGroup>(StringComparer.Ordinal);
 
         for (int i = 0; i < reading.Buckets.Count; i++)
         {
@@ -277,17 +386,39 @@ internal static class ApiCreditPanelModel
                 : null;
 
             BucketGroup group;
-            if (!string.IsNullOrWhiteSpace(bucket.Name))
+            GoogleBucketCategory googleCategory = reading.Provider == ApiCreditProvider.GoogleAi
+                ? ClassifyGoogleBucket(bucket)
+                : GoogleBucketCategory.Other;
+
+            if (googleCategory == GoogleBucketCategory.Monthly)
             {
-                string trimmedName = bucket.Name.Trim();
-                var key = (bucket.Kind, trimmedName, bucket.Currency, expiryDateKst);
+                if (!googleMonthlyIndex.TryGetValue(bucket.Currency, out group!))
+                {
+                    group = new BucketGroup
+                    {
+                        Kind = bucket.Kind,
+                        Currency = bucket.Currency,
+                        Name = GoogleMonthlyBarLabel,
+                        FirstIndex = i,
+                        SuppressPacing = true
+                    };
+                    googleMonthlyIndex[bucket.Currency] = group;
+                    groups.Add(group);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(bucket.Name))
+            {
+                string displayName = googleCategory == GoogleBucketCategory.Welcome
+                    ? GoogleWelcomeBarLabel
+                    : bucket.Name.Trim();
+                var key = (bucket.Kind, displayName, bucket.Currency, expiryDateKst);
                 if (!namedIndex.TryGetValue(key, out group!))
                 {
                     group = new BucketGroup
                     {
                         Kind = bucket.Kind,
                         Currency = bucket.Currency,
-                        Name = trimmedName,
+                        Name = displayName,
                         FirstIndex = i
                     };
                     namedIndex[key] = group;
@@ -374,16 +505,12 @@ internal static class ApiCreditPanelModel
                 0.0,
                 100.0);
 
-            var (elapsedPercent, comparisonText) = CalculateGroupPacing(
-                group.Buckets, usedPercent, lastSuccessfulCheckUtc, isPrevious, now);
+            var (elapsedPercent, comparisonText) = group.SuppressPacing
+                ? (null, null)
+                : CalculateGroupPacing(group.Buckets, usedPercent, lastSuccessfulCheckUtc, isPrevious, now);
 
-            PanelTone barTone = isPrevious
-                ? PanelTone.Muted
-                : totalRemaining <= 0m
-                    ? PanelTone.Danger
-                    : group.SoonestExpiryUtc is { } soonest && soonest <= now + ExpiryCautionWindow
-                        ? PanelTone.Caution
-                        : PanelTone.Good;
+            PanelTone barTone = ToneForAmountsAndExpiry(
+                totalRemaining, totalGranted, group.SoonestExpiryUtc, isPrevious, now);
 
             string labelText;
             if (group.Name is not null)
@@ -480,14 +607,13 @@ internal static class ApiCreditPanelModel
         return (groupElapsed, detail);
     }
 
-    private static PanelTone ToneForReading(ApiCreditReading reading, bool isPrevious, DateTimeOffset now)
-    {
-        if (isPrevious) return PanelTone.Muted;
-        if (reading.TotalAvailable <= 0m) return PanelTone.Danger;
-        if (reading.SoonestExpiryUtc is { } soonest && soonest <= now + ExpiryCautionWindow)
-            return PanelTone.Caution;
-        return PanelTone.Good;
-    }
+    private static PanelTone ToneForReading(RowSummary summary, bool isPrevious, DateTimeOffset now) =>
+        ToneForAmountsAndExpiry(
+            summary.TotalAvailable,
+            summary.TotalGranted,
+            summary.SoonestExpiryUtc,
+            isPrevious,
+            now);
 
     private static string BuildDetail(
         ApiCreditState state,
@@ -510,15 +636,21 @@ internal static class ApiCreditPanelModel
         if (state.Reading is { } reading)
         {
             bool hasExpired = HasExpiredActiveBucket(reading, now);
+            var summary = SummarizeRow(reading);
             if (hasExpired)
             {
                 lines.Add(ExpiredItemValue + " (임의로 다시 계산하지 않습니다)");
-                lines.Add("마지막 조회 당시 합계: " + FormatMoney(reading.Currency, reading.TotalAvailable));
+                lines.Add("마지막 조회 당시 합계: " + FormatMoney(reading.Currency, summary.TotalAvailable));
             }
             else
             {
-                lines.Add("가용 합계: " + FormatMoney(reading.Currency, reading.TotalAvailable) +
-                    (state.IsPrevious ? " (이전 조회값)" : ""));
+                string prevSuffix = state.IsPrevious ? " (이전 조회값)" : "";
+                lines.Add("가용 합계: " + FormatMoney(reading.Currency, summary.TotalAvailable) + prevSuffix);
+                if (summary.HasWelcomeCredit)
+                {
+                    lines.Add($"{GoogleWelcomeDetailLabel} 잔액: " +
+                        FormatMoney(reading.Currency, summary.WelcomeTotalAvailable) + prevSuffix);
+                }
             }
 
             if (reading.Buckets.Count == 0)
@@ -529,8 +661,14 @@ internal static class ApiCreditPanelModel
             {
                 foreach (var bucket in reading.Buckets)
                 {
+                    bool isGoogleWelcome = reading.Provider == ApiCreditProvider.GoogleAi &&
+                        ClassifyGoogleBucket(bucket) == GoogleBucketCategory.Welcome;
                     string kind = BucketKindLabel(bucket.Kind);
-                    string label = string.IsNullOrWhiteSpace(bucket.Name) ? kind : $"{kind} ({bucket.Name})";
+                    string label = isGoogleWelcome
+                        ? GoogleWelcomeDetailLabel
+                        : string.IsNullOrWhiteSpace(bucket.Name)
+                            ? kind
+                            : $"{kind} ({bucket.Name})";
                     string amount = bucket.GrantedAmount is { } granted
                         ? $"{FormatMoney(bucket.Currency, bucket.RemainingAmount)} / {FormatMoney(bucket.Currency, granted)}"
                         : FormatMoney(bucket.Currency, bucket.RemainingAmount);

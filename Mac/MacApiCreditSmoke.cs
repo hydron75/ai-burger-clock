@@ -54,7 +54,7 @@ internal static class MacApiCreditSmoke
     // A billing text each shared parser accepts, as the fake pages return it.
     private static string Billing(MacApiCreditSite site) => site.PicksAccount
         ? "Billing\nCredits\nCredit name\tStatus\tPercentage remaining\tRemaining value\tOriginal value\tEnd date\n" +
-          "Synthetic grant\tAvailable\t50%\t$2.50\t$5.00\tJuly 1, 2035"
+          "Synthetic CREDIT_TYPE_MONTHLY grant\tAvailable\t50%\t$2.50\t$5.00\tJuly 1, 2035"
         : "Billing\nCredit balance\n$2.50";
 
     internal static async Task<string> VerifyScriptAsync()

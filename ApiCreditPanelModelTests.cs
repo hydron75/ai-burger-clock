@@ -56,7 +56,7 @@ internal static class ApiCreditPanelModelTests
                     "합성 결제 계정",
                     "KRW",
                     150000m,
-                    [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 150000m, 200000m, googleExpiry, "합성 클라우드 크레딧")],
+                    [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 150000m, 200000m, googleExpiry, "합성 CREDIT_TYPE_MONTHLY 크레딧")],
                     googleExpiry),
                 CheckedAtUtc: Now,
                 LastSuccessfulCheckUtc: Now,
@@ -136,7 +136,7 @@ internal static class ApiCreditPanelModelTests
               googleRow.Tone == PanelTone.Good &&
               googleRow.Refresh.CanRefresh &&
               googleRow.Detail.Contains("계정: 합성 결제 계정", StringComparison.Ordinal) &&
-              googleRow.Detail.Contains("Cloud 크레딧 (합성 클라우드 크레딧): ₩150,000 / ₩200,000", StringComparison.Ordinal),
+              googleRow.Detail.Contains("Cloud 크레딧 (합성 CREDIT_TYPE_MONTHLY 크레딧): ₩150,000 / ₩200,000", StringComparison.Ordinal),
             "Google AI row and detail format KRW, timestamp, and CloudCredit breakdown");
 
         // 5. Expired active bucket warning: never present expired totals as current available balance, use Caution tone
@@ -205,7 +205,7 @@ internal static class ApiCreditPanelModelTests
             new(ApiCreditProvider.GoogleAi,
                 Mode: ApiCreditSourceMode.Active,
                 Reading: new ApiCreditReading(ApiCreditProvider.GoogleAi, null, "USD", 25m,
-                    [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 25m, 25m, null)], null),
+                    [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 25m, 25m, null, "Synthetic CREDIT_TYPE_MONTHLY")], null),
                 CheckedAtUtc: Now.AddHours(-24),
                 LastSuccessfulCheckUtc: Now.AddHours(-24))
         };
@@ -540,6 +540,175 @@ internal static class ApiCreditPanelModelTests
               opaqueRow.Bars[2].BucketCount == 1 &&
               opaqueRow.Bars[2].ValueText == "₩10,000 · 0% 사용 · 60일 남음",
             "remote unnamed buckets sharing opaque GroupId merge on same KST expiry date and stay separate across different expiry dates");
+
+        // 16. Bar & row tone thresholds: <=0% Danger, <10% Caution, <=3d Caution (worse wins), >=10% & >3d Good
+        var belowTenPercentOpenAi = new ApiCreditState(
+            ApiCreditProvider.OpenAI,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.OpenAI, null, "USD", 9.90m,
+                [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 9.90m, 100.00m, Now.AddDays(30), null, Now.AddDays(-10))],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var belowTenRow = ApiCreditPanelModel.Section([belowTenPercentOpenAi], Now)!.Rows.Single();
+        Check(belowTenRow.Tone == PanelTone.Caution && belowTenRow.Bars.Single().Tone == PanelTone.Caution,
+            "remaining <10% sets both row and bar tone to Caution even when expiry is far");
+
+        var exactTenPercentOpenAi = new ApiCreditState(
+            ApiCreditProvider.OpenAI,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.OpenAI, null, "USD", 10.00m,
+                [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 10.00m, 100.00m, Now.AddDays(30), null, Now.AddDays(-10))],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var exactTenRow = ApiCreditPanelModel.Section([exactTenPercentOpenAi], Now)!.Rows.Single();
+        Check(exactTenRow.Tone == PanelTone.Good && exactTenRow.Bars.Single().Tone == PanelTone.Good,
+            "remaining ==10% stays Good when expiry is >3 days away");
+
+        var zeroWithSoonExpiry = new ApiCreditState(
+            ApiCreditProvider.OpenAI,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.OpenAI, null, "USD", 0m,
+                [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 0m, 100m, soonExpiry, null, Now.AddDays(-28))],
+                null),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var zeroSoonRow = ApiCreditPanelModel.Section([zeroWithSoonExpiry], Now)!.Rows.Single();
+        Check(zeroSoonRow.Tone == PanelTone.Danger,
+            "zero balance takes Danger over 3-day Caution");
+
+        var claudeLowPromoNoPurchased = new ApiCreditState(
+            ApiCreditProvider.Claude,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.Claude, null, "USD", 5.00m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 0m, null, null),
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 5.00m, 100.00m, Now.AddDays(30), "Synthetic Promo", Now.AddDays(-5))
+                ],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var claudeLowPromoRow = ApiCreditPanelModel.Section([claudeLowPromoNoPurchased], Now)!.Rows.Single();
+        Check(claudeLowPromoRow.Tone == PanelTone.Caution && claudeLowPromoRow.Bars.Single().Tone == PanelTone.Caution,
+            "Claude with $0 purchased and <10% promo sets both row and bar to Caution");
+
+        var claudeLowPromoWithPurchased = new ApiCreditState(
+            ApiCreditProvider.Claude,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.Claude, null, "USD", 55.00m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.Purchased, "USD", 50.00m, null, null),
+                    new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 5.00m, 100.00m, Now.AddDays(30), "Synthetic Promo", Now.AddDays(-5))
+                ],
+                Now.AddDays(30)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var claudeMixedRow = ApiCreditPanelModel.Section([claudeLowPromoWithPurchased], Now)!.Rows.Single();
+        Check(claudeMixedRow.Tone == PanelTone.Good && claudeMixedRow.Bars.Single().Tone == PanelTone.Caution,
+            "Claude with positive purchased balance keeps row Good while <10% promo bar is Caution");
+
+        // 17. Google monthly (CREDIT_TYPE_MONTHLY) merged bar across expiry dates + Welcome credit (Vertex 체험) + other item
+        var monthlyExpSoon = Now.AddDays(20); // 2035-05-05 09:00 KST -> 만료 5/5
+        var monthlyExpLater = Now.AddDays(50);
+        var welcomeExpSoon = Now.AddDays(2); // Within 3d Caution, must NOT affect Google row amount/expiry/tone
+        var otherExpSoon = Now.AddDays(1); // Within 3d Caution & <10% remaining, must NOT affect Google row
+        var googleClassified = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi,
+                null,
+                "KRW",
+                150000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 120000m, 150000m,
+                        welcomeExpSoon, "Welcome credit", Now.AddDays(-28)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 5000m, 100000m,
+                        otherExpSoon, "Synthetic Bonus Grant", Now.AddDays(-29)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 15000m,
+                        monthlyExpSoon, "Google Developer CREDIT_TYPE_MONTHLY A", Now.AddDays(-10)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 15000m, 15000m,
+                        monthlyExpLater, "Google Developer CREDIT_TYPE_MONTHLY B", Now)
+                ],
+                otherExpSoon),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var googleClassifiedRow = ApiCreditPanelModel.Section([googleClassified], Now)!.Rows.Single();
+        Check(googleClassifiedRow.ValueText == "₩25,000 · 만료 5/5 · 조회 04-15 09:00" &&
+              googleClassifiedRow.Tone == PanelTone.Good,
+            "Google row amount, expiry, and tone use only CREDIT_TYPE_MONTHLY buckets and ignore Welcome/other items");
+        Check(googleClassifiedRow.Bars.Count == 3 && googleClassifiedRow.OverflowBarCount == 0,
+            "Google renders separate other bar, Vertex 체험 bar, and single merged 월 지급분 bar");
+        // Sorted by soonest expiry: Synthetic Bonus Grant (+1d), Vertex 체험 (+2d), 월 지급분 (+20d)
+        var otherBar = googleClassifiedRow.Bars[0];
+        var welcomeBar = googleClassifiedRow.Bars[1];
+        var monthlyBar = googleClassifiedRow.Bars[2];
+        Check(otherBar.LabelText == "Synthetic Bonus Grant" && otherBar.Tone == PanelTone.Caution,
+            "non-monthly non-welcome Google item stays a separate bar with its own tone");
+        Check(welcomeBar.LabelText == "Vertex 체험" &&
+              welcomeBar.Tone == PanelTone.Caution &&
+              welcomeBar.ValueText == "₩120,000 · 20% 사용 · 2일 남음" &&
+              welcomeBar.ElapsedPercent is not null,
+            "Welcome credit renders as Vertex 체험 bar with pacing marker");
+        Check(monthlyBar.LabelText == "월 지급분" &&
+              monthlyBar.BucketCount == 2 &&
+              monthlyBar.Tone == PanelTone.Good &&
+              monthlyBar.ValueText == "₩25,000 (2건) · 16.7% 사용 · 20일 남음" &&
+              Math.Abs(monthlyBar.UsedPercent - (5000.0 / 30000.0 * 100.0)) < 0.001 &&
+              monthlyBar.ElapsedPercent is null &&
+              monthlyBar.ComparisonText is null &&
+              monthlyBar.SoonestExpiryUtc == monthlyExpSoon,
+            "Google CREDIT_TYPE_MONTHLY buckets merge across expiry dates into one 월 지급분 bar with soonest expiry and no pacing marker");
+        Check(googleClassifiedRow.Detail.Contains("가용 합계: ₩25,000", StringComparison.Ordinal) &&
+              googleClassifiedRow.Detail.Contains("Vertex 체험 크레딧 잔액: ₩120,000", StringComparison.Ordinal) &&
+              googleClassifiedRow.Detail.Contains("Vertex 체험 크레딧: ₩120,000 / ₩150,000", StringComparison.Ordinal) &&
+              googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Google Developer CREDIT_TYPE_MONTHLY A): ₩10,000 / ₩15,000", StringComparison.Ordinal) &&
+              googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Google Developer CREDIT_TYPE_MONTHLY B): ₩15,000 / ₩15,000", StringComparison.Ordinal) &&
+              googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Synthetic Bonus Grant): ₩5,000 / ₩100,000", StringComparison.Ordinal),
+            "Google detail separates monthly 가용 합계, Vertex 체험 크레딧 잔액, and lists all buckets individually");
+
+        // Google with only Welcome credit (no monthly credits) shows ₩0 Danger row + Vertex 체험 bar
+        var googleWelcomeOnly = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 100000m,
+                [new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 100000m, 150000m, Now.AddDays(60), "Welcome credit", Now.AddDays(-10))],
+                Now.AddDays(60)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var welcomeOnlyRow = ApiCreditPanelModel.Section([googleWelcomeOnly], Now)!.Rows.Single();
+        Check(welcomeOnlyRow.ValueText == "₩0 · 조회 04-15 09:00" &&
+              welcomeOnlyRow.Tone == PanelTone.Danger &&
+              welcomeOnlyRow.Bars.Single().LabelText == "Vertex 체험" &&
+              welcomeOnlyRow.Detail.Contains("가용 합계: ₩0", StringComparison.Ordinal) &&
+              welcomeOnlyRow.Detail.Contains("Vertex 체험 크레딧 잔액: ₩100,000", StringComparison.Ordinal),
+            "Google without monthly credits shows ₩0 Danger row while keeping Vertex 체험 bar and detail");
+
+        // Expired Welcome credit still triggers HasExpiredActiveBucket across all buckets
+        var googleExpiredWelcome = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 110000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 100000m, 150000m, pastExpiry, "Welcome credit", Now.AddDays(-91)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 15000m, monthlyExpSoon, "Google CREDIT_TYPE_MONTHLY", Now.AddDays(-10))
+                ],
+                pastExpiry),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var expiredWelcomeRow = ApiCreditPanelModel.Section([googleExpiredWelcome], Now)!.Rows.Single();
+        Check(expiredWelcomeRow.ValueText.StartsWith(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal) &&
+              expiredWelcomeRow.Tone == PanelTone.Caution &&
+              expiredWelcomeRow.Bars.Count == 0,
+            "HasExpiredActiveBucket still checks all Google buckets including Welcome credit");
 
         return count;
     }
