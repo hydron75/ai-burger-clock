@@ -710,6 +710,26 @@ internal static class ApiCreditPanelModelTests
               expiredWelcomeRow.Bars.Count == 0,
             "HasExpiredActiveBucket still checks all Google buckets including Welcome credit");
 
+        // Unnamed Google CloudCredit buckets (e.g. remote export v2 snapshots) fall back to total reading summary
+        var googleUnnamedOnly = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "KRW", 25000m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 10000m, 15000m, monthlyExpSoon, null, Now.AddDays(-10)),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "KRW", 15000m, 15000m, monthlyExpLater, null, Now)
+                ],
+                monthlyExpSoon),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var unnamedGoogleRow = ApiCreditPanelModel.Section([googleUnnamedOnly], Now)!.Rows.Single();
+        Check(unnamedGoogleRow.ValueText == "₩25,000 · 만료 5/5 · 조회 04-15 09:00" &&
+              unnamedGoogleRow.Tone == PanelTone.Good &&
+              unnamedGoogleRow.Tone != PanelTone.Danger &&
+              unnamedGoogleRow.Detail.Contains("가용 합계: ₩25,000", StringComparison.Ordinal),
+            "Google reading with only unnamed CloudCredit buckets falls back to total balance, soonest expiry, and non-Danger tone");
+
         return count;
     }
 }

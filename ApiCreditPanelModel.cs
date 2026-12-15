@@ -100,6 +100,25 @@ internal static class ApiCreditPanelModel
                 WelcomeTotalAvailable: 0m);
         }
 
+        bool hasNamedCloudCredit = false;
+        foreach (var bucket in reading.Buckets)
+        {
+            if (bucket.Kind == ApiCreditBucketKind.CloudCredit && !string.IsNullOrWhiteSpace(bucket.Name))
+            {
+                hasNamedCloudCredit = true;
+                break;
+            }
+        }
+        if (!hasNamedCloudCredit)
+        {
+            return new(
+                reading.TotalAvailable,
+                ComputeRowGranted(reading.Buckets),
+                reading.SoonestExpiryUtc,
+                HasWelcomeCredit: false,
+                WelcomeTotalAvailable: 0m);
+        }
+
         decimal monthlyTotal = 0m;
         decimal welcomeTotal = 0m;
         bool hasWelcome = false;

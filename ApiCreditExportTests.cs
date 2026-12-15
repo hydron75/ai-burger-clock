@@ -174,6 +174,10 @@ internal static class ApiCreditExportTests
             ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
             Reading: remoteGoogle.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteGoogle.CheckedAtUtc);
         var remoteGoogleRow = ApiCreditPanelModel.Section([remoteGoogleState], GeneratedAtUtc)!.Rows.Single();
+        Check(remoteGoogleRow.ValueText.StartsWith("₩150,000.75 · 만료 7/1", StringComparison.Ordinal) &&
+              !remoteGoogleRow.ValueText.StartsWith("₩0", StringComparison.Ordinal) &&
+              remoteGoogleRow.Tone == PanelTone.Good,
+            "remote Google snapshot without bucket names keeps non-zero total row value, soonest expiry, and non-Danger tone");
         Check(remoteGoogleRow.Bars.Count == 3 &&
               remoteGoogleRow.Bars.All(b => b.BucketCount == 1 && !b.ValueText.Contains("(2건)", StringComparison.Ordinal) && b.ElapsedPercent is not null),
             "remote panel model keeps different-expiry buckets separate even when sharing opaque GroupId");
