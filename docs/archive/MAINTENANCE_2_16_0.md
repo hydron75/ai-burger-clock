@@ -58,7 +58,7 @@
 | `source-candidate.zip` | `B31D7D0C6EC787B9F6843C378826BC2139C2031E940AFA5B2B73E41C2289F285` |
 | `deployed.exe` | `5C9711FF5FFA26A199256AAD2AF52263109126B84E9D5CDB4003C3F0F4429BA1` |
 
-이전 버전 복원이 필요한 경우 사용자가 운영 앱을 종료한 뒤 백업의 `previous.exe` 해시를 대조하고 Windows 외부 복원 절차를 적용합니다. [Windows 배포 절차](WINDOWS_DEPLOYMENT.md)
+이전 버전 복원이 필요한 경우 사용자가 운영 앱을 종료한 뒤 백업의 `previous.exe` 해시를 대조하고 Windows 외부 복원 절차를 적용합니다. [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md)
 
 ## 최종 EXE
 

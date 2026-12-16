@@ -61,6 +61,10 @@ Claude·OpenAI와 마찬가지로 로그인 직후 한 번 조회하고 이후 *
 - ProductVersion `2.19.0+8a17f5ad28b3e01cc3e0206f9427ce116bd259ab`
 - SHA-256 `8E8C8DC6766A397EFAC73BBC086B25ACCBBB4E627AFA06B02BEADD4E29A2FE89`
 
+## 배포 후 사용자 확인
+
+2026-12-13 Windows 2.19.0 Google 로그인 성공.
+
 ## 수행하지 않은 검증
 
-운영 앱의 Google 로그인은 사용자가 직접 진행합니다. 교체 후 Claude·OpenAI 실제 조회, 일일 제한 소진, 알림 노출, 재부팅 후 자동 시작과 절전 복귀는 확인하지 않았습니다.
+교체 후 Claude·OpenAI 실제 조회, 일일 제한 소진, 알림 노출, 재부팅 후 자동 시작과 절전 복귀는 확인하지 않았습니다.
