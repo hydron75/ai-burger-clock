@@ -972,3 +972,30 @@ smoke 실패 원인은 **확정하지 못했다.** 2회째 직후 확인한 커�
 
 ### 수행하지 않은 검증 (0.19.0 배포)
 배포 번들 자체의 native smoke, `0.19.0` 교체 직후 운영 앱에서의 3개 제공사 실조회 바·경과선 화면 확인, 장시간·절전 복귀 관찰, 0.18.0으로 되돌리기.
+## 126. 2.23.0 배포 (main `f014e5c`)
+
+2026-12-16. 사용자 승인(배포 진행 및 `--allow-xcode-mismatch` 사용 승인, 2026-12-16)에 따라 Mac 2.21.2 / build 54를 **2.23.0 / build 55**로 교체했다. PR #333(API 크레딧 막대·행 색 기준 보완, Google `CREDIT_TYPE_MONTHLY` 단일 `"월 지급분"` 막대 통합, `"Welcome credit"` 분리 및 이름 없는 원격 v2 폴백)과 PR #334(Mac 버전 `2.23.0 / build 55`)를 싣는다. 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절). 시각은 KST이며 실제 금액·계정 정보·화면 원문·로컬 절대 경로는 기록하지 않았다.
+
+### 기준
+| 항목 | 값 |
+|---|---|
+| 빌드 소스 main | `f014e5c` (PR #334 병합, 앞선 PR #333 `013dd2c` 포함) |
+| 도구 (`--allow-xcode-mismatch` 사용) | Xcode **27.3 (27C47)**, `.NET macos` 워크로드 **`27.2.10029/10.0.100`** (요구 Xcode **27.2**), `.NET SDK` **`10.0.405`** |
+
+### 저장소 경로 빌드와 실행 (2026-12-16)
+`main` `f014e5c`, 작업 트리 깨끗한 상태에서 AGENTS.md "Mac 배포" 절 순서로 진행했다.
+
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 2.21.2 / 54 앱 실행 중(PID 18886). `--quit-running`의 종료 요청 뒤 정상 종료 확인 |
+| 빌드 | `bash Mac/build.sh --quit-running --allow-xcode-mismatch` (19:14:17~19:14:54 KST, `artifacts/mac-build/xcode-mismatch.log` 기록 확인, 종료 코드 0). Shared.Tests **292,778 PASS** (`API credit panel wording/tones/details` 66건, `API credit export v1/v2` 175건 포함), 경고 0 / 오류 0, `libe_sqlite3.dylib` arm64 확인 |
+| `--allow-xcode-mismatch` | 사용(`-p:ValidateXcodeVersion=false`). Xcode 27.3(27C47) / macos 워크로드 27.2.10029(요구 Xcode 27.2) / .NET SDK 10.0.405 조합. 같은 조건에서의 native smoke는 배포 확인 범위 밖이라 미실행 |
+| 번들 | `CFBundleShortVersionString` **2.23.0**, `CFBundleVersion` **55**, `codesign --verify --deep --strict` 통과(종료 코드 0) |
+| 실행 | `open`으로 실행. 프로세스 **1개**(PID 91136) |
+| SHA-256 실행 파일 | `e2f111032c27fc650491b9a84719bdc49a61f2ea1f2620d02e6c97b740ce0419` |
+| SHA-256 앱 DLL | `d8780db0a6e757152ad8228d1cf3a32948e97ca116cce01fe09b70055296083f` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| LaunchServices 등록 수 | **1** (`lsregister -dump \| grep -c 'identifier:.*com.hydron75.aiburgerclock'`) |
+| 로그인 항목 (`sfltool dumpbtm`, sudo 없음) | `AI Burger Clock` (`Type: app (0x2)`, `Bundle Identifier: com.hydron75.aiburgerclock`, `Identifier: 2.com.hydron75.aiburgerclock`, `Disposition: [enabled, allowed, not notified] (0x3)`, `Generation: 0`) |
+
+### 수행하지 않은 검증 (2.23.0 배포)
+운영 앱 실행 중이므로 배포 번들의 native `--smoke-test` 미실행. 실행 후 팝오버의 실제 화면 문구 및 자동 실행 표시 문구(12/14 재빌드 뒤 서명 변경에 따른 자동 실행 풀림 여부 포함), 재로그인 뒤 실제 자동 실행 동작, 2.21.2로 되돌리기.
