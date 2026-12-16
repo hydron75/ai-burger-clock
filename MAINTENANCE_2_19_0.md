@@ -61,9 +61,9 @@ Claude·OpenAI와 마찬가지로 로그인 직후 한 번 조회하고 이후 *
 - ProductVersion `2.19.0+8a17f5ad28b3e01cc3e0206f9427ce116bd259ab`
 - SHA-256 `8E8C8DC6766A397EFAC73BBC086B25ACCBBB4E627AFA06B02BEADD4E29A2FE89`
 
-## 배포 후 사용자 확인
+## 사용자 확인 기록
 
-2026-12-13 Windows 2.19.0 Google 로그인 성공.
+2026-12-13 사용자 확인(기기 미지정) — 운영 앱 Google 로그인 정상. Windows 운영 앱에서의 성공 여부는 미확인입니다.
 
 ## 수행하지 않은 검증
 
