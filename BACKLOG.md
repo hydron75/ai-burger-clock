@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.23.0에 반영 · API 크레딧 표시
+
+- #333에서 막대별 주의 색상과 Google AI 월 지급분 통합, Vertex 체험 분리, 이름이 없을 때 전체 잔액 표시를 반영했습니다. [Windows 2.23.0 배포 기록](MAINTENANCE_2_23_0.md)
+
 ## Windows 2.21.2에 반영 · 종료 처리와 검사 안정성
 
 - #326·#327에서 API 크레딧 조회 중 종료 처리와 Claude 경고 예외 처리를 개선하고 자체 클래스의 비공개 멤버 리플렉션을 검사에서 제거했습니다. [Windows 2.21.2 배포 기록](MAINTENANCE_2_21_2.md)
@@ -46,7 +50,7 @@
 
 ## Windows 2.16.0에 반영 · P6 Google AI 상태와 agy 자동 업데이트
 
-- #236·#237의 Google AI 공식 상태 출처와 상세 링크, #235의 앱에서 실행하는 agy 자동 업데이트 비활성화를 포함합니다. [Windows 2.16.0 배포 기록](MAINTENANCE_2_16_0.md)
+- #236·#237의 Google AI 공식 상태 출처와 상세 링크, #235의 앱에서 실행하는 agy 자동 업데이트 비활성화를 포함합니다. [Windows 2.16.0 배포 기록](docs/archive/MAINTENANCE_2_16_0.md)
 
 ## Windows 2.15.0에 반영 · P5 Antigravity 공식 CLI
 
