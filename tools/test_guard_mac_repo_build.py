@@ -105,7 +105,7 @@ def main():
             # PR #257 P1 bypasses: option values after cd Mac or cwd=Mac must not hide implicit Mac target.
             ("deny", main_repo, "cd Mac && dotnet build -c Release", "PR #257 P1: cd Mac + -c Release"),
             ("deny", main_repo, "cd Mac && dotnet build --configuration Release", "cd Mac + --configuration Release"),
-            ("deny", main_repo, "cd Mac && dotnet publish -c Release -r osx-arm64 -f net10.0-macos27.2 -o /tmp/out", "cd Mac + multiple option-value flags"),
+            ("deny", main_repo, "cd Mac && dotnet publish -c Release -r osx-arm64 -f net10.0-macos27.3 -o /tmp/out", "cd Mac + multiple option-value flags"),
             ("deny", main_repo, "cd Mac && dotnet build -v minimal --artifacts-path /tmp/art", "cd Mac + -v and --artifacts-path"),
             ("deny", main_repo, "cd Mac && dotnet build -p WarningLevel=4", "cd Mac + -p MSBuild property"),
             ("deny", main_repo, "cd Mac && dotnet build 2>&1", "cd Mac + stderr redirection"),
