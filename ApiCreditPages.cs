@@ -89,6 +89,19 @@ internal static partial class ApiCreditPages
         return true;
     }
 
+    // Path parts of sign-in, sign-up and verification pages. The login window waits on these instead of reopening billing.
+    private static readonly string[] SignInPathParts =
+        ["login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso", "check-email", "enter-code"];
+
+    // A signed-in console page other than billing on the provider's own host: the login window opens billing once more
+    // from there. Sign-in pages are waited on. host is the billing page's host; Google passes the chosen billing account.
+    internal static bool IsReturnPage(ApiCreditProvider provider, string? url, string host,
+        string? expectedGoogleBillingAccountId = null) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        uri.Host == host && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
+        !IsAllowedUrl(provider, url, expectedGoogleBillingAccountId) &&
+        !SignInPathParts.Any(part => uri.AbsolutePath.Contains(part, StringComparison.OrdinalIgnoreCase));
+
     internal static bool IsAllowedUrl(ApiCreditProvider provider, string? url, string? expectedGoogleBillingAccountId = null)
     {
         if (!TryParseSecureHttpsUri(url, out var uri)) return false;

@@ -450,6 +450,25 @@ def check_history_docs(root, errors):
                 )
 
 
+# The login-window "return page" judgement (sign-in path parts) lives once in ApiCreditPages.IsReturnPage.
+API_CREDIT_HOST_FILES = ("WindowsClaudeCreditWeb.cs", "Mac/MacApiCreditWeb.cs")
+API_CREDIT_SIGN_IN_LITERALS = ('"check-email"', '"enter-code"', '"signin"', '"sign-in"', '"oauth"')
+
+
+def check_api_credit_return_page(root, errors):
+    for rel in API_CREDIT_HOST_FILES:
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        for number, line in enumerate(read_text(path).splitlines(), 1):
+            found = [literal for literal in API_CREDIT_SIGN_IN_LITERALS if literal in line]
+            if found:
+                errors.append(
+                    f"{rel}:{number} repeats the API credit sign-in path list ({', '.join(found)}); "
+                    "call ApiCreditPages.IsReturnPage instead."
+                )
+
+
 def check_repository(root):
     errors = []
     check_shared_sources(root, errors)
@@ -457,6 +476,7 @@ def check_repository(root):
     check_versions_and_packages(root, errors)
     check_core_docs(root, errors)
     check_history_docs(root, errors)
+    check_api_credit_return_page(root, errors)
     return errors
 
 
@@ -472,7 +492,7 @@ def main():
         print(f"\nFound {len(errors)} repository invariant violation(s).", file=sys.stderr)
         return 1
 
-    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, markdown links/anchors, and history doc limits")
+    print("PASS repository invariants: shared sources, test wiring, versions/plist/packages, markdown links/anchors, history doc limits, and the shared API credit return-page rule")
     return 0
 
 

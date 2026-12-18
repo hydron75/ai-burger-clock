@@ -59,11 +59,7 @@ internal sealed class CreditSite
         ApiCreditPages.Parse(Provider, page, DateTimeOffset.UtcNow, TimeZoneInfo.Local, AccountId);
 
     internal bool IsReturnPage(string source) =>
-        Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
-        uri.Host == billing.Host && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
-        !ApiCreditPages.IsAllowedUrl(Provider, source) &&
-        !new[] { "login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso", "check-email", "enter-code" }
-            .Any(part => uri.AbsolutePath.Contains(part, StringComparison.OrdinalIgnoreCase));
+        ApiCreditPages.IsReturnPage(Provider, source, billing.Host, AccountId);
 }
 
 internal sealed class WindowsCreditWeb(Control dispatcher, string directory, CreditSite site)

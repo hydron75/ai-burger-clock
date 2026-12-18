@@ -348,6 +348,27 @@ def main():
             None,
         ),
         (
+            "API credit host repeats sign-in path list (Mac)",
+            lambda r: write_file(
+                r, "Mac/MacApiCreditWeb.cs",
+                'namespace AiBurgerClock;\nstatic class X { static string[] P = ["login", "check-email", "enter-code"]; }\n',
+            ),
+            "Mac/MacApiCreditWeb.cs:2 repeats the API credit sign-in path list",
+        ),
+        (
+            "API credit host repeats sign-in path list (Windows)",
+            lambda r: write_file(r, "WindowsClaudeCreditWeb.cs", 'namespace AiBurgerClock;\n// "oauth"\n'),
+            "WindowsClaudeCreditWeb.cs:2 repeats the API credit sign-in path list",
+        ),
+        (
+            "API credit hosts call the shared return-page rule",
+            lambda r: (
+                write_file(r, "WindowsClaudeCreditWeb.cs", "namespace AiBurgerClock;\n// ApiCreditPages.IsReturnPage\n"),
+                write_file(r, "Mac/MacApiCreditWeb.cs", "namespace AiBurgerClock;\n// ApiCreditPages.IsReturnPage\n"),
+            ),
+            None,
+        ),
+        (
             "CLAUDE.md missing @AGENTS.md",
             lambda r: write_file(r, "CLAUDE.md", "# Separate rules\n"),
             "CLAUDE.md must reference @AGENTS.md",

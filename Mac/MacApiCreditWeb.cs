@@ -132,11 +132,7 @@ internal static class MacApiCreditPage
 
     // A signed-in console page other than billing: billing is opened once more from there. Sign-in pages are waited on.
     internal static bool IsReturnPage(MacApiCreditSite site, string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps &&
-        uri.Host == site.Host && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
-        !IsBilling(site, url) &&
-        !new[] { "login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso", "check-email", "enter-code" }
-            .Any(part => uri.AbsolutePath.Contains(part, StringComparison.OrdinalIgnoreCase));
+        ApiCreditPages.IsReturnPage(site.Provider, url, site.Host, site.AccountId);
 
     // Only the origin of a page outside billing is kept, for the shared "sign-in needed" judgement.
     private static string? Origin(string url) =>

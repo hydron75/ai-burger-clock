@@ -236,6 +236,44 @@ internal static class ApiCreditPageTests
             }
         }
 
+        // 5b. Login-window return page: a signed-in console page on the provider's own host, never billing or sign-in.
+        foreach (var (provider, billingUrl, googleId, console) in new (ApiCreditProvider, string, string?, string)[]
+                 {
+                     (ApiCreditProvider.Claude, ApiCreditPages.ClaudeUrl, null, "https://platform.claude.com/dashboard"),
+                     (ApiCreditProvider.OpenAI, ApiCreditPages.OpenAiUrl, null, "https://platform.openai.com/dashboard"),
+                     (ApiCreditProvider.GoogleAi, SyntheticGoogleUrl, SyntheticGoogleBillingId,
+                         "https://console.cloud.google.com/billing/01AAAA-BBBBBB-CCCCCC/overview")
+                 })
+        {
+            string host = new Uri(billingUrl).Host;
+            string origin = "https://" + host;
+            Check(ApiCreditPages.IsReturnPage(provider, console, host, googleId), $"{provider} console page returns to billing");
+            Check(!ApiCreditPages.IsReturnPage(provider, billingUrl, host, googleId), $"{provider} billing is not a return page");
+            foreach (string part in new[]
+                     {
+                         "login", "signin", "sign-in", "signup", "auth", "verify", "oauth", "callback", "sso", "check-email", "enter-code"
+                     })
+            {
+                Check(!ApiCreditPages.IsReturnPage(provider, $"{origin}/{part}", host, googleId), $"{provider} waits on /{part}");
+                Check(!ApiCreditPages.IsReturnPage(provider, $"{origin}/x/{part.ToUpperInvariant()}/y", host, googleId),
+                    $"{provider} waits on /{part} in any case and position");
+            }
+            foreach (string bad in new[]
+                     {
+                         console.Replace("https://", "http://"), console.Replace("https://", "https://user:pass@"),
+                         console.Replace(host, host + ":444"), console.Replace(host, host + ".example.invalid"),
+                         "https://example.test/dashboard", "not-a-url", ""
+                     })
+            {
+                Check(!ApiCreditPages.IsReturnPage(provider, bad, host, googleId), $"{provider} rejects untrusted return page");
+            }
+        }
+        Check(ApiCreditPages.IsReturnPage(ApiCreditProvider.GoogleAi, SyntheticGoogleUrl, "console.cloud.google.com", null) &&
+              ApiCreditPages.IsReturnPage(ApiCreditProvider.GoogleAi, SyntheticGoogleUrl, "console.cloud.google.com", "02AAAA-BBBBBB-CCCCCC"),
+            "Google credits page of an unchosen or other account is not billing");
+        Check(!ApiCreditPages.IsReturnPage(ApiCreditProvider.Claude, ApiCreditPages.OpenAiUrl, "platform.claude.com"),
+            "another provider's page is not a return page");
+
         // Google-specific destination guards (missing ID, mismatched ID, wrong sub-path)
         Check(ApiCreditPages.Parse(ApiCreditProvider.GoogleAi, new(SyntheticGoogleUrl, GoogleKoCredits), Now, Kst, null)
             .Failure == new ApiCreditFailure(ApiCreditFailureKind.LoginRequired, "google.destination"),
