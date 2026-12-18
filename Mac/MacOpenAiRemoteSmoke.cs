@@ -535,8 +535,9 @@ internal static class MacOpenAiRemoteSmoke
 
         await VerifyOriginTokenPairingAsync();
         await VerifyRefreshBeforeRestoreAsync();
+        await VerifyAutoResumeAfterLoginRequiredAsync();
 
-        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open)";
+        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
     }
 
     // Verifies that replacing origin/token never pairs a new token with the old origin when settings persistence fails.
@@ -696,5 +697,85 @@ internal static class MacOpenAiRemoteSmoke
             }
             finally { Directory.Delete(directory, recursive: true); }
         }
+    }
+
+    // The automatic loop stops on LoginRequired. A later manual read that succeeds must start it again.
+    private static async Task VerifyAutoResumeAfterLoginRequiredAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-auto-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            MacOpenAiRemoteSettings.Save(Path.Combine(directory, MacOpenAiRemoteSettings.FileName),
+                new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false));
+            var secrets = new FakeSecretStore();
+            secrets.Values[MacOpenAiRemoteCredits.KeychainAccount(directory)] = SyntheticToken;
+
+            DateTimeOffset clock = new(2035, 5, 4, 3, 0, 0, TimeSpan.Zero);
+            long seq = 0;
+            bool loginRequired = true;
+            var http = new HttpRecorder();
+            // Each wait of the automatic loop for its next hour; the check decides when that hour comes.
+            var waits = System.Threading.Channels.Channel.CreateUnbounded<TaskCompletionSource>();
+            async Task<TaskCompletionSource?> NextWaitAsync()
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { return await waits.Reader.ReadAsync(limit.Token); }
+                catch (OperationCanceledException) { return null; }
+            }
+
+            var controller = new MacOpenAiRemoteCredits(
+                store, secrets, new FakeSetupPrompt(), (_, _, _) => { }, () => { },
+                new FakeHttpHandler(http, (_, _) => Task.FromResult(EnvelopeResponse(loginRequired
+                    ? new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
+                        Failure: new(ApiCreditFailureKind.LoginRequired, "openai.login"))
+                    : OkOpenAiState(9.00m, clock.AddMinutes(-2), null), clock, ++seq))),
+                () => clock,
+                waitForAutoWake: async (wake, _, token) =>
+                {
+                    var due = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    waits.Writer.TryWrite(due);
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    Task signal = wake.WaitAsync(waiting.Token);
+                    if (await Task.WhenAny(signal, due.Task) == signal)
+                    {
+                        await signal;
+                        return true;
+                    }
+                    waiting.Cancel();
+                    try { await signal; return true; }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+                });
+            controller.Start();
+            await controller.RestoreTask;
+
+            TaskCompletionSource? first = await NextWaitAsync();
+            Check(first is not null, "the automatic loop did not start.");
+            first!.SetResult();
+            for (int i = 0; i < 100 && controller.State.Failure?.Kind != ApiCreditFailureKind.LoginRequired; i++)
+                await Task.Delay(50);
+            await controller.RefreshTask;
+            Check(http.Requests == 1 && controller.State.Failure?.Kind == ApiCreditFailureKind.LoginRequired,
+                "the automatic read did not report LoginRequired.");
+
+            clock = clock.AddSeconds(61);
+            loginRequired = false;
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(http.Requests == 2 && controller.State is { Failure: null, Reading.TotalAvailable: 9.00m },
+                "the manual read after LoginRequired did not succeed.");
+            TaskCompletionSource? resumed = await NextWaitAsync();
+            Check(resumed is not null, "automatic reads did not resume after a successful manual read.");
+
+            clock = clock.AddHours(1);
+            resumed!.SetResult();
+            for (int i = 0; i < 100 && http.Requests < 3; i++) await Task.Delay(50);
+            await controller.RefreshTask;
+            Check(http.Requests == 3, "the resumed automatic loop did not read.");
+            await controller.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 }
