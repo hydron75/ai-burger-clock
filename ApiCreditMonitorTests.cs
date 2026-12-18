@@ -340,6 +340,52 @@ internal static class ApiCreditMonitorTests
                 "first lookup on new KST day sets count = 1");
         }
 
+        // 5b. The first read of a changed Google billing account runs despite an earlier read that is still running
+        // or ended within 60s; signing in to the same account again keeps the cooldown
+        const string OtherGoogleId = "0F0F0F-ABCDEF-654321";
+        foreach (bool inFlight in new[] { true, false })
+        {
+            now = new DateTimeOffset(2035, 4, 21, 1, 0, 0, TimeSpan.Zero);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var urls = new List<string>();
+            var switchReader = new FakePageReader(async (_, url, token) =>
+            {
+                lock (urls) urls.Add(url);
+                if (urls.Count == 1)
+                {
+                    entered.TrySetResult();
+                    if (inFlight) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+                return new ApiCreditPageLoad(url, GoogleOkText);
+            });
+            using var switchMon = new ApiCreditMonitor(switchReader, utcNow: Clock, timeZone: Kst);
+            string label = inFlight ? "in-flight read" : "read ended within 60s";
+            switchMon.SetProviderActive(ApiCreditProvider.GoogleAi, SyntheticGoogleId);
+            var oldRead = switchMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (!inFlight) await oldRead;
+
+            // Same order as both hosts on a billing account change.
+            switchMon.SetProviderOff(ApiCreditProvider.GoogleAi);
+            await switchMon.WaitReadAsync(ApiCreditProvider.GoogleAi).WaitAsync(TimeSpan.FromSeconds(5));
+            await oldRead;
+            await switchMon.ClearCacheAsync(ApiCreditProvider.GoogleAi);
+            switchMon.SetProviderActive(ApiCreditProvider.GoogleAi, OtherGoogleId);
+            await switchMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
+            var switched = switchMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.GoogleAi);
+            Check(switchReader.Calls == 2 && urls[1] == ApiCreditPages.GoogleBillingUrl(OtherGoogleId) &&
+                  switched.Reading?.TotalAvailable == 65.00m && switched.DailyCountUsed == 2,
+                "first read of a changed billing account runs after an " + label);
+            Check(switchMon.RequestProviderRefresh(ApiCreditProvider.GoogleAi) == ApiCreditRefreshBlockReason.Cooldown,
+                "cooldown applies again after the first read, " + label);
+
+            switchMon.SetProviderOff(ApiCreditProvider.GoogleAi);
+            await switchMon.ClearCacheAsync(ApiCreditProvider.GoogleAi);
+            switchMon.SetProviderActive(ApiCreditProvider.GoogleAi, OtherGoogleId);
+            await switchMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
+            Check(switchReader.Calls == 2, "signing in to the same billing account keeps the cooldown, " + label);
+        }
+
         // 6. Manual refresh deduplication during in-flight read
         now = new DateTimeOffset(2035, 4, 22, 1, 0, 0, TimeSpan.Zero);
         var inFlightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

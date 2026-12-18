@@ -119,6 +119,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<ApiCreditProvider, ProviderRun> runs;
     private string? googleBillingAccountId;
+    private string? lastReadGoogleAccountId;
     private Task? runner;
     private Task? lifetimeCancellation;
     private int activeHolders;
@@ -636,9 +637,13 @@ internal sealed class ApiCreditMonitor : IDisposable
                     int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
                         ? entry.DailyCountUsed : 0;
 
+                    // The cooldown of another Google billing account must not drop the first read of the new one.
+                    // Signing in to the same account again keeps the cooldown, and the daily limit always applies.
+                    bool accountChanged = provider == ApiCreditProvider.GoogleAi &&
+                        googleBillingAccountId != lastReadGoogleAccountId;
                     var effectiveState = entry.State with
                     {
-                        CooldownUntilUtc = entry.CooldownUntilUtc,
+                        CooldownUntilUtc = accountChanged ? null : entry.CooldownUntilUtc,
                         DailyCountDateKst = todayKst,
                         DailyCountUsed = usedToday
                     };
@@ -657,6 +662,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                         }
                         googleId = googleBillingAccountId;
                         url = ApiCreditPages.GoogleBillingUrl(googleId!);
+                        lastReadGoogleAccountId = googleId;
                     }
                     else
                     {
