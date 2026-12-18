@@ -51,6 +51,11 @@ internal static class ProviderStatusTests
         Expect("Unrelated linked incident ignored", Page([Component("ChatGPT", "operational"), Component("Images", "major_outage", "image")], [Incident("Service failure", "critical", [new { id = "image" }])]), OfficialStatus.Operational);
         Expect("Image-only incident with ChatGPT broad component ignored", Page([Component("ChatGPT", "operational", "chat")], [Incident("ChatGPT image generation failure", "major", [new { id = "chat" }])]), OfficialStatus.Operational);
         Expect("Agent API billing impact none ignored", Page([Component("Agent", "operational")], [Incident("Overbilling for OpenAI-hosted containers in the Agent API", "none")]), OfficialStatus.Operational);
+        // 2026-12-18 official shape: support-desk incident, impact none, no component links.
+        Expect("OpenAI support request incident ignored", Page([Component("ChatGPT", "operational")], [Incident("Issue creating new support requests", "none", status: "monitoring")]), OfficialStatus.Operational);
+        Expect("OpenAI support case incident ignored", Page([Component("ChatGPT", "operational")], [Incident("Delays in support case responses", "minor")]), OfficialStatus.Operational);
+        Expect("Codex wording beats support exclusion", Page([Component("Codex Web", "operational")], [Incident("Codex errors and support requests delayed", "minor")]), OfficialStatus.Degraded);
+        Expect("Support exclusion is OpenAI-only", Page([Component("claude.ai", "operational")], [Incident("Issue creating new support requests", "none")]), OfficialStatus.Unknown, ProviderKind.Claude);
         Expect("Unknown incident scope not assumed healthy", Page([Component("ChatGPT", "operational")], [Incident("Elevated error rates", "major")]), OfficialStatus.Unknown);
         Expect("Unknown impact-none incident not assumed unrelated", Page([Component("ChatGPT", "operational")], [Incident("Investigating elevated errors", "none")]), OfficialStatus.Unknown);
         Expect("Unknown incident lifecycle unknown", Page([Component("ChatGPT", "operational")], [Incident("ChatGPT issue", "major", status: "new-state")]), OfficialStatus.Unknown);

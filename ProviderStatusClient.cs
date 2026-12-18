@@ -451,7 +451,8 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
             return ContainsAny(name, "console", "government") && !ContainsAny(name, "claude code", "claude.ai", "claude api", "cowork");
         // A specific Agent/Codex capability mentioned alongside an excluded product remains relevant.
         if (ContainsAny(name, "codex", "deep research", "chatgpt work", "conversation", "file upload", "connector", "agent mode", "chatgpt search")) return false;
-        return ContainsAny(name, "sora", "voice", "image", "realtime", "embedding", "fine-tun", "fedramp", "ads ", "billing", "overbilling");
+        return ContainsAny(name, "sora", "voice", "image", "realtime", "embedding", "fine-tun", "fedramp", "ads ", "billing", "overbilling",
+            "support request", "support case", "support ticket");
     }
 
     private static bool IncidentTitleRelevant(ProviderKind provider, string title) =>
