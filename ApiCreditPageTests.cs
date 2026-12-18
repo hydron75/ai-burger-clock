@@ -367,6 +367,15 @@ internal static class ApiCreditPageTests
         Check(openAiExpired.IsSuccess && openAiExpired.Reading is { Currency: "USD", TotalAvailable: 0m, Buckets.Count: 0, SoonestExpiryUtc: null },
             "OpenAI all-expired/inactive table returns $0.00 cleanly");
 
+        foreach (string loading in new[]
+                 {
+                     "Credit Grants\nUSD\nReceived\tState\tBalance\tExpires",
+                     "Credit Grants\nUSD\nUS$0.00 / US$0.00\nReceived\tState\tBalance\tExpires\n\n"
+                 })
+            Check(ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl, loading), Now, Kst)
+                .Failure == new ApiCreditFailure(ApiCreditFailureKind.FormatChanged, "openai.missing-rows"),
+                "OpenAI table header without rows is not a zero balance");
+
         const string openAiZeroAvailableWithEarlierExpiry = """
             Credit Grants
             USD

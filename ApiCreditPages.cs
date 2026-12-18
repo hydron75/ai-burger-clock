@@ -482,10 +482,12 @@ internal static partial class ApiCreditPages
             return Fail(ApiCreditFailureKind.FormatChanged, "openai.missing-heading");
 
         var activeBuckets = new List<ApiCreditBucket>();
+        bool hasRows = false;
         for (int i = headerLine + 1; i < lines.Length; i++)
         {
             string raw = lines[i];
             if (string.IsNullOrWhiteSpace(raw)) continue;
+            hasRows = true;
 
             string[] cols = raw.Split('\t');
             if (cols.Length != 4)
@@ -522,6 +524,9 @@ internal static partial class ApiCreditPages
 
         if (activeBuckets.Count == 0)
         {
+            // A header without rows may be a table that is still loading, so it is never read as a zero balance.
+            if (!hasRows)
+                return Fail(ApiCreditFailureKind.FormatChanged, "openai.missing-rows");
             if (fallbackCurrency is null)
                 return Fail(ApiCreditFailureKind.FormatChanged, "openai.missing-currency");
             return Ok(new ApiCreditReading(
