@@ -16,6 +16,9 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
     internal const string IncidentsUrl = "https://data.x.ai/status/incidents.json";
     internal const string HealthyReason = "정상 · 진행 중 장애 없음(공식 사건 피드 기준)";
     internal const string ExpiryNote = "해결 표시 없이 피드에서 사라짐(24시간 경과로 해제)";
+    internal const string TrackingResetNote = "사건 추적값 손상 뒤 정상 응답 24시간 지속(추적 초기화)";
+    // Stored as a missing item, so the healthy-response clock of damaged tracking survives a restart.
+    private const string LostTrackingId = "?";
     internal static readonly TimeSpan MissingGracePeriod = TimeSpan.FromHours(24);
     private const int MaximumTrackedIncidents = 256;
     private readonly Dictionary<string, string> unresolved = new(StringComparer.Ordinal);
@@ -30,7 +33,14 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         if (cached.Provider != ProviderKind.Xai) return;
         expiryNote = cached.XaiIncidentExpiryNote;
         recoveryUnconfirmed = cached.XaiRecoveryUnconfirmed;
-        if (cached.PendingXaiIncidentIds == "?") { incompleteTracking = true; return; }
+        if (cached.PendingXaiIncidentIds == LostTrackingId)
+        {
+            incompleteTracking = true;
+            foreach (var missing in cached.XaiMissingIncidents)
+                if (missing.Id == LostTrackingId && missing.MissingSinceUtc <= cached.CheckedAtUtc)
+                    missingSince[LostTrackingId] = missing.MissingSinceUtc;
+            return;
+        }
         string ids = cached.PendingXaiIncidentIds;
         if (ids.Length == 0 && cached.Status != OfficialStatus.Operational)
         {
@@ -120,6 +130,7 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         // Seeing the same identity, even with an uncertain shape, cancels absence.
         foreach (string id in reading.Seen) missingSince.Remove(id);
         bool absenceConfirmed = reading.Issues.Count == 0;
+        bool openIncident = reading.Uncertain.Count > 0;
         var expired = new List<string>();
         foreach (var previous in unresolved)
         {
@@ -147,15 +158,33 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         foreach (var current in reading.Active)
         {
             if (unresolved.Count >= MaximumTrackedIncidents && !unresolved.ContainsKey(current.Key))
-                incompleteTracking = true;
+                incompleteTracking = openIncident = true;
             else unresolved[current.Key] = current.Value;
         }
-        if (incompleteTracking) reading.Issues.Add("미해결 사건 추적 범위를 확인할 수 없음");
         var problems = reading.Findings.Where(item => item.Status != OfficialStatus.Operational)
             .Distinct().OrderByDescending(item => item.Status).ThenBy(item => item.Service, StringComparer.Ordinal).ToArray();
         if (problems.Length > 0) recoveryUnconfirmed = false;
+        if (incompleteTracking)
+        {
+            // The lost identities cannot be matched again. Release them like a missing incident: after
+            // 24 hours without a problem. An unreadable receipt neither restarts nor completes the clock.
+            if (openIncident || problems.Length > 0) missingSince.Remove(LostTrackingId);
+            else if (absenceConfirmed)
+            {
+                if (!missingSince.TryGetValue(LostTrackingId, out var since) || now < since)
+                    missingSince[LostTrackingId] = now;
+                else if (now - since >= MissingGracePeriod)
+                {
+                    incompleteTracking = false;
+                    missingSince.Remove(LostTrackingId);
+                    expiryNote = TrackingResetNote;
+                    recoveryUnconfirmed = true;
+                }
+            }
+            if (incompleteTracking) reading.Issues.Add("미해결 사건 추적 범위를 확인할 수 없음");
+        }
         string pending = string.Join(",", unresolved.Keys.Order(StringComparer.Ordinal));
-        if (pending.Length > 2048 || incompleteTracking) pending = "?";
+        if (pending.Length > 2048 || incompleteTracking) pending = LostTrackingId;
 
         string issue = Clean(string.Join(" · ", reading.Issues), 1000);
         // Only confirmed statuses enter this severity ordering; Unknown is never a fabricated outage.
@@ -171,7 +200,8 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
                 .Select(item => item.Item1 + (item.Item2 is null ? " [수신 실패]" : " [응답 수신]"))))
         {
             PendingXaiIncidentIds = pending,
-            XaiMissingIncidents = missingSince.OrderBy(item => item.Key, StringComparer.Ordinal)
+            // The store accepts only missing IDs that are also pending.
+            XaiMissingIncidents = missingSince.Where(item => !incompleteTracking || item.Key == LostTrackingId).OrderBy(item => item.Key, StringComparer.Ordinal)
                 .Select(item => new XaiMissingIncident(item.Key, item.Value)).ToArray(),
             XaiIncidentExpiryNote = expiryNote,
             XaiRecoveryUnconfirmed = recoveryUnconfirmed,

@@ -147,11 +147,34 @@ internal static class AiStudioStatusTests
         Check(monitor.Snapshot().Single(s => s.Provider == ProviderKind.Gemini) is
             { Status: OfficialStatus.Degraded, GoogleSources.WorkspaceStatus: OfficialStatus.Operational } && changes > 0,
             "monitor publishes the combined read and notifies its existing subscribers");
+        var schedule = AgentSchedule.GetSnapshot(new DateTimeOffset(2026, 10, 27, 1, 0, 0, TimeSpan.Zero));
+        Check(schedule.State == AgentState.FullThrottle, "recovery alerts are checked during work recommendations");
+        var ticker = new StatusTicker();
+        ProviderStatus Google() => monitor.Snapshot().Single(s => s.Provider == ProviderKind.Gemini);
+        IReadOnlyList<ProviderAlert> Alerts() => ticker.Tick(schedule, [Google()], TickReason.Timer).ProviderAlerts;
+        Check(Alerts().Count == 0, "first observed Studio issue is the alert baseline");
         reader.Throw = true;
         await monitor.RefreshAiStudioAsync(reader, CancellationToken.None);
-        Check(monitor.Snapshot().Single(s => s.Provider == ProviderKind.Gemini) is
-            { Status: OfficialStatus.Operational, GoogleSources.StudioStatus: OfficialStatus.Unknown },
-            "failed independent read changes only the Studio sub-status");
+        Check(Google() is { Status: OfficialStatus.Unknown, GoogleSources: { WorkspaceStatus: OfficialStatus.Operational, StudioStatus: OfficialStatus.Unknown } } &&
+            Alerts().Count == 0, "a failed read after a Studio issue is CHECK without a recovery alert");
+        await monitor.RefreshAiStudioAsync(reader, CancellationToken.None);
+        Check(Google().Status == OfficialStatus.Unknown && Alerts().Count == 0, "repeated failed reads stay CHECK");
+        reader.Throw = false;
+        reader.Page = Healthy;
+        await monitor.RefreshAiStudioAsync(reader, CancellationToken.None);
+        Check(Google().Status == OfficialStatus.Operational && Alerts() is [{ Recovered: true }] && Alerts().Count == 0,
+            "a read normal status sends one recovery alert");
+        reader.Throw = true;
+        await monitor.RefreshAiStudioAsync(reader, CancellationToken.None);
+        Check(Google() is { Status: OfficialStatus.Operational, GoogleSources.StudioStatus: OfficialStatus.Unknown },
+            "failed independent read without a prior issue changes only the Studio sub-status");
+        reader.Throw = false;
+        reader.Page = active;
+        await monitor.RefreshAiStudioAsync(reader, CancellationToken.None);
+        now += StatusMonitor.AiStudioPollInterval + StatusMonitor.AiStudioRequestTimeout;
+        await monitor.RefreshOnceAsync();
+        Check(Google() is { Status: OfficialStatus.Unknown, GoogleSources.WorkspaceStatus: OfficialStatus.Operational },
+            "an outdated Studio issue is CHECK instead of normal");
         return count;
     }
 

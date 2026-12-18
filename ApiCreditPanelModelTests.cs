@@ -617,7 +617,7 @@ internal static class ApiCreditPanelModelTests
         var monthlyExpSoon = Now.AddDays(20); // 2035-05-05 09:00 KST -> 만료 5/5
         var monthlyExpLater = Now.AddDays(50);
         var welcomeExpSoon = Now.AddDays(2); // Within 3d Caution, must NOT affect Google row amount/expiry/tone
-        var otherExpSoon = Now.AddDays(1); // Within 3d Caution & <10% remaining, must NOT affect Google row
+        var otherExpSoon = Now.AddDays(1); // Within 3d Caution & <10% remaining, counts in the Google row
         var googleClassified = new ApiCreditState(
             ApiCreditProvider.GoogleAi,
             Mode: ApiCreditSourceMode.Active,
@@ -640,9 +640,9 @@ internal static class ApiCreditPanelModelTests
             CheckedAtUtc: Now,
             LastSuccessfulCheckUtc: Now);
         var googleClassifiedRow = ApiCreditPanelModel.Section([googleClassified], Now)!.Rows.Single();
-        Check(googleClassifiedRow.ValueText == "₩25,000 · 만료 5/5 · 조회 04-15 09:00" &&
-              googleClassifiedRow.Tone == PanelTone.Good,
-            "Google row amount, expiry, and tone use only CREDIT_TYPE_MONTHLY buckets and ignore Welcome/other items");
+        Check(googleClassifiedRow.ValueText == "₩30,000 · 만료 4/16 · 조회 04-15 09:00" &&
+              googleClassifiedRow.Tone == PanelTone.Caution,
+            "Google row amount, expiry, and tone use every credit except Welcome");
         Check(googleClassifiedRow.Bars.Count == 3 && googleClassifiedRow.OverflowBarCount == 0,
             "Google renders separate other bar, Vertex 체험 bar, and single merged 월 지급분 bar");
         // Sorted by soonest expiry: Synthetic Bonus Grant (+1d), Vertex 체험 (+2d), 월 지급분 (+20d)
@@ -665,13 +665,32 @@ internal static class ApiCreditPanelModelTests
               monthlyBar.ComparisonText is null &&
               monthlyBar.SoonestExpiryUtc == monthlyExpSoon,
             "Google CREDIT_TYPE_MONTHLY buckets merge across expiry dates into one 월 지급분 bar with soonest expiry and no pacing marker");
-        Check(googleClassifiedRow.Detail.Contains("가용 합계: ₩25,000", StringComparison.Ordinal) &&
+        Check(googleClassifiedRow.Detail.Contains("가용 합계: ₩30,000", StringComparison.Ordinal) &&
               googleClassifiedRow.Detail.Contains("Vertex 체험 크레딧 잔액: ₩120,000", StringComparison.Ordinal) &&
               googleClassifiedRow.Detail.Contains("Vertex 체험 크레딧: ₩120,000 / ₩150,000", StringComparison.Ordinal) &&
               googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Google Developer CREDIT_TYPE_MONTHLY A): ₩10,000 / ₩15,000", StringComparison.Ordinal) &&
               googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Google Developer CREDIT_TYPE_MONTHLY B): ₩15,000 / ₩15,000", StringComparison.Ordinal) &&
               googleClassifiedRow.Detail.Contains("Cloud 크레딧 (Synthetic Bonus Grant): ₩5,000 / ₩100,000", StringComparison.Ordinal),
-            "Google detail separates monthly 가용 합계, Vertex 체험 크레딧 잔액, and lists all buckets individually");
+            "Google detail separates the non-trial 가용 합계, Vertex 체험 크레딧 잔액, and lists all buckets individually");
+
+        // A named credit that is neither monthly nor the trial is available balance, not zero
+        var googleOtherOnly = new ApiCreditState(
+            ApiCreditProvider.GoogleAi,
+            Mode: ApiCreditSourceMode.Active,
+            Reading: new ApiCreditReading(
+                ApiCreditProvider.GoogleAi, null, "USD", 300m,
+                [
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 300m, 300m, Now.AddDays(60), "Synthetic Startup Grant"),
+                    new ApiCreditBucket(ApiCreditBucketKind.CloudCredit, "USD", 0m, 10m, Now.AddDays(20), "Synthetic CREDIT_TYPE_MONTHLY")
+                ],
+                Now.AddDays(60)),
+            CheckedAtUtc: Now,
+            LastSuccessfulCheckUtc: Now);
+        var otherOnlyRow = ApiCreditPanelModel.Section([googleOtherOnly], Now)!.Rows.Single();
+        Check(otherOnlyRow.ValueText == "$300.00 · 만료 6/14 · 조회 04-15 09:00" &&
+              otherOnlyRow.Tone == PanelTone.Good &&
+              otherOnlyRow.Detail.Contains("가용 합계: $300.00", StringComparison.Ordinal),
+            "Google row counts another named credit when the monthly grant is used up");
 
         // Google with only Welcome credit (no monthly credits) shows ₩0 Danger row + Vertex 체험 bar
         var googleWelcomeOnly = new ApiCreditState(

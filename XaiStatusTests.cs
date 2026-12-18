@@ -238,6 +238,7 @@ internal static class XaiStatusTests
         CheckMissingIncidentRelease(Check);
         CheckResolutionAfterScopeChange(Check);
         CheckMissingIncidentExpiry(Check);
+        CheckLostTrackingReset(Check);
         var detail = StatusPanelModel.Card(baseline, AgentState.FullThrottle);
         Check(detail.Detail.Contains("공식 사건 피드 기준", StringComparison.Ordinal) &&
             !detail.Detail.Contains("사용량 보기", StringComparison.Ordinal) &&
@@ -701,6 +702,36 @@ internal static class XaiStatusTests
     private static ProviderStatus ReadAt(XaiStatusFeed tracker, DateTimeOffset at, string rss = EmptyRss) =>
         tracker.Parse(rss, SummaryJson, IncidentsJson, at);
 
+    private static void CheckLostTrackingReset(Action<bool, string> check)
+    {
+        static XaiStatusFeed Damaged()
+        {
+            var feed = new XaiStatusFeed();
+            feed.Restore(new ProviderStatus(ProviderKind.Xai, OfficialStatus.Unknown, Now, Now, "Synthetic") { PendingXaiIncidentIds = "?" });
+            return feed;
+        }
+        var tracker = Damaged();
+        var first = ReadAt(tracker, Now);
+        check(first.Status == OfficialStatus.Unknown && first.PendingXaiIncidentIds == "?" &&
+            first.XaiMissingIncidents.Single() == new XaiMissingIncident("?", Now), "damaged tracking starts its 24-hour clock at the first healthy receipt");
+        var unreadable = tracker.Parse(null, SummaryJson, IncidentsJson, Now.AddHours(24));
+        check(unreadable.Status == OfficialStatus.Unknown && unreadable.XaiMissingIncidents.Single().MissingSinceUtc == Now,
+            "an unreadable receipt neither completes nor restarts the clock");
+        var restarted = new XaiStatusFeed(); restarted.Restore(first);
+        check(ReadAt(restarted, Now.AddHours(24).AddMilliseconds(-1)).Status == OfficialStatus.Unknown, "damaged tracking stays CHECK before 24 hours");
+        var reset = ReadAt(restarted, Now.AddHours(24));
+        check(reset.Status == OfficialStatus.Operational && reset.PendingXaiIncidentIds.Length == 0 && reset.XaiMissingIncidents.Count == 0 &&
+            reset.XaiIncidentExpiryNote == XaiStatusFeed.TrackingResetNote && reset.XaiRecoveryUnconfirmed,
+            "24 healthy hours reset damaged tracking without claiming a confirmed recovery");
+        var interrupted = Damaged();
+        _ = ReadAt(interrupted, Now);
+        var outage = ReadAt(interrupted, Now.AddHours(12), Rss(Item()));
+        check(outage.Status == OfficialStatus.PartialOutage && outage.XaiMissingIncidents.Count == 0, "an outage restarts the clock");
+        _ = ReadAt(interrupted, Now.AddHours(13), Rss(Item(state: "resolved")));
+        check(ReadAt(interrupted, Now.AddHours(36)).Status == OfficialStatus.Unknown &&
+            ReadAt(interrupted, Now.AddHours(37)).Status == OfficialStatus.Operational, "24 hours count from the first healthy receipt after the outage");
+    }
+
     private static void CheckMissingIncidentExpiry(Action<bool, string> check)
     {
         DateTimeOffset firstMissing = Now.AddMinutes(5);
@@ -935,6 +966,12 @@ internal static class XaiStatusTests
                 "IDs-only legacy migration preserves CHECK until its new 24-hour boundary");
             check((await RestartPollAsync(Now.AddDays(4), offline: false)).Status == OfficialStatus.Operational,
                 "IDs-only legacy migration expires at exactly 24 hours from its first valid absence");
+            var damaged = missing with { PendingXaiIncidentIds = "?", XaiMissingIncidents = [], CheckedAtUtc = Now.AddDays(4), LastSuccessfulCheckUtc = Now.AddDays(4) };
+            await store.SaveProviderAsync(damaged, AgentSchedule.GetSnapshot(Now), Recommendation.Check);
+            check((await RestartPollAsync(Now.AddDays(5), offline: false)).XaiMissingIncidents.SingleOrDefault() == new XaiMissingIncident("?", Now.AddDays(5)) &&
+                (await RestartPollAsync(Now.AddDays(6).AddMilliseconds(-1), offline: false)).Status == OfficialStatus.Unknown &&
+                (await RestartPollAsync(Now.AddDays(6), offline: false)).Status == OfficialStatus.Operational,
+                "SQLite keeps the damaged-tracking clock across restarts");
             foreach (string invalidKind in new[] { "string Version", "duplicate Missing ID", "future missing time", "oversized v2" })
             {
                 await store.SaveProviderAsync(missing, AgentSchedule.GetSnapshot(firstMissing), Recommendation.Check);
