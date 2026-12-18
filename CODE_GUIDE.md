@@ -1,12 +1,12 @@
 # 소스코드, 쉬운 말로 읽기
 
-**Windows 2.23.0 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 매시 11분 자동 조회와 제공사별 60초 대기·하루 30회 제한을 적용합니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 자동·수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 종류·이름(원격은 그룹 번호)·통화와 KST 만료일로 지급분을 묶습니다. Google AI 월 지급분은 만료일과 무관하게 합치고 Vertex 체험을 분리합니다. [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 v2로 송신하고 v1·v2를 읽습니다. [배포 기록](MAINTENANCE_2_23_0.md)
+**Windows 2.23.1 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 매시 11분 자동 조회와 제공사별 60초 대기·하루 30회 제한을 적용합니다. Google 결제 계정 변경 뒤 첫 조회에는 직전 계정의 대기 시간을 적용하지 않습니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 자동·수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 종류·이름(원격은 그룹 번호)·통화와 KST 만료일로 지급분을 묶습니다. Google AI 월 지급분은 만료일과 무관하게 합치고, 행 합계에서는 Vertex 체험만 제외합니다. [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 v2로 송신하고 v1·v2를 읽습니다. [배포 기록](MAINTENANCE_2_23_1.md)
 
 **Windows 2.16.4 기준**으로 [QuotaEarlyResetNotifications.cs](QuotaEarlyResetNotifications.cs)와 [QuotaPendingAlertPolicy.cs](QuotaPendingAlertPolicy.cs)가 주간 조기 초기화 판정과 대기 알림의 재검증에 새 주간 창 조건을 적용합니다. [2.16.4 배포 기록](MAINTENANCE_2_16_4.md)
 
 **Windows 2.16.2 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 검증된 RSS·JSON 해결 표시를 같은 공개 ID의 미해결 추적에 반영합니다. 사건의 제품 경로가 새로워도 적용합니다. 합성 RSS·JSON과 재시작 복원 검사는 [XaiStatusTests.cs](XaiStatusTests.cs)에 있습니다. [2.16.2 배포 기록](MAINTENANCE_2_16_2.md)
 
-**Windows 2.16.1 기준**으로 [WindowsRunningInstance.cs](WindowsRunningInstance.cs)가 같은 세션의 운영 앱에 정상 종료 신호를 보냅니다. [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1)은 대화형 Smoke·Deploy 작업에서 저장소가 `main`이고 실행할 스크립트에 로컬 변경이 없는지 확인한 뒤 요청과 결과를 처리합니다. [2.16.1 배포 기록](MAINTENANCE_2_16_1.md)
+**Windows 2.16.1 기준**으로 [WindowsRunningInstance.cs](WindowsRunningInstance.cs)가 같은 세션의 운영 앱에 정상 종료 신호를 보냅니다. [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1)은 대화형 Smoke·Deploy 작업에서 저장소가 `main`이고 실행할 스크립트에 로컬 변경이 없는지 확인한 뒤 요청과 결과를 처리합니다. [2.16.1 배포 기록](docs/archive/MAINTENANCE_2_16_1.md)
 
 **Windows 2.16.0 기준**으로 [AiStudioStatusPage.cs](AiStudioStatusPage.cs)가 공개 상태 화면에서 읽은 문구를 판정하고, [StatusMonitor.cs](StatusMonitor.cs)가 15분마다 별도 조회해 Workspace와 상태를 합칩니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 조회 동안만 별도 WebView2를 만들고 해제합니다. [AccountQuotaClient.cs](AccountQuotaClient.cs)는 앱에서 시작한 agy에 자동 업데이트 비활성화 환경 변수를 전달합니다. [2.16.0 배포 기록](docs/archive/MAINTENANCE_2_16_0.md)
 
@@ -410,7 +410,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.0 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 42개, 공통 검사 입구 1개로 총 226개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.1 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 42개, 공통 검사 입구 1개로 총 226개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|

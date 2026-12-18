@@ -1,8 +1,10 @@
-# AI Burger Clock 2.23.0
+# AI Burger Clock 2.23.1
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.23.0(2026-12-16 KST)**에서 각 API 크레딧 막대의 색으로 잔액 부족과 만료 임박을 알립니다. Google AI 월 지급분과 Vertex 체험 크레딧을 구분합니다. [최신 변경·검사·배포](MAINTENANCE_2_23_0.md)
+**Windows 2.23.1(2026-12-18 KST)**에서 Antigravity 한도 알림 예외와 API 크레딧 조회·합계를 바로잡았습니다. AI Studio 장애 뒤 조회에 실패하면 CHECK를 표시하고 정상 응답을 확인한 뒤에만 정상화 알림을 보냅니다. [최신 변경·검사·배포](MAINTENANCE_2_23_1.md)
+
+**Windows 2.23.0(2026-12-16 KST)**에서 각 API 크레딧 막대의 색으로 잔액 부족과 만료 임박을 알립니다. Google AI 월 지급분과 Vertex 체험 크레딧을 구분합니다. [2.23.0 변경·검사·배포](MAINTENANCE_2_23_0.md)
 
 **Windows 2.21.2(2026-12-14 KST)**에서 API 크레딧 조회 중 앱을 종료할 때의 대기 처리와 Claude 로그인 경고의 예외 처리를 개선했습니다. [2.21.2 변경·검사·배포](MAINTENANCE_2_21_2.md)
 
@@ -199,11 +201,11 @@ Provider는 여기서 **ChatGPT·Claude·Gemini 같은 서비스 구분**을 뜻
 
 공식 페이지는 Windows 기본 브라우저로 열립니다. 미리 정해 둔 공식 주소만 사용하며, 가져온 공지 속 임의의 링크를 실행하지 않습니다.
 
-**Claude·OpenAI·Google AI API 크레딧(Windows 2.23.0)**
+**Claude·OpenAI·Google AI API 크레딧(Windows 2.23.1)**
 
 일반적으로 같은 종류·이름·통화의 크레딧은 KST 만료일이 같을 때만 합산합니다. 만료일을 모르는 항목은 날짜가 있는 항목과 분리합니다. 막대의 채움은 사용률, 세로선은 마지막 조회 시점까지 지난 기간의 비율입니다. 이전 값이거나 기간을 계산할 수 없으면 세로선을 숨깁니다. 만료가 가까운 순서로 최대 3개까지 보여 줍니다. 나머지는 해당 행에 마우스를 올려 확인하세요. 만료 경고가 보이면 **지금 조회**로 갱신하세요.
 
-막대별로 잔액이 지급액의 10% 미만이거나 만료까지 3일 이내이면 주의 색으로 표시합니다. Google AI의 **월 지급분**은 만료일이 달라도 한 막대로 합치고 가장 빠른 만료일을 표시합니다. 이 막대에는 경과선이 없습니다. Welcome credit은 **Vertex 체험**으로 분리합니다. Google Cloud 크레딧 이름을 하나도 확인할 수 없으면 전체 잔액을 표시합니다.
+막대별로 잔액이 지급액의 10% 미만이거나 만료까지 3일 이내이면 주의 색으로 표시합니다. Google AI의 **월 지급분**은 만료일이 달라도 한 막대로 합치고 가장 빠른 만료일을 표시합니다. 이 막대에는 경과선이 없습니다. Welcome credit은 **Vertex 체험**으로 따로 표시합니다. Google AI **행 합계**에는 Vertex 체험만 빼고 월 지급분과 그 밖의 크레딧을 모두 더합니다. Google Cloud 크레딧 이름을 하나도 확인할 수 없으면 전체 잔액을 표시합니다.
 
 Claude는 메일의 로그인 링크를 눌러 브라우저에 나온 코드를 앱의 로그인 창에 붙여넣으세요. OpenAI는 패스키 등 평소 쓰는 방식으로 로그인하세요. OpenAI 조회는 기본으로 꺼져 있습니다.
 
@@ -436,6 +438,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_23_1.md](MAINTENANCE_2_23_1.md)는 한도 알림, 공식 상태 판정, API 크레딧 조회·합계 수정과 Windows 2.23.1 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_0.md](MAINTENANCE_2_23_0.md)는 크레딧 막대 색상과 Google AI 지급분 구분, Windows 2.23.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_2.md](MAINTENANCE_2_21_2.md)는 Windows 2.21.2의 종료 처리와 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_1.md](MAINTENANCE_2_21_1.md)는 KST 만료일별 크레딧 표시와 Windows 2.21.1 검사·배포 결과를 설명합니다.
@@ -447,7 +450,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_16_4.md](MAINTENANCE_2_16_4.md)는 새 주간 창 조건, Windows 배포와 첫 한도 조회의 판정 기록을 설명합니다.
 - [MAINTENANCE_2_16_3.md](MAINTENANCE_2_16_3.md)는 Antigravity 알림 판정과 상세 기록 반영, Windows 배포 및 운영 진단 확인을 기록합니다.
 - [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)는 xAI 미해결 추적 수정과 Quit·Smoke·Deploy·Run을 이용한 배포 결과를 기록합니다.
-- [MAINTENANCE_2_16_1.md](MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
+- [MAINTENANCE_2_16_1.md](docs/archive/MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_0.md](docs/archive/MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
 - [MAINTENANCE_2_15_0.md](docs/archive/MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
 - [MAINTENANCE_2_14_2.md](docs/archive/MAINTENANCE_2_14_2.md)에는 Google AI 상태 표시, 사이트 v22, 내장 PDB 확인과 외부 배포 기록이 있습니다.
