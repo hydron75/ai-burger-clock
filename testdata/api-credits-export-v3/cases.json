@@ -1,0 +1,1632 @@
+{
+  "description": "Synthetic only. Invented API credit v3 cross-host contract cases.",
+  "cases": [
+    {
+      "id": "normal-three",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "mixed-states-and-zero-balance",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 2,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:00:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "loginRequired",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:50:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 0,
+            "soonestExpiryUtc": null,
+            "buckets": [
+              {
+                "kind": "purchased",
+                "currency": "USD",
+                "remainingAmount": 0,
+                "grantedAmount": null,
+                "expiresAtUtc": null,
+                "grantedAtUtc": null,
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "off",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "all-none",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 3,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": true
+    },
+    {
+      "id": "monthly-across-expiries-and-vertex",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "monthly"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 3,
+                "googleCreditCategory": "monthly"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true,
+      "expectedGoogleRow": {
+        "totalAvailable": 30000.25,
+        "soonestExpiryUtc": "2036-03-05T00:00:00+00:00"
+      }
+    },
+    {
+      "id": "unnamed-fallback",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true,
+      "expectedGoogleRow": {
+        "totalAvailable": 150000.75,
+        "soonestExpiryUtc": "2035-07-01T00:00:00+00:00"
+      }
+    },
+    {
+      "id": "vertex-other-unnamed",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true,
+      "expectedGoogleRow": {
+        "totalAvailable": 30000.25,
+        "soonestExpiryUtc": "2036-03-05T00:00:00+00:00"
+      }
+    },
+    {
+      "id": "vertex-unnamed-other",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true,
+      "expectedGoogleRow": {
+        "totalAvailable": 30000.25,
+        "soonestExpiryUtc": "2036-03-05T00:00:00+00:00"
+      }
+    },
+    {
+      "id": "only-vertex",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "vertexTrial"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": true,
+      "expectedGoogleRow": {
+        "totalAvailable": 0,
+        "soonestExpiryUtc": null
+      }
+    },
+    {
+      "id": "invalid-bad-value",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "Monthly"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-bad-type",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": 1
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-empty",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": ""
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-missing-category",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-provider",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "monthly"
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-kind",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-private-field",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 3,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other",
+                "name": "synthetic"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v2-category",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 2,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 1,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T00:05:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:00:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 42.15,
+            "soonestExpiryUtc": "2035-05-20T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 42.15,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-20T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "OpenAI",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:02:00+00:00",
+            "currency": "USD",
+            "totalAvailable": 101.25,
+            "soonestExpiryUtc": "2035-05-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 91.25,
+                "grantedAmount": 100.0,
+                "expiresAtUtc": "2035-05-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              },
+              {
+                "kind": "promotional",
+                "currency": "USD",
+                "remainingAmount": 10.0,
+                "grantedAmount": 10.0,
+                "expiresAtUtc": "2036-02-15T00:00:00+00:00",
+                "grantedAtUtc": "2035-02-15T00:00:00+00:00",
+                "groupId": null,
+                "googleCreditCategory": null
+              }
+            ]
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "ok",
+            "checkedAtUtc": "2035-04-15T00:04:00+00:00",
+            "currency": "KRW",
+            "totalAvailable": 150000.75,
+            "soonestExpiryUtc": "2035-07-01T00:00:00+00:00",
+            "buckets": [
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 120000.5,
+                "grantedAmount": 150000.0,
+                "expiresAtUtc": "2035-07-01T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-01T00:00:00+00:00",
+                "groupId": 1,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 10000.25,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-03-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-03-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              },
+              {
+                "kind": "cloudCredit",
+                "currency": "KRW",
+                "remainingAmount": 20000.0,
+                "grantedAmount": 20000.0,
+                "expiresAtUtc": "2036-04-05T00:00:00+00:00",
+                "grantedAtUtc": "2035-04-05T00:00:00+00:00",
+                "groupId": 2,
+                "googleCreditCategory": "other"
+              }
+            ]
+          }
+        ]
+      },
+      "expectValid": false
+    },
+    {
+      "id": "invalid-v4",
+      "body": {
+        "schema": "aiburgerclock.export",
+        "schemaVersion": 4,
+        "type": "api-credits",
+        "sourceId": "50000000-0000-4000-8000-000000000010",
+        "seq": 3,
+        "appVersion": "0.0.0-synthetic",
+        "generatedAtUtc": "2035-04-15T01:10:00+00:00",
+        "providers": [
+          {
+            "provider": "Claude",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "OpenAI",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          },
+          {
+            "provider": "GoogleAi",
+            "state": "none",
+            "checkedAtUtc": null,
+            "currency": null,
+            "totalAvailable": null,
+            "soonestExpiryUtc": null,
+            "buckets": []
+          }
+        ]
+      },
+      "expectValid": false
+    }
+  ]
+}

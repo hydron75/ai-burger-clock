@@ -37,6 +37,7 @@
     <EmbeddedResource Include="testdata/quota-export-v3/cases.json" LogicalName="QuotaExportV3Cases.json" />
     <EmbeddedResource Include="testdata/api-credits-export-v1/cases.json" LogicalName="ApiCreditsExportV1Cases.json" />
     <EmbeddedResource Include="testdata/api-credits-export-v2/cases.json" LogicalName="ApiCreditsExportV2Cases.json" />
+    <EmbeddedResource Include="testdata/api-credits-export-v3/cases.json" LogicalName="ApiCreditsExportV3Cases.json" />
   </ItemGroup>
   <Target Name="ExcludeWebView2SdkDocumentation" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>

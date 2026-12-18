@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AiBurgerClock;
 
@@ -116,6 +117,14 @@ internal static class ApiCreditExportTests
         {
             byte[] rawBytes = Encoding.UTF8.GetBytes(item.GetProperty("body").GetRawText());
             bool expectValid = item.GetProperty("expectValid").GetBoolean();
+            // Frozen v2 negative case has no buckets, so it is now a valid v3 envelope.
+            if (id == "invalid-schema-version-3")
+            {
+                var allOff = ApiCreditExportContract.ParseEnvelope(rawBytes);
+                Check(allOff.SchemaVersion == 3 && allOff.Providers.All(p => p.State == "off"),
+                    "frozen all-off v3 fixture needs no bucket fields");
+                continue;
+            }
             if (expectValid)
             {
                 var envelope = ApiCreditExportContract.ParseEnvelope(rawBytes);
@@ -154,15 +163,121 @@ internal static class ApiCreditExportTests
             }
         }
 
-        // 2. Sender serialization matches canonical v2 normal-three fixture, assigns groupId by name, and strips private fields.
+        using var streamV3 = typeof(ApiCreditExportTests).Assembly.GetManifestResourceStream("ApiCreditsExportV3Cases.json")
+            ?? throw new InvalidOperationException("Missing embedded ApiCreditsExportV3Cases.json fixture.");
+        using var fixtureDocV3 = JsonDocument.Parse(streamV3);
+        var fixtureCasesV3 = fixtureDocV3.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(
+            item => item.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        foreach (var (id, item) in fixtureCasesV3)
+        {
+            byte[] raw = Encoding.UTF8.GetBytes(item.GetProperty("body").GetRawText());
+            if (item.GetProperty("expectValid").GetBoolean())
+                Check(ApiCreditExportContract.ParseEnvelope(raw).SchemaVersion == 3, "valid v3 fixture: " + id);
+            else
+                ExpectThrows<InvalidDataException>(() => ApiCreditExportContract.ParseEnvelope(raw), "invalid v3 fixture: " + id);
+        }
+
+        // Reference projection for the site's service GET. Do not re-serialize optional v3 fields as null in v2.
+        foreach (string id in new[] { "normal-three", "mixed-states-and-zero-balance", "all-none" })
+        {
+            var projection = JsonNode.Parse(fixtureCasesV3[id].GetProperty("body").GetRawText())!.AsObject();
+            projection["schemaVersion"] = 2;
+            foreach (var provider in projection["providers"]!.AsArray())
+                foreach (var bucket in provider!["buckets"]!.AsArray())
+                    bucket!.AsObject().Remove("googleCreditCategory");
+            using var projected = JsonDocument.Parse(projection.ToJsonString());
+            Check(JsonElement.DeepEquals(projected.RootElement, fixtureCasesV2[id].GetProperty("body")),
+                "service GET projection matches the frozen v2 snapshot: " + id);
+        }
+
+        // 2. Sender serialization matches canonical v3 normal-three fixture, assigns groupId by name, and strips private fields.
         var normalStates = BuildSyntheticNormalStates();
         byte[] serializedNormal = ApiCreditExportContract.Serialize(
             normalStates, SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion);
         using (var actualDoc = JsonDocument.Parse(serializedNormal))
         {
-            Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCasesV2["normal-three"].GetProperty("body")),
-                "sender JSON matches v2 normal-three shared fixture exactly");
+            Check(JsonElement.DeepEquals(actualDoc.RootElement, fixtureCasesV3["normal-three"].GetProperty("body")),
+                "sender JSON matches v3 normal-three shared fixture exactly");
         }
+        var classified = normalStates.Single(s => s.Provider == ApiCreditProvider.GoogleAi);
+        var original = classified.Reading!;
+        var classifiedBuckets = original.Buckets.ToArray();
+        classifiedBuckets[0] = classifiedBuckets[0] with { Name = "  wELCome CrEdit  " };
+        classifiedBuckets[1] = classifiedBuckets[1] with { Name = "first credit_type_monthly grant" };
+        classifiedBuckets[2] = classifiedBuckets[2] with { Name = "CREDIT_TYPE_MONTHLY second" };
+        var tagged = classified with { Reading = original with { Buckets = classifiedBuckets } };
+        byte[] WriteGoogle(ApiCreditState google) => ApiCreditExportContract.Serialize(
+            normalStates.Select(s => s.Provider == google.Provider ? google : s).ToArray(),
+            SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion);
+        using (var taggedDoc = JsonDocument.Parse(WriteGoogle(tagged)))
+        {
+            Check(JsonElement.DeepEquals(taggedDoc.RootElement, fixtureCasesV3["monthly-across-expiries-and-vertex"].GetProperty("body")),
+                "only category and opaque group leave the device, full wire total and expiry stay intact");
+        }
+        var local = ApiCreditPanelModel.Section([tagged], GeneratedAtUtc)!.Rows.Single();
+        Check(local.Bars.Count == 2 && local.Bars[0].LabelText == "Vertex 체험" &&
+              local.Bars[1].LabelText == "월 지급분" && local.Bars[1].BucketCount == 2 &&
+              local.Bars[1].ElapsedPercent is null && local.ValueText.StartsWith("₩30,000.25", StringComparison.Ordinal),
+            "desktop reference for monthly merge across dates and separate trial");
+        var unnamed = classified with { Reading = original with
+        {
+            Buckets = original.Buckets.Select(b => b with { Name = "  " }).ToArray()
+        } };
+        using (var unnamedDoc = JsonDocument.Parse(WriteGoogle(unnamed)))
+        {
+            Check(JsonElement.DeepEquals(unnamedDoc.RootElement, fixtureCasesV3["unnamed-fallback"].GetProperty("body")),
+                "blank names do not manufacture other categories or group IDs");
+        }
+        var mixedGoogle = original.Buckets.ToArray();
+        mixedGoogle[0] = classifiedBuckets[0];
+        mixedGoogle[1] = mixedGoogle[1] with { Name = "Welcome credit extra" };
+        mixedGoogle[2] = mixedGoogle[2] with { Name = null };
+        var mixedGoogleState = classified with { Reading = original with { Buckets = mixedGoogle } };
+        using (var mixedDoc = JsonDocument.Parse(WriteGoogle(mixedGoogleState)))
+        {
+            Check(JsonElement.DeepEquals(mixedDoc.RootElement, fixtureCasesV3["vertex-other-unnamed"].GetProperty("body")),
+                "trial needs an exact match and other or unnamed credits stay outside monthly grouping");
+        }
+
+        var nonCloud = original.Buckets[0] with { Kind = ApiCreditBucketKind.Purchased, Name = "Welcome credit" };
+        var unrelated = classified with { Reading = original with
+        {
+            Buckets = [nonCloud, original.Buckets[1], original.Buckets[2]]
+        } };
+        Check(ApiCreditExportContract.ParseEnvelope(WriteGoogle(unrelated)).Providers[2].Buckets[0].GoogleCreditCategory is null,
+            "Google non-cloud buckets cannot acquire a trial category");
+        // Expected display values are fixture metadata, never fields of the exported snapshot.
+        void CheckGoogleRow(string id, ApiCreditState state)
+        {
+            var expected = fixtureCasesV3[id].GetProperty("expectedGoogleRow");
+            var amount = ApiCreditPanelModel.FormatMoney("KRW", expected.GetProperty("totalAvailable").GetDecimal());
+            var expiry = expected.GetProperty("soonestExpiryUtc");
+            var suffix = expiry.ValueKind == JsonValueKind.Null
+                ? "" : " · " + ApiCreditPanelModel.FormatShortExpiry(expiry.GetDateTimeOffset());
+            var row = ApiCreditPanelModel.Section([state], GeneratedAtUtc)!.Rows.Single();
+            Check(row.ValueText == $"{amount}{suffix} · {row.CheckedText}", "Google display amount and expiry: " + id);
+        }
+        CheckGoogleRow("unnamed-fallback", unnamed);
+        CheckGoogleRow("monthly-across-expiries-and-vertex", tagged);
+        CheckGoogleRow("vertex-other-unnamed", mixedGoogleState);
+        var unnamedFirst = classified with { Reading = original with
+        {
+            Buckets = [mixedGoogle[0], mixedGoogle[1] with { Name = null }, mixedGoogle[2] with { Name = mixedGoogle[1].Name }]
+        } };
+        using (var unnamedFirstDoc = JsonDocument.Parse(WriteGoogle(unnamedFirst)))
+        {
+            Check(JsonElement.DeepEquals(unnamedFirstDoc.RootElement, fixtureCasesV3["vertex-unnamed-other"].GetProperty("body")),
+                "earliest non-trial credit may be unnamed");
+        }
+        CheckGoogleRow("vertex-unnamed-other", unnamedFirst);
+        var trialOnly = classified with { Reading = original with
+        {
+            Buckets = original.Buckets.Select(b => b with { Name = "Welcome credit" }).ToArray()
+        } };
+        CheckGoogleRow("only-vertex", trialOnly);
+        var mixedRow = ApiCreditPanelModel.Section([mixedGoogleState], GeneratedAtUtc)!.Rows.Single();
+        Check(mixedRow.Bars.Count == 3, "never fold other or unnamed into monthly");
+
         // Remote receiver reproduces grouped recurring bars from opaque groupId without exposing bucket names.
         var remoteNormalEnvelope = ApiCreditExportContract.ParseEnvelope(serializedNormal);
         var remoteGoogle = ApiCreditExportContract.ToProviderSnapshot(remoteNormalEnvelope, ApiCreditProvider.GoogleAi);
@@ -228,7 +343,7 @@ internal static class ApiCreditExportTests
             mixedStates, SyntheticSourceId, 2, new DateTimeOffset(2035, 4, 15, 10, 0, 0, TimeSpan.FromHours(9)), SyntheticAppVersion);
         using (var actualMixed = JsonDocument.Parse(serializedMixed))
         {
-            Check(JsonElement.DeepEquals(actualMixed.RootElement, fixtureCasesV2["mixed-states-and-zero-balance"].GetProperty("body")),
+            Check(JsonElement.DeepEquals(actualMixed.RootElement, fixtureCasesV3["mixed-states-and-zero-balance"].GetProperty("body")),
                 "sender handles LoginRequired strip, transient failure keep, Off strip, provider reorder, and UTC conversion");
         }
 
@@ -243,7 +358,7 @@ internal static class ApiCreditExportTests
             noneStates, SyntheticSourceId, 3, new DateTimeOffset(2035, 4, 15, 1, 10, 0, TimeSpan.Zero), SyntheticAppVersion);
         using (var actualNone = JsonDocument.Parse(serializedNone))
         {
-            Check(JsonElement.DeepEquals(actualNone.RootElement, fixtureCasesV2["all-none"].GetProperty("body")),
+            Check(JsonElement.DeepEquals(actualNone.RootElement, fixtureCasesV3["all-none"].GetProperty("body")),
                 "active without reading serializes as none");
         }
 
