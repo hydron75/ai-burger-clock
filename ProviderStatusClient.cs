@@ -55,6 +55,10 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
     // Confirmed OpenAI incident wording (2026-09-22); do not infer scope from generic Pro/Plus words.
     private static readonly Regex OpenAiPlanUsers = new(@"\bPlus\s+and\s+Pro\s+users\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    // Confirmed support-desk wording (2026-12-18). Only a title that is entirely this wording is
+    // out of scope; mixed titles such as "ChatGPT outage and support request delays" are not.
+    private static readonly Regex OpenAiSupportDesk = new(@"^\s*issues?\s+(with\s+)?creating\s+(new\s+)?support\s+(requests?|cases?|tickets?)[\s.]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public async Task<ProviderStatus> FetchAsync(ProviderKind provider, CancellationToken token, CancellationToken? shutdownToken = null)
     {
@@ -295,7 +299,7 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
                 {
                     // An unscoped incident is not evidence that all Agent components are down.
                     // Unknown is safer than making it green when severity/scope cannot be resolved.
-                    if (hasUnknownLink || !hasKnownUnrelatedLink)
+                    if (hasUnknownLink || (!hasKnownUnrelatedLink && !IsOpenAiSupportDeskIncident(provider, title)))
                     {
                         uncertain = true;
                         uncertainDetails.Add(new(OfficialStatus.Unknown, "", Text(item, "id"), title));
@@ -462,6 +466,9 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
 
     private static bool IsOpenAiPlanIncident(ProviderKind provider, string title) =>
         provider == ProviderKind.OpenAI && OpenAiPlanUsers.IsMatch(title);
+
+    private static bool IsOpenAiSupportDeskIncident(ProviderKind provider, string title) =>
+        provider == ProviderKind.OpenAI && OpenAiSupportDesk.IsMatch(title);
 
     private static bool ContainsAny(string text, params string[] values) =>
         values.Any(value => text.Contains(value, StringComparison.OrdinalIgnoreCase));
