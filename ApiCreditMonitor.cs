@@ -101,7 +101,6 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal long Generation;
         internal ApiCreditRefreshKind? PendingKind;
-        internal bool FirstReadPending;
         internal bool DailyCountLoaded;
         internal string? DailyCountDateKst;
         internal int DailyCountUsed;
@@ -120,6 +119,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<ApiCreditProvider, ProviderRun> runs;
     private string? googleBillingAccountId;
+    private string? lastReadGoogleAccountId;
     private Task? runner;
     private Task? lifetimeCancellation;
     private int activeHolders;
@@ -338,7 +338,6 @@ internal sealed class ApiCreditMonitor : IDisposable
                 DailyCountDateKst: entry.DailyCountDateKst,
                 DailyCountUsed: entry.DailyCountUsed);
             entry.PendingKind = triggerInitialRead ? ApiCreditRefreshKind.LoginInitial : null;
-            entry.FirstReadPending = triggerInitialRead;
             entry.ReadCancellation ??= entry.ActiveRead?.CancelAsync();
             SignalLocked(entry);
         }
@@ -638,11 +637,13 @@ internal sealed class ApiCreditMonitor : IDisposable
                     int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
                         ? entry.DailyCountUsed : 0;
 
-                    // The first read after a sign-in is not held back by the cooldown of an earlier read, which may
-                    // end (and start its cooldown) only after the sign-in. The daily limit still applies.
+                    // The cooldown of another Google billing account must not drop the first read of the new one.
+                    // Signing in to the same account again keeps the cooldown, and the daily limit always applies.
+                    bool accountChanged = provider == ApiCreditProvider.GoogleAi &&
+                        googleBillingAccountId != lastReadGoogleAccountId;
                     var effectiveState = entry.State with
                     {
-                        CooldownUntilUtc = entry.FirstReadPending ? null : entry.CooldownUntilUtc,
+                        CooldownUntilUtc = accountChanged ? null : entry.CooldownUntilUtc,
                         DailyCountDateKst = todayKst,
                         DailyCountUsed = usedToday
                     };
@@ -661,6 +662,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                         }
                         googleId = googleBillingAccountId;
                         url = ApiCreditPages.GoogleBillingUrl(googleId!);
+                        lastReadGoogleAccountId = googleId;
                     }
                     else
                     {
@@ -679,7 +681,6 @@ internal sealed class ApiCreditMonitor : IDisposable
                     kind = entry.PendingKind.Value;
                     entry.ActiveRead = linked;
                     entry.PendingKind = null;
-                    entry.FirstReadPending = false;
                     entry.State = entry.State with
                     {
                         IsRefreshing = true,

@@ -340,7 +340,8 @@ internal static class ApiCreditMonitorTests
                 "first lookup on new KST day sets count = 1");
         }
 
-        // 5b. The first read after a sign-in runs despite an earlier read that is still running or ended within 60s
+        // 5b. The first read of a changed Google billing account runs despite an earlier read that is still running
+        // or ended within 60s; signing in to the same account again keeps the cooldown
         const string OtherGoogleId = "0F0F0F-ABCDEF-654321";
         foreach (bool inFlight in new[] { true, false })
         {
@@ -377,27 +378,12 @@ internal static class ApiCreditMonitorTests
                 "first read of a changed billing account runs after an " + label);
             Check(switchMon.RequestProviderRefresh(ApiCreditProvider.GoogleAi) == ApiCreditRefreshBlockReason.Cooldown,
                 "cooldown applies again after the first read, " + label);
-        }
 
-        // A sign-in without turning off first: the cancelled read starts its cooldown only after the sign-in
-        now = new DateTimeOffset(2035, 4, 21, 2, 0, 0, TimeSpan.Zero);
-        var signInEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var signInReader = new FakePageReader(async (_, _, token) =>
-        {
-            if (signInEntered.TrySetResult()) await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText);
-        });
-        using (var signInMon = new ApiCreditMonitor(signInReader, utcNow: Clock, timeZone: Kst))
-        {
-            signInMon.SetProviderActive(ApiCreditProvider.Claude);
-            var cancelledRead = signInMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
-            await signInEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            signInMon.SetProviderActive(ApiCreditProvider.Claude);
-            await cancelledRead.WaitAsync(TimeSpan.FromSeconds(5));
-            await signInMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
-            Check(signInReader.Calls == 2 &&
-                  signInMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).Reading?.TotalAvailable == 12.00m,
-                "first read after a sign-in during a running read is not dropped");
+            switchMon.SetProviderOff(ApiCreditProvider.GoogleAi);
+            await switchMon.ClearCacheAsync(ApiCreditProvider.GoogleAi);
+            switchMon.SetProviderActive(ApiCreditProvider.GoogleAi, OtherGoogleId);
+            await switchMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
+            Check(switchReader.Calls == 2, "signing in to the same billing account keeps the cooldown, " + label);
         }
 
         // 6. Manual refresh deduplication during in-flight read
