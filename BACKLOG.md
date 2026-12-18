@@ -1,5 +1,11 @@
 # 다음 개선 항목
 
+## Windows 2.23.1에 반영 · 공식 상태와 알림, API 크레딧
+
+- #339·#343에서 로그인 복귀 페이지 판정을 공통화하고, Google 결제 계정 변경 뒤 첫 조회 누락과 OpenAI 빈 표를 잔액 0으로 확정하던 문제를 고쳤습니다.
+- #340·#344에서 OpenAI 고객지원 문의 접수만 막힌 사건을 제외했습니다. AI Studio 장애 뒤 조회 실패는 CHECK로 유지하고, xAI 추적값 손상은 정상 응답이 24시간 이어지면 해제합니다. Google AI 행 합계에서는 Vertex 체험만 제외합니다.
+- #341에서 Antigravity 한도 알림 변환 예외와 진단 기록을 고쳤습니다. #346으로 Windows 버전을 올렸습니다. [Windows 2.23.1 배포 기록](MAINTENANCE_2_23_1.md)
+
 ## Windows 2.23.0에 반영 · API 크레딧 표시
 
 - #333에서 막대별 주의 색상과 Google AI 월 지급분 통합, Vertex 체험 분리, 이름이 없을 때 전체 잔액 표시를 반영했습니다. [Windows 2.23.0 배포 기록](MAINTENANCE_2_23_0.md)
@@ -46,7 +52,7 @@
 
 ## Windows 2.16.1에 반영 · 정상 종료와 대화형 배포
 
-- #242의 정상 종료 명령, #243~#245의 대화형 예약 작업과 검증, #247의 Smoke 보고서 경로 보완을 반영했습니다. Smoke 3회와 Deploy·Run을 확인했습니다. [Windows 2.16.1 배포 기록](MAINTENANCE_2_16_1.md)
+- #242의 정상 종료 명령, #243~#245의 대화형 예약 작업과 검증, #247의 Smoke 보고서 경로 보완을 반영했습니다. Smoke 3회와 Deploy·Run을 확인했습니다. [Windows 2.16.1 배포 기록](docs/archive/MAINTENANCE_2_16_1.md)
 
 ## Windows 2.16.0에 반영 · P6 Google AI 상태와 agy 자동 업데이트
 
