@@ -1,8 +1,10 @@
-# AI Burger Clock 2.23.1
+# AI Burger Clock 2.23.2
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.23.1(2026-12-18 KST)**에서 Antigravity 한도 알림 예외와 API 크레딧 조회·합계를 바로잡았습니다. AI Studio 장애 뒤 조회에 실패하면 CHECK를 표시하고 정상 응답을 확인한 뒤에만 정상화 알림을 보냅니다. [최신 변경·검사·배포](MAINTENANCE_2_23_1.md)
+**Windows 2.23.2(2026-12-18 KST)**부터 모바일 사이트에서도 Google AI 월 지급분을 한 막대로 합치고 Vertex 체험을 따로 표시합니다. [최신 변경·검사·배포](MAINTENANCE_2_23_2.md)
+
+**Windows 2.23.1(2026-12-18 KST)**에서 Antigravity 한도 알림 예외와 API 크레딧 조회·합계를 바로잡았습니다. AI Studio 장애 뒤 조회에 실패하면 CHECK를 표시하고 정상 응답을 확인한 뒤에만 정상화 알림을 보냅니다. [2.23.1 변경·검사·배포](MAINTENANCE_2_23_1.md)
 
 **Windows 2.23.0(2026-12-16 KST)**에서 각 API 크레딧 막대의 색으로 잔액 부족과 만료 임박을 알립니다. Google AI 월 지급분과 Vertex 체험 크레딧을 구분합니다. [2.23.0 변경·검사·배포](MAINTENANCE_2_23_0.md)
 
@@ -16,7 +18,7 @@
 
 **Windows 2.16.3(2026-12-06 KST)**은 Antigravity를 조기 초기화·회복 알림 판정에 포함하고 상세에서 이번 실행 중 확인한 조기 초기화 기록을 보여 줍니다. [2.16.3 변경·검사·배포](MAINTENANCE_2_16_3.md)
 
-**Windows 2.16.2(2026-12-04 KST)**는 xAI 사건의 제품 경로가 바뀌어도 같은 공개 ID의 공식 해결을 반영해 오래 남는 CHECK 상태를 해제합니다. [2.16.2 변경·검사·배포](MAINTENANCE_2_16_2.md)
+**Windows 2.16.2(2026-12-04 KST)**는 xAI 사건의 제품 경로가 바뀌어도 같은 공개 ID의 공식 해결을 반영해 오래 남는 CHECK 상태를 해제합니다. [2.16.2 변경·검사·배포](docs/archive/MAINTENANCE_2_16_2.md)
 
 **Windows 2.16.0(2026-12-01 KST)**은 Google AI 상태 카드에 Gemini 앱과 Gemini API·AI Studio의 공식 상태를 함께 표시합니다. AI Studio는 15분마다 확인합니다. 앱에서 실행하는 Antigravity CLI의 자동 업데이트도 끕니다. [2.16.0 변경·검사·외부 배포](docs/archive/MAINTENANCE_2_16_0.md)
 
@@ -201,7 +203,7 @@ Provider는 여기서 **ChatGPT·Claude·Gemini 같은 서비스 구분**을 뜻
 
 공식 페이지는 Windows 기본 브라우저로 열립니다. 미리 정해 둔 공식 주소만 사용하며, 가져온 공지 속 임의의 링크를 실행하지 않습니다.
 
-**Claude·OpenAI·Google AI API 크레딧(Windows 2.23.1)**
+**Claude·OpenAI·Google AI API 크레딧(Windows 2.23.2)**
 
 일반적으로 같은 종류·이름·통화의 크레딧은 KST 만료일이 같을 때만 합산합니다. 만료일을 모르는 항목은 날짜가 있는 항목과 분리합니다. 막대의 채움은 사용률, 세로선은 마지막 조회 시점까지 지난 기간의 비율입니다. 이전 값이거나 기간을 계산할 수 없으면 세로선을 숨깁니다. 만료가 가까운 순서로 최대 3개까지 보여 줍니다. 나머지는 해당 행에 마우스를 올려 확인하세요. 만료 경고가 보이면 **지금 조회**로 갱신하세요.
 
@@ -216,6 +218,8 @@ Google AI 조회는 기본으로 꺼져 있습니다. **API 크레딧 · Google 
 **끄기**는 로그인 세션과 결제 계정 선택을 유지합니다. **로그아웃**은 선택한 제공사의 크레딧 캐시와 전용 브라우저 프로필을 정리하고 Google AI의 경우 결제 계정 선택도 지웁니다.
 
 **모바일로 보내려면** 트레이의 **모바일 사이트 연동…**에서 한도 송신을 켜고 **API 크레딧 잔액·만료일도 보내기**를 선택해 저장하세요. 자동 조회 또는 **지금 조회**를 완료하면 세 제공사의 최신 상태가 함께 전송됩니다. 제공사를 끄거나 로그아웃해도 전송됩니다.
+
+사이트가 v3 데이터를 받으면 Windows와 같이 Google AI 합계와 첫 만료일에서 Vertex 체험만 제외합니다. 분류 정보가 없으면 전체 기준으로 표시합니다.
 
 설정 저장, 테스트 전송, 로그인 직후 조회, 재시작이나 15분 하트비트는 크레딧을 보내지 않습니다. 모바일 연동을 끄면 크레딧 송신 선택도 해제됩니다. 사이트에서 이미 받은 값은 남을 수 있습니다. [API 크레딧 송수신 계약](API_CREDITS_EXPORT.md)
 
@@ -438,6 +442,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_23_2.md](MAINTENANCE_2_23_2.md)는 API 크레딧 송신 v3, 모바일 사이트 v29·v30과 Windows 2.23.2 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_1.md](MAINTENANCE_2_23_1.md)는 한도 알림, 공식 상태 판정, API 크레딧 조회·합계 수정과 Windows 2.23.1 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_0.md](MAINTENANCE_2_23_0.md)는 크레딧 막대 색상과 Google AI 지급분 구분, Windows 2.23.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_2.md](MAINTENANCE_2_21_2.md)는 Windows 2.21.2의 종료 처리와 검사·배포 결과를 설명합니다.
@@ -449,7 +454,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_17_0.md](MAINTENANCE_2_17_0.md)는 Claude API 크레딧 조회 방식, 검사와 Windows 배포 결과를 설명합니다.
 - [MAINTENANCE_2_16_4.md](MAINTENANCE_2_16_4.md)는 새 주간 창 조건, Windows 배포와 첫 한도 조회의 판정 기록을 설명합니다.
 - [MAINTENANCE_2_16_3.md](MAINTENANCE_2_16_3.md)는 Antigravity 알림 판정과 상세 기록 반영, Windows 배포 및 운영 진단 확인을 기록합니다.
-- [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)는 xAI 미해결 추적 수정과 Quit·Smoke·Deploy·Run을 이용한 배포 결과를 기록합니다.
+- [MAINTENANCE_2_16_2.md](docs/archive/MAINTENANCE_2_16_2.md)는 xAI 미해결 추적 수정과 Quit·Smoke·Deploy·Run을 이용한 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_1.md](docs/archive/MAINTENANCE_2_16_1.md)는 Windows 정상 종료, 대화형 예약 작업, Smoke 경로 보완과 배포 결과를 기록합니다.
 - [MAINTENANCE_2_16_0.md](docs/archive/MAINTENANCE_2_16_0.md)는 Google AI 상태 출처, agy 자동 업데이트 비활성화, 검사와 외부 배포를 기록합니다.
 - [MAINTENANCE_2_15_0.md](docs/archive/MAINTENANCE_2_15_0.md)에는 P5 Antigravity CLI 전환, 캐시·한도 기록, 단일 EXE 검사와 외부 배포 기록이 있습니다.
