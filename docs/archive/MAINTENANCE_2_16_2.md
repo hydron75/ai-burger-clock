@@ -53,7 +53,7 @@
 | `source-candidate.zip` | `CA3F3C3F263E9C180298AFC79309A2DCCD118A42C0525ACCA06B0C2476ADAC51` |
 | `deployed.exe` | `BA38B4A5E4059EEBB42A849CC593FAB925DD870821BA096A6E32068A4F408F2B` |
 
-이전 버전으로 돌아가야 하면 운영 앱을 정상 종료한 뒤 백업의 `previous.exe` 해시를 확인하고 EXE 복원 절차를 따릅니다. [Windows 배포 절차의 실패·복원 절](WINDOWS_DEPLOYMENT.md#실패복원결과)
+이전 버전으로 돌아가야 하면 운영 앱을 정상 종료한 뒤 백업의 `previous.exe` 해시를 확인하고 EXE 복원 절차를 따릅니다. [Windows 배포 절차의 실패·복원 절](../../WINDOWS_DEPLOYMENT.md#실패복원결과)
 
 ## 최종 EXE
 

@@ -2,7 +2,7 @@
 
 [AGENTS.md](AGENTS.md)의 "작업을 마칠 때: 버전 기록"에서 옮긴 절차입니다.
 
-Windows 버전 작업은 다음 방식으로 기록합니다. 최근 예: [MAINTENANCE_2_16_2.md](MAINTENANCE_2_16_2.md)(2.16.2).
+Windows 버전 작업은 다음 방식으로 기록합니다. 최근 예: [MAINTENANCE_2_16_2.md](docs/archive/MAINTENANCE_2_16_2.md)(2.16.2).
 
 1. **버전 올리기:** [AiBurgerClock.csproj](AiBurgerClock.csproj)의 `Version`, `AssemblyVersion`, `FileVersion`을 함께 바꿉니다. 버전은 이 파일에서만 관리합니다.
 2. **작업 기록 문서 만들기:** 루트에 작업별 Markdown을 새로 만듭니다. 제목에 버전을 적고 다음을 담습니다.
