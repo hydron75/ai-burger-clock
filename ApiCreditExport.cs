@@ -14,7 +14,8 @@ internal sealed record ApiCreditExportBucket(
     decimal? GrantedAmount,
     DateTimeOffset? ExpiresAtUtc,
     DateTimeOffset? GrantedAtUtc = null,
-    int? GroupId = null)
+    int? GroupId = null,
+    string? GoogleCreditCategory = null)
 {
     public override string ToString() => nameof(ApiCreditExportBucket);
 }
@@ -83,7 +84,8 @@ internal static class ApiCreditExportContract
 {
     internal const string SchemaName = "aiburgerclock.export";
     internal const int SchemaVersionV1 = 1;
-    internal const int SchemaVersion = 2;
+    internal const int SchemaVersionV2 = 2;
+    internal const int SchemaVersion = 3;
     internal const string PayloadType = "api-credits";
     internal const string EndpointPath = "/api/api-credits";
     internal const string AuthorizationHeader = "OAI-Sites-Authorization";
@@ -116,6 +118,11 @@ internal static class ApiCreditExportContract
     private static readonly HashSet<string> BucketFieldsV2 = new(StringComparer.Ordinal)
     {
         "kind", "currency", "remainingAmount", "grantedAmount", "expiresAtUtc", "grantedAtUtc", "groupId"
+    };
+
+    private static readonly HashSet<string> BucketFieldsV3 = new(BucketFieldsV2, StringComparer.Ordinal)
+    {
+        "googleCreditCategory"
     };
 
     internal static Uri Endpoint(string siteUrl)
@@ -225,7 +232,7 @@ internal static class ApiCreditExportContract
     {
         if (envelope is null ||
             !string.Equals(envelope.Schema, SchemaName, StringComparison.Ordinal) ||
-            envelope.SchemaVersion is not (SchemaVersionV1 or SchemaVersion) ||
+            envelope.SchemaVersion is not (SchemaVersionV1 or SchemaVersionV2 or SchemaVersion) ||
             !string.Equals(envelope.Type, PayloadType, StringComparison.Ordinal) ||
             !IsCanonicalLowercaseGuid(envelope.SourceId) ||
             envelope.Seq < 1 || envelope.Seq > MaximumSequence ||
@@ -341,7 +348,8 @@ internal static class ApiCreditExportContract
                     bucket.GrantedAmount,
                     bucket.ExpiresAtUtc?.ToUniversalTime(),
                     bucket.GrantedAtUtc?.ToUniversalTime(),
-                    groupId);
+                    groupId,
+                    GoogleCategory(state.Provider, bucket));
             }
 
             return new(
@@ -355,6 +363,19 @@ internal static class ApiCreditExportContract
         }
 
         return new(providerName, "none", null, null, null, null, []);
+    }
+
+    private static string? GoogleCategory(ApiCreditProvider provider, ApiCreditBucket bucket)
+    {
+        if (provider != ApiCreditProvider.GoogleAi || bucket.Kind != ApiCreditBucketKind.CloudCredit ||
+            string.IsNullOrWhiteSpace(bucket.Name))
+            return null;
+
+        string name = bucket.Name.Trim();
+        if (name.Equals(ApiCreditPanelModel.GoogleWelcomeCreditName, StringComparison.OrdinalIgnoreCase))
+            return "vertexTrial";
+        return name.Contains(ApiCreditPanelModel.GoogleMonthlyCreditMarker, StringComparison.OrdinalIgnoreCase)
+            ? "monthly" : "other";
     }
 
     private static void ValidateProvider(ApiCreditExportProvider item, int schemaVersion)
@@ -391,7 +412,12 @@ internal static class ApiCreditExportContract
         {
             if (bucket is null)
                 throw new InvalidDataException("Null API credit export bucket.");
-            _ = ParseBucketKind(bucket.Kind);
+            var kind = ParseBucketKind(bucket.Kind);
+            if (bucket.GoogleCreditCategory is { } category &&
+                (schemaVersion != SchemaVersion || item.Provider != "GoogleAi" ||
+                 kind != ApiCreditBucketKind.CloudCredit || category is not ("monthly" or "vertexTrial" or "other")))
+                throw new InvalidDataException("Invalid Google credit category.");
+
             if (!string.Equals(bucket.Currency, item.Currency, StringComparison.Ordinal) ||
                 bucket.RemainingAmount < 0m || bucket.RemainingAmount > MaximumAmount ||
                 bucket.GrantedAmount is < 0m or > MaximumAmount ||
@@ -425,12 +451,17 @@ internal static class ApiCreditExportContract
         ValidateObjectFields(root, EnvelopeFields);
         var versionElement = root.GetProperty("schemaVersion");
         if (versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out int schemaVersion) ||
-            schemaVersion is not (SchemaVersionV1 or SchemaVersion))
+            schemaVersion is not (SchemaVersionV1 or SchemaVersionV2 or SchemaVersion))
         {
             throw new InvalidDataException("Unsupported API credit export schemaVersion.");
         }
 
-        var expectedBucketFields = schemaVersion == SchemaVersionV1 ? BucketFieldsV1 : BucketFieldsV2;
+        var expectedBucketFields = schemaVersion switch
+        {
+            SchemaVersionV1 => BucketFieldsV1,
+            SchemaVersionV2 => BucketFieldsV2,
+            _ => BucketFieldsV3
+        };
 
         if (!IsExplicitUtcTimestampString(root.GetProperty("generatedAtUtc")))
             throw new InvalidDataException("generatedAtUtc must be an explicit UTC ISO 8601 string.");
@@ -462,7 +493,10 @@ internal static class ApiCreditExportContract
                 ValidateObjectFields(bucket, expectedBucketFields);
                 if (!IsNullOrExplicitUtcTimestampString(bucket.GetProperty("expiresAtUtc")))
                     throw new InvalidDataException("Bucket expiresAtUtc must be null or an explicit UTC ISO 8601 string.");
-                if (schemaVersion == SchemaVersion)
+                if (schemaVersion == SchemaVersion &&
+                    bucket.GetProperty("googleCreditCategory").ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+                    throw new InvalidDataException("Bucket googleCreditCategory must be null or a string.");
+                if (schemaVersion >= SchemaVersionV2)
                 {
                     if (!IsNullOrExplicitUtcTimestampString(bucket.GetProperty("grantedAtUtc")))
                         throw new InvalidDataException("Bucket grantedAtUtc must be null or an explicit UTC ISO 8601 string.");
