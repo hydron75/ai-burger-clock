@@ -20,6 +20,7 @@ internal sealed class StatusMonitor : IDisposable
         Enum.GetValues<ProviderKind>().ToDictionary(p => p, p => ProviderStatus.Unknown(p));
     private Task? runner, aiStudioRunner;
     private readonly IAiStudioStatusReader? aiStudioReader;
+    private bool aiStudioIssueUnresolved; // Set by a confirmed issue, cleared only by a read normal status.
     private AiStudioAssessment aiStudio = AiStudioStatusPage.Unavailable("아직 확인하지 않음");
     private DateTimeOffset? aiStudioCheckedAt;
     private bool disposed;
@@ -65,7 +66,7 @@ internal sealed class StatusMonitor : IDisposable
             {
                 var fresh = WithFreshness(state, now);
                 return state.Provider == ProviderKind.Gemini && aiStudioReader is not null
-                    ? AiStudioStatusPage.Combine(fresh, studio, aiStudioCheckedAt) : fresh;
+                    ? AiStudioStatusPage.Combine(fresh, studio, aiStudioCheckedAt, aiStudioIssueUnresolved) : fresh;
             }).ToArray();
         }
     }
@@ -127,6 +128,7 @@ internal sealed class StatusMonitor : IDisposable
         lock (sync)
         {
             aiStudio = result;
+            if (result.Status != OfficialStatus.Unknown) aiStudioIssueUnresolved = AiStudioStatusPage.IsIssue(result.Status);
             aiStudioCheckedAt = utcNow();
         }
         RaiseChanged();

@@ -185,7 +185,8 @@ internal static partial class AiStudioStatusPage
             CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ? date : null;
     }
 
-    internal static ProviderStatus Combine(ProviderStatus workspace, AiStudioAssessment studio, DateTimeOffset? studioCheckedAtUtc)
+    internal static ProviderStatus Combine(ProviderStatus workspace, AiStudioAssessment studio, DateTimeOffset? studioCheckedAtUtc,
+        bool studioIssueUnresolved = false)
     {
         bool studioWins = IsIssue(studio.Status) && Severity(studio.Status) > Severity(workspace.Status);
         var result = studioWins ? workspace with
@@ -197,11 +198,18 @@ internal static partial class AiStudioStatusPage
             IncidentTitle = studio.IncidentTitle,
             UncertainIncidentId = "",
             UncertainIncidentTitle = ""
-        } : workspace;
+        } : studioIssueUnresolved && studio.Status == OfficialStatus.Unknown && workspace.Status == OfficialStatus.Operational
+            // The last readable AI Studio result was an issue, so a failed read is not a recovery.
+            ? workspace with
+            {
+                Status = OfficialStatus.Unknown,
+                Reason = "Gemini API·AI Studio · 장애 확인 뒤 상태 확인 불가",
+                RelevantComponent = "Gemini API·AI Studio"
+            } : workspace;
         return result with { GoogleSources = new(workspace.Status, workspace.Reason, studio.Status, studio.Reason, studioCheckedAtUtc) };
     }
 
-    private static bool IsIssue(OfficialStatus status) => Severity(status) > 0;
+    internal static bool IsIssue(OfficialStatus status) => Severity(status) > 0;
 
     private static int Severity(OfficialStatus status) => status switch
     {

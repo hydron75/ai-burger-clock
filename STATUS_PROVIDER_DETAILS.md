@@ -78,7 +78,7 @@ Windows 상태·한도 상세의 공용 Measure/Draw가 같은 줄 나누기를 
 | 사건 행은 있으나 모든 날짜 또는 모든 제목을 읽을 수 없음 | AI Studio 확인 불가(사건 목록 구조 미확인) |
 | 비영어, 선택 등급·배너·오늘 칸·사건 목록 컨테이너를 읽을 수 없음, 배너·구성 요소의 새 상태 문구, 탐색·시간 초과 | AI Studio 확인 불가 |
 
-Workspace와 AI Studio 중 확인된 장애가 더 심한 쪽으로 카드와 기존 상태 변화 알림을 계산한다. AI Studio 확인 불가는 상세의 AI Studio 줄에만 표시하고 Workspace 결과를 유지한다. Workspace가 미확인이고 AI Studio가 정상이면 카드가 정상으로 바뀌지 않는다. 카드 상세는 두 출처와 AI Studio 확인 시각을 구분한다. Workspace의 기존 로컬 상태 캐시와 공식 HTTP 조회는 독립적으로 동작한다.
+Workspace와 AI Studio 중 확인된 장애가 더 심한 쪽으로 카드와 기존 상태 변화 알림을 계산한다. AI Studio 확인 불가는 상세의 AI Studio 줄에만 표시하고 Workspace 결과를 유지한다. 다만 마지막으로 읽은 AI Studio 상태가 장애였으면 카드를 CHECK로 표시하고, 정상 상태를 실제로 읽었을 때만 정상화 알림을 보낸다(2026-12-18 사용자 결정). Workspace가 미확인이고 AI Studio가 정상이면 카드가 정상으로 바뀌지 않는다. 카드 상세는 두 출처와 AI Studio 확인 시각을 구분한다. Workspace의 기존 로컬 상태 캐시와 공식 HTTP 조회는 독립적으로 동작한다.
 
 ### Windows·Mac과 송신
 

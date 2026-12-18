@@ -119,36 +119,34 @@ internal static class ApiCreditPanelModel
                 WelcomeTotalAvailable: 0m);
         }
 
-        decimal monthlyTotal = 0m;
+        // The row covers every credit except the Vertex trial, which keeps its own bar and detail line.
+        decimal rowTotal = 0m;
         decimal welcomeTotal = 0m;
         bool hasWelcome = false;
-        DateTimeOffset? monthlySoonest = null;
-        var monthlyBuckets = new List<ApiCreditBucket>();
+        DateTimeOffset? rowSoonest = null;
+        var rowBuckets = new List<ApiCreditBucket>();
 
         foreach (var bucket in reading.Buckets)
         {
-            var category = ClassifyGoogleBucket(bucket);
-            if (category == GoogleBucketCategory.Monthly)
-            {
-                monthlyBuckets.Add(bucket);
-                monthlyTotal += bucket.RemainingAmount;
-                if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } exp &&
-                    (monthlySoonest is null || exp < monthlySoonest.Value))
-                {
-                    monthlySoonest = exp;
-                }
-            }
-            else if (category == GoogleBucketCategory.Welcome)
+            if (ClassifyGoogleBucket(bucket) == GoogleBucketCategory.Welcome)
             {
                 hasWelcome = true;
                 welcomeTotal += bucket.RemainingAmount;
+                continue;
+            }
+            rowBuckets.Add(bucket);
+            rowTotal += bucket.RemainingAmount;
+            if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } exp &&
+                (rowSoonest is null || exp < rowSoonest.Value))
+            {
+                rowSoonest = exp;
             }
         }
 
         return new(
-            monthlyTotal,
-            ComputeRowGranted(monthlyBuckets),
-            monthlySoonest,
+            rowTotal,
+            ComputeRowGranted(rowBuckets),
+            rowSoonest,
             hasWelcome,
             welcomeTotal);
     }
