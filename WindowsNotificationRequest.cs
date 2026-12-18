@@ -1,6 +1,6 @@
 namespace AiBurgerClock;
 
-internal enum WindowsNotificationProvider { None, OpenAI, Claude, Gemini, Xai }
+internal enum WindowsNotificationProvider { None, OpenAI, Claude, Gemini, Xai, Antigravity }
 
 // Windows transport metadata only. The shared decisions, wording and queues stay at their callers.
 internal sealed record WindowsNotificationRequest(WindowsQuotaNotificationKind Kind,
@@ -27,6 +27,7 @@ internal sealed record WindowsNotificationRequest(WindowsQuotaNotificationKind K
             QuotaProvider.Claude => WindowsNotificationProvider.Claude,
             QuotaProvider.Gemini => WindowsNotificationProvider.Gemini,
             QuotaProvider.Xai => WindowsNotificationProvider.Xai,
+            QuotaProvider.Antigravity => WindowsNotificationProvider.Antigravity,
             _ => throw new ArgumentOutOfRangeException(nameof(alert))
         }, alert.Title, alert.Body);
 

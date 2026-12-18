@@ -25,6 +25,7 @@ internal static class WindowsQuotaNotificationChecks
             Dispatch(Check);
             Blocking(Check);
             KindsAndPrivateData(root, Check);
+            QuotaProvidersAndAudit(root, Check);
             XaiAndLegacyFiles(root, Check);
             BoundsAndAppend(root, Check);
             InvalidFilesAndFailureIsolation(root, Check);
@@ -204,6 +205,29 @@ internal static class WindowsQuotaNotificationChecks
         new WindowsQuotaNotificationDelivery(_ => toasts++, _ => balloons++, blocked.Write).Send(
             Alert(QuotaProvider.Gemini, recovery: true, earlyReset: false));
         check(toasts == 1 && balloons == 0 && File.ReadAllText(blocker) == "retained", "filesystem failures do not change notification behavior");
+    }
+
+    private static void QuotaProvidersAndAudit(string root, Action<bool, string> check)
+    {
+        foreach (var provider in Enum.GetValues<QuotaProvider>())
+        {
+            var expected = provider == QuotaProvider.Codex ? "OpenAI" : provider.ToString();
+            check(Alert(provider, true, false).Provider.ToString() == expected, $"{provider} maps to its Windows quota provider");
+        }
+
+        string directory = Path.Combine(root, "antigravity-v3");
+        var log = new WindowsQuotaNotificationDeliveryLog(directory);
+        var entry = Entry(DateTimeOffset.UtcNow);
+        foreach (var kind in new[] { WindowsQuotaNotificationKind.Recovery, WindowsQuotaNotificationKind.EarlyReset, WindowsQuotaNotificationKind.Combined })
+            check(log.TryWrite(entry with { Kind = kind, Provider = WindowsNotificationProvider.Antigravity }), $"Antigravity audit accepts {kind}");
+
+        // Appending through a new instance reads and validates all previous entries.
+        check(new WindowsQuotaNotificationDeliveryLog(directory).TryWrite(entry), "Antigravity audit survives reopening");
+        var lines = File.ReadAllLines(log.LogPath);
+        check(lines.Length == 4 && lines.Take(3).All(line => line.Contains("\"Provider\":\"Antigravity\"", StringComparison.Ordinal)),
+            "All three Antigravity quota kinds retain their provider in v3");
+        check(!log.TryWrite(entry with { Kind = WindowsQuotaNotificationKind.ProviderIssue, Provider = WindowsNotificationProvider.Antigravity }),
+            "Antigravity is not a separate official status provider");
     }
 
     private static void XaiAndLegacyFiles(string root, Action<bool, string> check)
