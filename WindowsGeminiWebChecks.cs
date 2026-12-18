@@ -273,10 +273,10 @@ internal static class WindowsGeminiWebChecks
             await access.LogoutAsync(default);
             check(State().Mode == QuotaSourceMode.Active && settings.Load() == initial with { Enabled = false } &&
                 session.ProfileDeletes == 1, "Gemini logout clears its own state and preserves the legacy setting");
-            bool excludedFromNotifications = false;
-            try { _ = WindowsNotificationRequest.FromQuota(new(QuotaProvider.Antigravity, 1, "Synthetic", "Synthetic", null, null)); }
-            catch (ArgumentOutOfRangeException) { excludedFromNotifications = true; }
-            check(excludedFromNotifications, "Antigravity remains excluded from quota notifications");
+            var recovery = new QuotaRecoveryAlert(QuotaProvider.Antigravity, 1, "Synthetic title", "Synthetic body", ["weekly"]);
+            var request = WindowsNotificationRequest.FromQuota(new(recovery.Provider, 1, recovery.Title, recovery.Body, recovery, null));
+            check(request.Provider == WindowsNotificationProvider.Antigravity && request.Kind == WindowsQuotaNotificationKind.Recovery &&
+                request.Title == recovery.Title && request.Body == recovery.Body, "Antigravity preserves the shared quota notification text");
         }
         finally
         {

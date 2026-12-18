@@ -322,10 +322,10 @@ internal static class QuotaRecoveryUiChecks
 
             var restartedClient = new RecoveryClient(() => now);
             var restartedAlerts = new List<QuotaRecoveryAlert>();
+            var requests = new List<WindowsNotificationRequest>();
             context = new TrayApplicationContext(true, () => now, usageStore: new UsageStore(store.DatabasePath),
                 statusHttpClient: http, accountQuotaClient: restartedClient,
-                notificationMilliseconds: () => milliseconds, quotaNotificationSink: submitted.Add,
-                balloonNotificationSink: (icon, timeout) => balloonRequests.Add((icon.BalloonTipTitle, timeout)));
+                notificationMilliseconds: () => milliseconds, notificationSink: requests.Add);
             context.TrayIcon.BalloonTipShown += (_, _) => nativeBalloonEvents++;
             contextDisposed = false;
             context.QuotaRecoveryNotificationRequested += restartedAlerts.Add;
@@ -347,13 +347,31 @@ internal static class QuotaRecoveryUiChecks
             await Refresh(QuotaProvider.Codex);
             Check(restartedAlerts.Count == 1 && alerts.Count == 6,
                 "The restarted host rearms a new live recovery without invoking disposed-host subscriptions");
+
+            AdvanceNotificationQueue();
+            foreach (int used in new[] { 100, 25 })
+            {
+                restartedClient.Set(QuotaProvider.Antigravity, used, weeklyUsed: 25);
+                context.QuotaMonitor!.RequestSourceRefresh(QuotaProvider.Antigravity);
+                await Wait(() => context.QuotaMonitor.Snapshot().Single(state => state.Provider == QuotaProvider.Antigravity)
+                    is { IsRefreshing: false, Reading: { } reading } && reading.Windows[0].UsedPercent == used,
+                    "Antigravity manual refresh completes");
+                await FlushUi();
+            }
+            AdvanceNotificationQueue();
+            Check(restartedAlerts.Count == 2 && restartedAlerts[1].Provider == QuotaProvider.Antigravity &&
+                requests.Where(request => request.Provider == WindowsNotificationProvider.Antigravity).ToArray() is [var notification] &&
+                notification.Kind == WindowsQuotaNotificationKind.Recovery &&
+                notification.Title == restartedAlerts[1].Title && notification.Body == restartedAlerts[1].Body,
+                "Antigravity recovery reaches the Windows display request through the default quota conversion");
             await context.QuotaMonitor!.StopAsync();
             await context.ProviderMonitor!.StopAsync();
             context.Dispose();
             contextDisposed = true;
             Check(context.StatusWindow.IsDisposed,
                 "The restarted private host also stops and disposes without exiting the outer smoke loop");
-            Check(submitted.Count == alerts.Count + restartedAlerts.Count && submitted.Count > 0 &&
+            Check(submitted.Count == alerts.Count && submitted.Count > 0 &&
+                requests.Count(request => request.IsQuota) == restartedAlerts.Count &&
                 balloonRequests.Count > 0 && nativeBalloonEvents == 0,
                 "Both recovery smoke hosts capture every quota and service request without native notification delivery");
         }
@@ -393,7 +411,7 @@ internal static class QuotaRecoveryUiChecks
             cancellationToken.ThrowIfCancellationRequested();
             if (response.Block) await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
             if (response.Fail) throw new IOException("Synthetic quota recovery smoke failure");
-            if (provider == QuotaProvider.Antigravity) return AntigravityUsageTests.Reading(clock());
+            if (provider == QuotaProvider.Antigravity) return AntigravityUsageTests.Reading(clock(), response.Used);
             return new(provider,
             [
                 new("session", "5시간", response.Used, clock().AddHours(2), response.SessionMinutes),

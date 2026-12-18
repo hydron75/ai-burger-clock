@@ -220,6 +220,7 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
         "Claude" => WindowsNotificationProvider.Claude,
         "Gemini" => WindowsNotificationProvider.Gemini,
         "xAI" => WindowsNotificationProvider.Xai,
+        "Antigravity" => WindowsNotificationProvider.Antigravity,
         _ => throw new InvalidDataException("Invalid notification Provider.")
     };
 
@@ -233,7 +234,12 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
                 writer.WriteStartObject();
                 writer.WriteString("RecordedAtUtc", entry.RecordedAtUtc);
                 writer.WriteString("Kind", entry.Kind.ToString());
-                writer.WriteString("Provider", entry.Provider == WindowsNotificationProvider.Xai ? "xAI" : entry.Provider.ToString());
+                writer.WriteString("Provider", entry.Provider switch
+                {
+                    WindowsNotificationProvider.Xai => "xAI",
+                    WindowsNotificationProvider.Antigravity => "Antigravity",
+                    _ => entry.Provider.ToString()
+                });
                 writer.WriteString("Transport", entry.Transport.ToString());
                 writer.WriteString("Result", entry.Result.ToString());
                 writer.WriteString("Reason", entry.Reason.ToString());
@@ -254,9 +260,10 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
             WindowsQuotaNotificationKind.ScheduleFull or WindowsQuotaNotificationKind.ScheduleBurger or
                 WindowsQuotaNotificationKind.HolidayOn or WindowsQuotaNotificationKind.HolidayOff => entry.Provider == WindowsNotificationProvider.None,
             WindowsQuotaNotificationKind.Recovery or WindowsQuotaNotificationKind.EarlyReset or WindowsQuotaNotificationKind.Combined =>
-                entry.Provider is WindowsNotificationProvider.OpenAI or WindowsNotificationProvider.Claude or WindowsNotificationProvider.Gemini or WindowsNotificationProvider.Xai,
+                entry.Provider is WindowsNotificationProvider.OpenAI or WindowsNotificationProvider.Claude or
+                    WindowsNotificationProvider.Gemini or WindowsNotificationProvider.Xai or WindowsNotificationProvider.Antigravity,
             WindowsQuotaNotificationKind.ClaudeAuthExpiry => entry.Provider == WindowsNotificationProvider.Claude,
-            _ => entry.Provider != WindowsNotificationProvider.None
+            _ => entry.Provider is not (WindowsNotificationProvider.None or WindowsNotificationProvider.Antigravity)
         }) &&
         Enum.IsDefined(entry.Result) && Enum.IsDefined(entry.Reason) && (entry.Result switch
         {
