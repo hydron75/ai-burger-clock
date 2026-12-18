@@ -246,12 +246,37 @@ internal static class ApiCreditExportTests
         } };
         Check(ApiCreditExportContract.ParseEnvelope(WriteGoogle(unrelated)).Providers[2].Buckets[0].GoogleCreditCategory is null,
             "Google non-cloud buckets cannot acquire a trial category");
-        var unnamedRow = ApiCreditPanelModel.Section([unnamed], GeneratedAtUtc)!.Rows.Single();
-        Check(unnamedRow.ValueText.StartsWith("₩150,000.75 · 만료 7/1", StringComparison.Ordinal),
-            "unclassified Google fallback retains full available amount and first expiry");
+        // Expected display values are fixture metadata, never fields of the exported snapshot.
+        void CheckGoogleRow(string id, ApiCreditState state)
+        {
+            var expected = fixtureCasesV3[id].GetProperty("expectedGoogleRow");
+            var amount = ApiCreditPanelModel.FormatMoney("KRW", expected.GetProperty("totalAvailable").GetDecimal());
+            var expiry = expected.GetProperty("soonestExpiryUtc");
+            var suffix = expiry.ValueKind == JsonValueKind.Null
+                ? "" : " · " + ApiCreditPanelModel.FormatShortExpiry(expiry.GetDateTimeOffset());
+            var row = ApiCreditPanelModel.Section([state], GeneratedAtUtc)!.Rows.Single();
+            Check(row.ValueText == $"{amount}{suffix} · {row.CheckedText}", "Google display amount and expiry: " + id);
+        }
+        CheckGoogleRow("unnamed-fallback", unnamed);
+        CheckGoogleRow("monthly-across-expiries-and-vertex", tagged);
+        CheckGoogleRow("vertex-other-unnamed", mixedGoogleState);
+        var unnamedFirst = classified with { Reading = original with
+        {
+            Buckets = [mixedGoogle[0], mixedGoogle[1] with { Name = null }, mixedGoogle[2] with { Name = mixedGoogle[1].Name }]
+        } };
+        using (var unnamedFirstDoc = JsonDocument.Parse(WriteGoogle(unnamedFirst)))
+        {
+            Check(JsonElement.DeepEquals(unnamedFirstDoc.RootElement, fixtureCasesV3["vertex-unnamed-other"].GetProperty("body")),
+                "earliest non-trial credit may be unnamed");
+        }
+        CheckGoogleRow("vertex-unnamed-other", unnamedFirst);
+        var trialOnly = classified with { Reading = original with
+        {
+            Buckets = original.Buckets.Select(b => b with { Name = "Welcome credit" }).ToArray()
+        } };
+        CheckGoogleRow("only-vertex", trialOnly);
         var mixedRow = ApiCreditPanelModel.Section([mixedGoogleState], GeneratedAtUtc)!.Rows.Single();
-        Check(mixedRow.ValueText.StartsWith("₩30,000.25", StringComparison.Ordinal) && mixedRow.Bars.Count == 3,
-            "exclude only trial from the total and never fold other or unnamed into monthly");
+        Check(mixedRow.Bars.Count == 3, "never fold other or unnamed into monthly");
 
         // Remote receiver reproduces grouped recurring bars from opaque groupId without exposing bucket names.
         var remoteNormalEnvelope = ApiCreditExportContract.ParseEnvelope(serializedNormal);
