@@ -1085,6 +1085,8 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             }
             fetchCts.Dispose();
             if (gateAcquired) gate.Release();
+            // The automatic loop sleeps while a sign-in is required: let it look again after a manual read.
+            if (!isAuto) SignalAutoWake();
             RaiseChanged();
         }
     }
