@@ -143,7 +143,11 @@ internal sealed partial class UsageStore
                     (expiry.Year < 1970 || expiry.Year > 9000 || expiry.Offset != TimeSpan.Zero) ||
                 bucket.GrantedAtUtc is { } grantedAt &&
                     (grantedAt.Year < 1970 || grantedAt.Year > 9000 || grantedAt.Offset != TimeSpan.Zero) ||
-                bucket.GroupId is { } groupId && (groupId < 1 || groupId > ApiCreditExportContract.MaximumBuckets))
+                bucket.GroupId is { } groupId && (groupId < 1 || groupId > ApiCreditExportContract.MaximumBuckets) ||
+                bucket.GoogleCategory is { } googleCategory &&
+                    (!Enum.IsDefined(googleCategory) ||
+                     reading.Provider != ApiCreditProvider.GoogleAi ||
+                     bucket.Kind != ApiCreditBucketKind.CloudCredit))
             {
                 throw new InvalidDataException("Invalid API credit cache.");
             }

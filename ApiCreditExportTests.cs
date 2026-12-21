@@ -256,6 +256,17 @@ internal static class ApiCreditExportTests
                 ? "" : " · " + ApiCreditPanelModel.FormatShortExpiry(expiry.GetDateTimeOffset());
             var row = ApiCreditPanelModel.Section([state], GeneratedAtUtc)!.Rows.Single();
             Check(row.ValueText == $"{amount}{suffix} · {row.CheckedText}", "Google display amount and expiry: " + id);
+
+            var remoteEnvelope = ApiCreditExportContract.ParseEnvelope(WriteGoogle(state));
+            var remoteSnap = ApiCreditExportContract.ToProviderSnapshot(remoteEnvelope, ApiCreditProvider.GoogleAi);
+            Check(remoteSnap.Reading is not null && remoteSnap.Reading.Buckets.All(b => b.Name is null),
+                "remote v3 Google snapshot strips Name while preserving category: " + id);
+            var remoteState = new ApiCreditState(
+                ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
+                Reading: remoteSnap.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteSnap.CheckedAtUtc);
+            var remoteRow = ApiCreditPanelModel.Section([remoteState], GeneratedAtUtc)!.Rows.Single();
+            Check(remoteRow.ValueText == $"{amount}{suffix} · {remoteRow.CheckedText}" && remoteRow.Tone == row.Tone,
+                "remote v3 Google snapshot matches desktop display amount, expiry, and tone: " + id);
         }
         CheckGoogleRow("unnamed-fallback", unnamed);
         CheckGoogleRow("monthly-across-expiries-and-vertex", tagged);
@@ -277,6 +288,50 @@ internal static class ApiCreditExportTests
         CheckGoogleRow("only-vertex", trialOnly);
         var mixedRow = ApiCreditPanelModel.Section([mixedGoogleState], GeneratedAtUtc)!.Rows.Single();
         Check(mixedRow.Bars.Count == 3, "never fold other or unnamed into monthly");
+
+        // Remote v3 Google snapshot preserves GoogleCategory for bar grouping, trial separation, and SQLite cache round-trip.
+        var remoteTaggedEnvelope = ApiCreditExportContract.ParseEnvelope(WriteGoogle(tagged));
+        var remoteTaggedSnap = ApiCreditExportContract.ToProviderSnapshot(remoteTaggedEnvelope, ApiCreditProvider.GoogleAi);
+        Check(remoteTaggedSnap.Reading!.Buckets.Select(b => b.GoogleCategory)
+                  .SequenceEqual([ApiCreditGoogleCategory.VertexTrial, ApiCreditGoogleCategory.Monthly, ApiCreditGoogleCategory.Monthly]),
+            "remote v3 Google snapshot preserves GoogleCategory values");
+        var remoteTaggedState = new ApiCreditState(
+            ApiCreditProvider.GoogleAi, Mode: ApiCreditSourceMode.Active,
+            Reading: remoteTaggedSnap.Reading, CheckedAtUtc: GeneratedAtUtc, LastSuccessfulCheckUtc: remoteTaggedSnap.CheckedAtUtc);
+        var remoteTaggedRow = ApiCreditPanelModel.Section([remoteTaggedState], GeneratedAtUtc)!.Rows.Single();
+        Check(remoteTaggedRow.Bars.Count == 2 &&
+              remoteTaggedRow.Bars[0].LabelText == "Vertex 체험" &&
+              remoteTaggedRow.Bars[1].LabelText == "월 지급분" &&
+              remoteTaggedRow.Bars[1].BucketCount == 2 &&
+              remoteTaggedRow.Bars[1].ElapsedPercent is null &&
+              remoteTaggedRow.Tone == PanelTone.Good &&
+              remoteTaggedRow.Detail.Contains("Vertex 체험 크레딧 잔액:", StringComparison.Ordinal),
+            "remote v3 Google snapshot merges monthly bars and labels Vertex trial identically to desktop");
+
+        await store.WriteApiCreditCacheAsync(
+            new ApiCreditCache(UsageStore.ApiCreditCacheVersion, remoteTaggedSnap.CheckedAtUtc!.Value, remoteTaggedSnap.Reading));
+        var cachedTagged = await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi);
+        Check(cachedTagged is not null &&
+              cachedTagged.Reading.Buckets.Select(b => b.GoogleCategory)
+                  .SequenceEqual([ApiCreditGoogleCategory.VertexTrial, ApiCreditGoogleCategory.Monthly, ApiCreditGoogleCategory.Monthly]),
+            "remote v3 GoogleCategory round-trips through UsageStore SQLite cache");
+
+        ExpectThrows<InvalidDataException>(
+            () => UsageStore.ValidateApiCreditCache(
+                new ApiCreditCache(UsageStore.ApiCreditCacheVersion, GeneratedAtUtc,
+                    new ApiCreditReading(ApiCreditProvider.OpenAI, null, "USD", 10m,
+                        [new ApiCreditBucket(ApiCreditBucketKind.Promotional, "USD", 10m, 10m, null, GoogleCategory: ApiCreditGoogleCategory.Monthly)],
+                        null)),
+                ApiCreditProvider.OpenAI),
+            "cache validator rejects GoogleCategory on non-Google provider");
+        ExpectThrows<InvalidDataException>(
+            () => UsageStore.ValidateApiCreditCache(
+                new ApiCreditCache(UsageStore.ApiCreditCacheVersion, GeneratedAtUtc,
+                    new ApiCreditReading(ApiCreditProvider.GoogleAi, null, "KRW", 10m,
+                        [new ApiCreditBucket(ApiCreditBucketKind.Purchased, "KRW", 10m, 10m, null, GoogleCategory: ApiCreditGoogleCategory.VertexTrial)],
+                        null)),
+                ApiCreditProvider.GoogleAi),
+            "cache validator rejects GoogleCategory on non-CloudCredit bucket");
 
         // Remote receiver reproduces grouped recurring bars from opaque groupId without exposing bucket names.
         var remoteNormalEnvelope = ApiCreditExportContract.ParseEnvelope(serializedNormal);

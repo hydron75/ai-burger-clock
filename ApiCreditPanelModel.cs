@@ -62,13 +62,6 @@ internal static class ApiCreditPanelModel
 
     private static readonly TimeSpan ExpiryCautionWindow = TimeSpan.FromDays(3);
 
-    private enum GoogleBucketCategory
-    {
-        Other,
-        Monthly,
-        Welcome
-    }
-
     private readonly record struct RowSummary(
         decimal TotalAvailable,
         decimal? TotalGranted,
@@ -76,16 +69,21 @@ internal static class ApiCreditPanelModel
         bool HasWelcomeCredit,
         decimal WelcomeTotalAvailable);
 
-    private static GoogleBucketCategory ClassifyGoogleBucket(ApiCreditBucket bucket)
+    // Shared classification for both local named Google CloudCredit buckets and remote v3 categorized snapshots.
+    internal static ApiCreditGoogleCategory? ClassifyGoogleBucket(ApiCreditProvider provider, ApiCreditBucket bucket)
     {
-        if (bucket.Kind != ApiCreditBucketKind.CloudCredit || string.IsNullOrWhiteSpace(bucket.Name))
-            return GoogleBucketCategory.Other;
-        string trimmed = bucket.Name.Trim();
-        if (string.Equals(trimmed, GoogleWelcomeCreditName, StringComparison.OrdinalIgnoreCase))
-            return GoogleBucketCategory.Welcome;
-        if (trimmed.Contains(GoogleMonthlyCreditMarker, StringComparison.OrdinalIgnoreCase))
-            return GoogleBucketCategory.Monthly;
-        return GoogleBucketCategory.Other;
+        if (provider != ApiCreditProvider.GoogleAi || bucket.Kind != ApiCreditBucketKind.CloudCredit)
+            return null;
+        if (!string.IsNullOrWhiteSpace(bucket.Name))
+        {
+            string trimmed = bucket.Name.Trim();
+            if (string.Equals(trimmed, GoogleWelcomeCreditName, StringComparison.OrdinalIgnoreCase))
+                return ApiCreditGoogleCategory.VertexTrial;
+            if (trimmed.Contains(GoogleMonthlyCreditMarker, StringComparison.OrdinalIgnoreCase))
+                return ApiCreditGoogleCategory.Monthly;
+            return ApiCreditGoogleCategory.Other;
+        }
+        return bucket.GoogleCategory;
     }
 
     private static RowSummary SummarizeRow(ApiCreditReading reading)
@@ -100,16 +98,16 @@ internal static class ApiCreditPanelModel
                 WelcomeTotalAvailable: 0m);
         }
 
-        bool hasNamedCloudCredit = false;
+        bool hasClassifiedCloudCredit = false;
         foreach (var bucket in reading.Buckets)
         {
-            if (bucket.Kind == ApiCreditBucketKind.CloudCredit && !string.IsNullOrWhiteSpace(bucket.Name))
+            if (ClassifyGoogleBucket(reading.Provider, bucket) is not null)
             {
-                hasNamedCloudCredit = true;
+                hasClassifiedCloudCredit = true;
                 break;
             }
         }
-        if (!hasNamedCloudCredit)
+        if (!hasClassifiedCloudCredit)
         {
             return new(
                 reading.TotalAvailable,
@@ -128,7 +126,7 @@ internal static class ApiCreditPanelModel
 
         foreach (var bucket in reading.Buckets)
         {
-            if (ClassifyGoogleBucket(bucket) == GoogleBucketCategory.Welcome)
+            if (ClassifyGoogleBucket(reading.Provider, bucket) == ApiCreditGoogleCategory.VertexTrial)
             {
                 hasWelcome = true;
                 welcomeTotal += bucket.RemainingAmount;
@@ -403,11 +401,9 @@ internal static class ApiCreditPanelModel
                 : null;
 
             BucketGroup group;
-            GoogleBucketCategory googleCategory = reading.Provider == ApiCreditProvider.GoogleAi
-                ? ClassifyGoogleBucket(bucket)
-                : GoogleBucketCategory.Other;
+            ApiCreditGoogleCategory? googleCategory = ClassifyGoogleBucket(reading.Provider, bucket);
 
-            if (googleCategory == GoogleBucketCategory.Monthly)
+            if (googleCategory == ApiCreditGoogleCategory.Monthly)
             {
                 if (!googleMonthlyIndex.TryGetValue(bucket.Currency, out group!))
                 {
@@ -423,11 +419,25 @@ internal static class ApiCreditPanelModel
                     groups.Add(group);
                 }
             }
+            else if (googleCategory == ApiCreditGoogleCategory.VertexTrial)
+            {
+                var key = (bucket.Kind, GoogleWelcomeBarLabel, bucket.Currency, expiryDateKst);
+                if (!namedIndex.TryGetValue(key, out group!))
+                {
+                    group = new BucketGroup
+                    {
+                        Kind = bucket.Kind,
+                        Currency = bucket.Currency,
+                        Name = GoogleWelcomeBarLabel,
+                        FirstIndex = i
+                    };
+                    namedIndex[key] = group;
+                    groups.Add(group);
+                }
+            }
             else if (!string.IsNullOrWhiteSpace(bucket.Name))
             {
-                string displayName = googleCategory == GoogleBucketCategory.Welcome
-                    ? GoogleWelcomeBarLabel
-                    : bucket.Name.Trim();
+                string displayName = bucket.Name.Trim();
                 var key = (bucket.Kind, displayName, bucket.Currency, expiryDateKst);
                 if (!namedIndex.TryGetValue(key, out group!))
                 {
@@ -678,8 +688,7 @@ internal static class ApiCreditPanelModel
             {
                 foreach (var bucket in reading.Buckets)
                 {
-                    bool isGoogleWelcome = reading.Provider == ApiCreditProvider.GoogleAi &&
-                        ClassifyGoogleBucket(bucket) == GoogleBucketCategory.Welcome;
+                    bool isGoogleWelcome = ClassifyGoogleBucket(reading.Provider, bucket) == ApiCreditGoogleCategory.VertexTrial;
                     string kind = BucketKindLabel(bucket.Kind);
                     string label = isGoogleWelcome
                         ? GoogleWelcomeDetailLabel
