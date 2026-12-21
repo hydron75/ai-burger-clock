@@ -66,7 +66,7 @@ Claude 콘솔·OpenAI(원격 읽기)·Google Cloud 결제 계정의 API 크레�
 
 ## 0.14.0: Antigravity 한도를 공식 `agy` CLI로 조회
 
-공통 원본의 조회 방식 변경(PR #229)과 Mac 호스트(PR #230)를 싣는 버전입니다. Antigravity 사용량을 웹 화면 대신 공식 CLI로 읽습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../MACOS_PORT.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트), [109절](../MACOS_PORT.md#109-0140-정리-antigravity-공식-cli-조회)
+공통 원본의 조회 방식 변경(PR #229)과 Mac 호스트(PR #230)를 싣는 버전입니다. Antigravity 사용량을 웹 화면 대신 공식 CLI로 읽습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../docs/archive/MACOS_PORT_104-108.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트), [109절](../MACOS_PORT.md#109-0140-정리-antigravity-공식-cli-조회)
 
 - **조회:** Antigravity 박스는 설정 없이 항상 켜져 있습니다. 설치·로그인된 공식 CLI를 `agy -p /usage --output-format json --print-timeout 20s`로 실행해 `Gemini Models` 그룹의 5시간·주간 두 행을 읽습니다. 성공·실패 모두 30분 뒤에 다시 조회하고, 로그인 필요가 확인되면 자동 조회를 멈춥니다. 터미널에서 `agy`에 로그인한 뒤 Refresh를 누르면 다시 확인합니다. 앱은 로그인·로그아웃을 실행하지 않습니다.
 - **표시:** 리셋 시각은 CLI가 준 정확한 시각이라 `약`을 붙이지 않습니다. 행의 남은 시간은 Codex·Claude와 같은 공통 형식(`약 N 후 리셋`)입니다. 첫 조회 전에는 `한도 조회 대기` 한 줄입니다.
@@ -75,7 +75,7 @@ Claude 콘솔·OpenAI(원격 읽기)·Google Cloud 결제 계정의 API 크레�
 
 ## 0.13.2: 공식 상태 Google AI 표시
 
-공통 원본의 표시 이름 변경(PR #223)과 Mac 호스트 검사(PR #224)를 싣는 버전입니다. 공식 서비스 상태의 `Gemini`가 **Google AI**로 보이고(카드·툴팁·알림·기록 안내·통계), 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)입니다. 한도 박스 `Gemini`·`Antigravity`와 상태 사유 줄의 `Gemini` 문구는 그대로입니다. 아래 0.13.1 이하 버전 절의 상태 이름은 그 버전 기준입니다. 기록: [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트), [106절](../MACOS_PORT.md#106-0132-정리-공식-상태-google-ai-표시)
+공통 원본의 표시 이름 변경(PR #223)과 Mac 호스트 검사(PR #224)를 싣는 버전입니다. 공식 서비스 상태의 `Gemini`가 **Google AI**로 보이고(카드·툴팁·알림·기록 안내·통계), 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)입니다. 한도 박스 `Gemini`·`Antigravity`와 상태 사유 줄의 `Gemini` 문구는 그대로입니다. 아래 0.13.1 이하 버전 절의 상태 이름은 그 버전 기준입니다. 기록: [MACOS_PORT 105절](../docs/archive/MACOS_PORT_104-108.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트), [106절](../docs/archive/MACOS_PORT_104-108.md#106-0132-정리-공식-상태-google-ai-표시)
 
 ## 0.13.1: 한도 박스 순서
 
@@ -426,7 +426,7 @@ open "/Users/hydron/ai-burger-clock/Mac/bin/Release/net10.0-macos27.3/osx-arm64/
 - 개인 계정 한도: ChatGPT(Work/Codex), Claude, Gemini 앱, Antigravity, xAI. ChatGPT·Claude·Antigravity·xAI는 설치·로그인된 공식 CLI(`codex`, `claude`, `agy`, `grok`)가 조회하고, Gemini 앱은 켜고 로그인했을 때 사용량 웹 화면을 읽습니다(위 "0.9.6" 절). 앱은 토큰·Keychain·쿠키를 읽지 않습니다. Antigravity는 Gemini 앱 한도가 아니라 Antigravity CLI의 Gemini 모델 그룹 5시간·주간 한도입니다.
 - 조회 간격(공통 정책, #68): 기본 1시간(0.7.0까지는 6시간, 0.8.0부터 1시간), 사용 90% 초과~100% 미만 1시간, 사용 정확히 100%는 15분, 리셋 전후 각 15분은 5분, 실패하면 15분부터 최대 1시간 간격으로 재시도. 조건이 겹치면 짧은 주기가 적용됩니다. 예정 리셋 시각 경과만으로 100% 회복을 가정하지 않습니다. 이 앱이 쓰는 이유별 예약은 진단 파일에 `Regular`(기본)·`LowRemaining`(90% 초과)·`Exhausted`·`ResetPeriod`·`ResetEntry`·`FailureRetry`로 구분해 기록됩니다. xAI·Gemini 앱·Antigravity는 이 정책 대신 30분 고정입니다(PR #197, 0.11.1부터).
 - 수동 Refresh, 절전 복귀 조회, 연결 복구 조회(네트워크 이벤트는 1분 제한), 정상 종료 시 작업 취소.
-- 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(0.13.2부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../MACOS_PORT.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
+- 화면의 Provider 이름은 ChatGPT·Claude 제품 이름으로 표시하고, Gemini 공식 상태는 **Google AI**로 표시합니다(0.13.2부터이며 0.13.1까지는 Gemini). 상태 상세의 대상은 Google 공식 대시보드의 Gemini 제품 기준(Gemini 앱·Antigravity 공통)이고, 한도 박스 이름 Gemini·Antigravity는 그대로입니다. 저장되는 값과 공식 상태 주소는 그대로입니다(OpenAI 상태 페이지). [MACOS_PORT 105절](../docs/archive/MACOS_PORT_104-108.md#105-공식-상태-google-ai-표시pr-223의-mac-호스트)
 - 메뉴바 또는 Provider의 기록 메뉴에서 Success·Slow·Error·Interrupted를 기록. 메모는 선택 사항이며 Windows와 같이 최대 1,000자입니다.
 - Statistics의 최근 7일·30일·전체 및 Provider·KST 시간대·Schedule/DST·공식 상태별 비교. n·No data·소표본을 표시합니다.
 - macOS 네이티브 Schedule/공식 상태 변화 알림과 로그인 자동 실행 옵션. 계정 한도 회복 알림과 조기 초기화 알림은 오른쪽 클릭 메뉴에서 각각 켭니다(기본 꺼짐, 위 "한도 회복 알림 연결"과 "한도 조기 초기화 알림 연결"). **리셋 예정 시각 알림과 크레딧은 구현하지 않았습니다.**
