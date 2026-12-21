@@ -4,7 +4,7 @@
 
 - #259는 Antigravity CLI 조회 결과를 조기 초기화·회복 판정에 전달합니다. 이후 이번 실행에서 감지한 조기 초기화 기록은 Antigravity 상세에서 확인할 수 있습니다.
 - 조기 초기화에는 주간 행만 사용하며, 기존 5분 경계를 적용합니다. 회복은 기존 규칙대로 5시간·주간의 소진 후 잔여량 확인에 적용합니다. 두 알림은 각자의 기존 설정을 따릅니다.
-- 조기 초기화 판정 기록과 조회 주기 진단에 Antigravity를 추가했습니다. [판정 기준과 합성 검사](QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
+- 조기 초기화 판정 기록과 조회 주기 진단에 Antigravity를 추가했습니다. [판정 기준과 합성 검사](../../QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
 - #262는 Windows 버전을 2.16.3으로 올렸습니다.
 
 ## 변경 파일
@@ -56,7 +56,7 @@
 | `source-candidate.zip` | `14AB6AB1DFB8A6B949220B27AF4361087109394B9DFB53B0312DF7997C957FA4` |
 | `deployed.exe` | `B7A601D28BF08ABE845EF1436AF8B2549F5CD093465D8C3288389853462DF25C` |
 
-이전 버전으로 복원하려면 운영 앱을 Quit으로 정상 종료한 뒤 `previous.exe` 해시를 대조하고 EXE 복원 절차를 따릅니다. 2.16.2는 Antigravity 행이 추가된 진단 파일의 기록을 건너뛸 수 있습니다. [Windows 배포 절차의 실패·복원 절](WINDOWS_DEPLOYMENT.md#실패복원결과) · [Antigravity 진단 호환성](QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
+이전 버전으로 복원하려면 운영 앱을 Quit으로 정상 종료한 뒤 `previous.exe` 해시를 대조하고 EXE 복원 절차를 따릅니다. 2.16.2는 Antigravity 행이 추가된 진단 파일의 기록을 건너뛸 수 있습니다. [Windows 배포 절차의 실패·복원 절](../../WINDOWS_DEPLOYMENT.md#실패복원결과) · [Antigravity 진단 호환성](../../QUOTA_EARLY_RESET_NOTIFICATIONS.md#antigravity를-알림-판정-대상에-포함-2026-12-06)
 
 ## 최종 EXE
 

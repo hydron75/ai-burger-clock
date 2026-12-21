@@ -1,5 +1,9 @@
 # 다음 개선 항목
 
+## Windows 2.23.3에 반영 · Google AI 크레딧 분류 보존
+
+- #352에서 표시와 송신의 분류 기준을 통일하고, 원격 v3 스냅샷 변환과 SQLite 캐시 복원 뒤에도 분류가 유지되도록 했습니다. #353에서 Windows와 Mac 버전을 맞췄습니다. [Windows 2.23.3 배포 기록](MAINTENANCE_2_23_3.md)
+
 ## Windows 2.23.2에 반영 · 모바일 사이트의 Google AI 합계와 만료일
 
 - **해결** — 모바일 사이트의 Google AI 합계와 첫 만료일에 Vertex 체험이 섞이던 문제를 #349의 송신 v3와 사이트 v30에서 해결했습니다. #350 배포 뒤 사용자가 Windows와 같은 합계, 월 지급분 한 막대와 별도 체험 막대를 확인했습니다. [Windows 2.23.2 배포 기록](MAINTENANCE_2_23_2.md)
@@ -48,7 +52,7 @@
 
 ## Windows 2.16.3에 반영 · Antigravity 조기 초기화·회복
 
-- #259의 Antigravity 알림 판정, 상세 기록, 조기 초기화·조회 주기 진단을 배포했습니다. 새 Antigravity 판정 행을 운영에서 확인했고 실제 알림은 관찰 항목으로 남깁니다. [Windows 2.16.3 배포 기록](MAINTENANCE_2_16_3.md)
+- #259의 Antigravity 알림 판정, 상세 기록, 조기 초기화·조회 주기 진단을 배포했습니다. 새 Antigravity 판정 행을 운영에서 확인했고 실제 알림은 관찰 항목으로 남깁니다. [Windows 2.16.3 배포 기록](docs/archive/MAINTENANCE_2_16_3.md)
 
 ## Windows 2.16.2에 반영 · xAI 미해결 추적 해제
 
