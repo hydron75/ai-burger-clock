@@ -4,6 +4,8 @@ internal enum ApiCreditProvider { Claude, OpenAI, GoogleAi }
 
 internal enum ApiCreditBucketKind { Purchased, Promotional, CloudCredit }
 
+internal enum ApiCreditGoogleCategory { Monthly, VertexTrial, Other }
+
 internal enum ApiCreditFailureKind { LoginRequired, Unreachable, FormatChanged }
 
 internal enum ApiCreditSourceMode { Active, Off, Unavailable }
@@ -24,7 +26,8 @@ internal sealed record ApiCreditBucket(
     DateTimeOffset? ExpiresAtUtc,
     string? Name = null,
     DateTimeOffset? GrantedAtUtc = null,
-    int? GroupId = null)
+    int? GroupId = null,
+    ApiCreditGoogleCategory? GoogleCategory = null)
 {
     // Never include balances, currency or credit names in diagnostics or exception messages.
     public override string ToString() => nameof(ApiCreditBucket);

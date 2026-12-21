@@ -279,7 +279,8 @@ internal static class ApiCreditExportContract
                 wire.ExpiresAtUtc,
                 Name: null,
                 GrantedAtUtc: wire.GrantedAtUtc,
-                GroupId: wire.GroupId);
+                GroupId: wire.GroupId,
+                GoogleCategory: ParseGoogleCategory(wire.GoogleCreditCategory));
         }
 
         var reading = new ApiCreditReading(
@@ -349,7 +350,7 @@ internal static class ApiCreditExportContract
                     bucket.ExpiresAtUtc?.ToUniversalTime(),
                     bucket.GrantedAtUtc?.ToUniversalTime(),
                     groupId,
-                    GoogleCategory(state.Provider, bucket));
+                    GoogleCategoryToWire(state.Provider, bucket));
             }
 
             return new(
@@ -365,18 +366,24 @@ internal static class ApiCreditExportContract
         return new(providerName, "none", null, null, null, null, []);
     }
 
-    private static string? GoogleCategory(ApiCreditProvider provider, ApiCreditBucket bucket)
-    {
-        if (provider != ApiCreditProvider.GoogleAi || bucket.Kind != ApiCreditBucketKind.CloudCredit ||
-            string.IsNullOrWhiteSpace(bucket.Name))
-            return null;
+    private static string? GoogleCategoryToWire(ApiCreditProvider provider, ApiCreditBucket bucket) =>
+        ApiCreditPanelModel.ClassifyGoogleBucket(provider, bucket) switch
+        {
+            ApiCreditGoogleCategory.Monthly => "monthly",
+            ApiCreditGoogleCategory.VertexTrial => "vertexTrial",
+            ApiCreditGoogleCategory.Other => "other",
+            null => null,
+            _ => throw new InvalidDataException("Unsupported Google credit category.")
+        };
 
-        string name = bucket.Name.Trim();
-        if (name.Equals(ApiCreditPanelModel.GoogleWelcomeCreditName, StringComparison.OrdinalIgnoreCase))
-            return "vertexTrial";
-        return name.Contains(ApiCreditPanelModel.GoogleMonthlyCreditMarker, StringComparison.OrdinalIgnoreCase)
-            ? "monthly" : "other";
-    }
+    private static ApiCreditGoogleCategory? ParseGoogleCategory(string? category) => category switch
+    {
+        null => null,
+        "monthly" => ApiCreditGoogleCategory.Monthly,
+        "vertexTrial" => ApiCreditGoogleCategory.VertexTrial,
+        "other" => ApiCreditGoogleCategory.Other,
+        _ => throw new InvalidDataException("Invalid Google credit category.")
+    };
 
     private static void ValidateProvider(ApiCreditExportProvider item, int schemaVersion)
     {
