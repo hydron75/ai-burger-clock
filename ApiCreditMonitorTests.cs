@@ -44,6 +44,9 @@ internal static class ApiCreditMonitorTests
 
     private sealed class FaultyApiCreditStore(UsageStore inner) : IApiCreditStore
     {
+        public string DatabasePath => inner.DatabasePath;
+        public bool FailCacheDelete;
+        public Action? BeforeDelete;
         public volatile bool FailDailyCountRead;
         public int ReadDailyCountCalls;
         public int WriteDailyCountCalls;
@@ -53,8 +56,12 @@ internal static class ApiCreditMonitorTests
             inner.ReadApiCreditCacheAsync(provider, cancellationToken);
         public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
             inner.WriteApiCreditCacheAsync(cache, cancellationToken);
-        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
-            inner.DeleteApiCreditCacheAsync(provider, cancellationToken);
+        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
+        {
+            BeforeDelete?.Invoke();
+            if (FailCacheDelete) throw new IOException("Simulated cache delete failure.");
+            return inner.DeleteApiCreditCacheAsync(provider, cancellationToken);
+        }
 
         public Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
         {
@@ -254,6 +261,8 @@ internal static class ApiCreditMonitorTests
             Check(sRestart.Reading is null && sRestart.LastSuccessfulCheckUtc is null && sRestart.DailyCountUsed == 2,
                 "restart after LoginRequired keeps Reading null and preserves persisted daily count");
         }
+
+        await CheckLoginRequiredAsync(directory, Check);
 
         // 5. Daily cap (20/day), start-time increment on cancellation, post-login 1st read included, logout does not reset, KST midnight resets
         now = new DateTimeOffset(2035, 4, 20, 14, 0, 0, TimeSpan.Zero); // 2035-04-20 23:00 KST (1h before KST midnight)
@@ -763,6 +772,76 @@ internal static class ApiCreditMonitorTests
         }
 
         return count;
+    }
+
+    private static async Task CheckLoginRequiredAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.OpenAI;
+        var settings = new ApiCreditSettings(Claude: new(Enabled: true), OpenAI: new(Enabled: true));
+        var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-delete-failed.db"));
+        await db.InitializeAsync();
+        var store = new FaultyApiCreditStore(db) { FailCacheDelete = true };
+        ApiCreditPageLoad next = new(ApiCreditPages.OpenAiUrl, OpenAiOkText);
+        var reader = new FakePageReader((p, _, _) => Task.FromResult(
+            p == provider ? next : new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
+        async Task Refresh(ApiCreditMonitor monitor, ApiCreditProvider target)
+        {
+            now = now.AddMinutes(2);
+            check(monitor.RequestProviderRefresh(target) == ApiCreditRefreshBlockReason.None, "manual read accepted");
+            await monitor.RefreshProviderIfRequestedAsync(target);
+        }
+        ApiCreditExportProvider Export(ApiCreditMonitor monitor) =>
+            ApiCreditExportContract.ParseEnvelope(ApiCreditExportContract.Serialize(monitor.Snapshot(),
+                "50000000-0000-4000-8000-000000000010", 1, now, "0.0.0-synthetic"))
+                .Providers.Single(p => p.Provider == "OpenAI");
+
+        using (var monitor = new ApiCreditMonitor(reader, store, settings, () => now, Kst))
+        {
+            await Refresh(monitor, provider);
+            next = new(ApiCreditPages.OpenAiUrl, "Verify you are human");
+            bool guarded = false;
+            store.BeforeDelete = () => guarded = File.Exists(db.DatabasePath + ".api-credit-OpenAI.delete-pending");
+            await Refresh(monitor, provider);
+            check(guarded, "cache must be blocked before a possibly interrupted SQLite deletion");
+            var login = monitor.Snapshot().Single(s => s.Provider == provider);
+            check(login.Failure?.Kind == ApiCreditFailureKind.LoginRequired && login.CacheError.Length > 0 &&
+                  await db.ReadApiCreditCacheAsync(provider) is not null, "failed deletion leaves a stale SQLite row");
+            next = ApiCreditPageLoad.LoadFailed;
+            await Refresh(monitor, provider);
+            var retry = monitor.Snapshot().Single(s => s.Provider == provider);
+            check(retry.Failure == login.Failure && retry.Reading is null && retry.DailyCountUsed == 3 &&
+                  Export(monitor).State == "loginRequired", "failed manual retry keeps login menu and loginRequired export");
+        }
+
+        using (var stillLocked = new ApiCreditMonitor(reader, store, settings, () => now, Kst))
+        {
+            await stillLocked.RestoreCacheAsync(provider);
+            check(Export(stillLocked) is { State: "loginRequired", TotalAvailable: null, Buckets.Length: 0 } &&
+                  await db.ReadApiCreditCacheAsync(provider) is not null, "second failed deletion keeps login required");
+        }
+        using (var restarted = new ApiCreditMonitor(reader, new UsageStore(db.DatabasePath), settings, () => now, Kst))
+        {
+            await restarted.RestoreCacheAsync(provider);
+            await Refresh(restarted, ApiCreditProvider.Claude);
+            var restored = restarted.Snapshot().Single(s => s.Provider == provider);
+            check(restored.Reading is null && restored.LastSuccessfulCheckUtc is null && restored.DailyCountUsed == 3 &&
+                  Export(restarted) is { State: "loginRequired", TotalAvailable: null, Buckets.Length: 0 },
+                "failed deletion cannot resurrect a balance or export it with another provider after restart");
+            check(await db.ReadApiCreditCacheAsync(provider) is null &&
+                  await db.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is not null, "retry deletes only invalid cache");
+        }
+        using (var nextRestart = new ApiCreditMonitor(reader, db, settings, () => now, Kst))
+        {
+            await nextRestart.RestoreCacheAsync(provider);
+            check(Export(nextRestart).State == "loginRequired", "deleting stale SQLite data does not sign in");
+            next = new(ApiCreditPages.OpenAiUrl, OpenAiOkText);
+            await Refresh(nextRestart, provider);
+            check(Export(nextRestart).State == "ok", "successful read ends login requirement");
+        }
+        using var recovered = new ApiCreditMonitor(reader, db, settings, () => now, Kst);
+        await recovered.RestoreCacheAsync(provider);
+        check(Export(recovered).State == "ok", "new balance restores after successful read");
     }
 
     private static async Task WriteRawMetadataAsync(string dbPath, string key, string value)
