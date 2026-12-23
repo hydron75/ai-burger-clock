@@ -176,6 +176,14 @@ def extract_dotnet_paths(verb, args):
     return paths
 
 
+def expand_path(path, directory, previous_dir):
+    """Expand ~ and shell variables the way the shell would; $PWD/$OLDPWD follow the tracked cd."""
+    env = dict(os.environ, PWD=directory, OLDPWD=previous_dir)
+    expanded = re.sub(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))",
+                      lambda m: env.get(m.group(1) or m.group(2), m.group(0)), path)
+    return os.path.normpath(os.path.join(directory, os.path.expanduser(expanded)))
+
+
 def resolve_cd(args, directory, previous_dir):
     target = None
     i = 0
@@ -194,7 +202,7 @@ def resolve_cd(args, directory, previous_dir):
         return os.path.expanduser("~")
     if target == "-":
         return previous_dir
-    return os.path.normpath(os.path.join(directory, os.path.expanduser(target)))
+    return expand_path(target, directory, previous_dir)
 
 
 def targets(command, cwd):
@@ -224,7 +232,7 @@ def targets(command, cwd):
                     previous_dir, directory = directory, dir_stack.pop()
             elif os.path.basename(cmd) in ("dotnet", "dotnet.exe") and len(words) >= 2 and DOTNET.match(words[1]):
                 paths = extract_dotnet_paths(words[1], words[2:])
-                candidates = [os.path.normpath(os.path.join(directory, os.path.expanduser(p))) for p in paths] or [directory]
+                candidates = [expand_path(p, directory, previous_dir) for p in paths] or [directory]
                 for path in candidates:
                     if os.path.basename(path) == "AiBurgerClock.Mac.csproj":
                         yield os.path.dirname(path)

@@ -39,14 +39,18 @@ def populate_fixture(root):
             handle.write("<Project />\n")
 
 
-def run_hook(hook_path, command, cwd, tool_name="Bash"):
+def run_hook(hook_path, command, cwd, tool_name="Bash", home=None):
     payload = json.dumps({"tool_name": tool_name, "tool_input": {"command": command}, "cwd": cwd})
+    env = dict(os.environ)
+    if home is not None:
+        env["HOME"] = home
     completed = subprocess.run(
         [sys.executable, hook_path],
         input=payload,
         capture_output=True,
         text=True,
         timeout=10,
+        env=env,
     )
     if completed.returncode != 0:
         raise AssertionError(
@@ -121,6 +125,13 @@ def main():
             ("deny", main_repo, "env FOO=1 dotnet build Mac/AiBurgerClock.Mac.csproj", "env wrapper"),
             ("deny", main_repo, "command dotnet build Mac/AiBurgerClock.Mac.csproj", "command wrapper"),
             ("deny", main_repo, "cd Mac # comment\ndotnet build -c Release", "multiline with shell comment"),
+            # Paths written with shell variables resolve the way the shell would expand them.
+            ("deny", main_repo, 'dotnet build "$PWD/Mac/AiBurgerClock.Mac.csproj"', "$PWD in project path"),
+            ("deny", main_repo, "dotnet build ${PWD}/Mac -c Release", "${PWD} in project directory"),
+            ("deny", main_repo, 'cd "$PWD/Mac" && dotnet build -c Release', "cd to $PWD/Mac"),
+            ("deny", main_repo, "cd Mac && dotnet build $PWD", "$PWD follows the tracked cd"),
+            ("deny", temp_root, "dotnet build $HOME/main-repo/Mac/AiBurgerClock.Mac.csproj", "$HOME in project path"),
+            ("deny", temp_root, "cd ~/main-repo/Mac && dotnet build", "~ in cd path"),
             # Legitimate commands in main worktree must be allowed.
             ("allow", main_repo, "bash Mac/build.sh", "Mac/build.sh wrapper"),
             ("allow", main_repo, "bash Mac/build.sh --quit-running", "Mac/build.sh --quit-running"),
@@ -136,6 +147,8 @@ def main():
             ("allow", main_mac, "dotnet --version", "non-build dotnet query in Mac"),
             # Temporary copies (linked git worktree and rsync copy) must be allowed.
             ("allow", worktree_repo, "dotnet build Mac/AiBurgerClock.Mac.csproj", "linked worktree direct build"),
+            ("allow", worktree_repo, 'dotnet build "$PWD/Mac/AiBurgerClock.Mac.csproj"', "linked worktree $PWD build"),
+            ("allow", temp_root, "dotnet build $HOME/linked-worktree/Mac", "linked worktree $HOME build"),
             ("allow", worktree_repo, "cd Mac && dotnet build -c Release", "linked worktree cd Mac build"),
             ("allow", wt_mac, "dotnet build -c Release", "linked worktree cwd=Mac build"),
             ("allow", rsync_copy, "dotnet build Mac/AiBurgerClock.Mac.csproj", "rsync copy direct build"),
@@ -145,7 +158,7 @@ def main():
         failures = []
         passed = 0
         for expected, cwd, command, label in cases:
-            actual, _ = run_hook(hook_path, command, cwd)
+            actual, _ = run_hook(hook_path, command, cwd, home=temp_root)
             if actual != expected:
                 failures.append(f"FAIL [{label}]: expected {expected}, got {actual} for command: {command!r}")
             else:

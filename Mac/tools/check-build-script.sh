@@ -89,5 +89,29 @@ status=0
 if [[ "$status" -eq 0 ]]; then pass "with no app running the check lets the build continue"
 else fail "with no app running the check stopped the build (exit $status)"; fi
 
+# --- H-05: a failed process listing counts as "maybe running", never as "not running" ---------------------
+cat > "$work/bin/ps-fails" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+chmod +x "$work/bin/ps-fails"
+failing_source="${guard_source//\/bin\/ps /$work/bin/ps-fails }"
+if [[ "$failing_source" == "$guard_source" ]]; then
+  fail "task_running_pids no longer calls /bin/ps; update this check"
+else
+  status=0
+  ( eval "$failing_source"; task_running_pids ) >/dev/null 2>&1 || status=$?
+  if [[ "$status" -ne 0 ]]; then pass "task_running_pids fails when the process listing fails"
+  else fail "task_running_pids reported no running app when the process listing failed"; fi
+  status=0
+  output="$( ( task_script_dir="$work/bundle" task_quit_running=true
+      task_app="$task_script_dir/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app"
+      task_executables=("$task_app/Contents/MacOS/AI Burger Clock" "$task_app/Contents/MacOS/AI Burger Clock")
+      eval "$failing_source"
+      task_ensure_app_not_running ) </dev/null 2>&1 )" || status=$?
+  if [[ "$status" -eq 2 && "$output" == *"프로세스 목록"* ]]; then pass "a failed process listing stops the build with exit 2"
+  else fail "a failed process listing let the build continue (exit $status): $output"; fi
+fi
+
 echo
 if [[ "$failures" -eq 0 ]]; then echo "ALL PASS"; else echo "$failures FAILED"; exit 1; fi

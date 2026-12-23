@@ -254,6 +254,8 @@ internal static class MacApiCreditSmoke
         internal int Loads, Deletes, Focused;
         internal bool DeleteFails;
         internal string BillingAccount = Account;
+        // Set: page loads wait for it (holds a read back so a check sees the state before it).
+        internal Task? LoadGate;
         // Null: the sign-in window stays open until CloseLogin or cancellation.
         internal Func<MacApiCreditLogin?>? Login;
         private TaskCompletionSource<MacApiCreditLogin?>? open;
@@ -271,13 +273,14 @@ internal static class MacApiCreditSmoke
 
         public void CloseLogin() => open?.TrySetResult(null);
 
-        public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
+        public async Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
             CancellationToken cancellationToken)
         {
             MacApiCreditSite read = site.PicksAccount ? MacApiCreditSite.Google(BillingAccount) : site;
             Check(provider == site.Provider && url == read.PageUrl, "a provider was asked for another page.");
             Interlocked.Increment(ref Loads);
-            return Task.FromResult(new ApiCreditPageLoad(url, Billing(read)));
+            if (LoadGate is { } gate) await gate.WaitAsync(cancellationToken);
+            return new ApiCreditPageLoad(url, Billing(read));
         }
 
         public Task DeleteStoreAsync()
@@ -453,8 +456,8 @@ internal static class MacApiCreditSmoke
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    // Google: after "끄기", another billing account must not inherit the saved reading. The read after the second sign-in
-    // is inside the 60 s wait, so only the controller decides what stays.
+    // Google: after "끄기", another billing account must not inherit the saved reading. The new account's first read is not
+    // held by the 60 s wait, so it is held back here until the dropped reading has been checked.
     private static async Task VerifyAccountChangeAsync()
     {
         string directory = Path.Combine(Path.GetTempPath(), "api-credit-smoke-" + Guid.NewGuid().ToString("N"));
@@ -482,10 +485,14 @@ internal static class MacApiCreditSmoke
             await SignInAgainAsync(Account);
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is not null,
                 "signing in to the same billing account dropped the saved reading.");
+            var newAccountRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            web.LoadGate = newAccountRead.Task;
             await SignInAgainAsync(other);
             Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.GoogleAi) is null &&
                   MacApiCredits.Load(GoogleAi, Path.Combine(directory, MacApiCredits.SettingsFile(GoogleAi))).AccountId == other,
                 "another billing account kept the previous account's reading.");
+            newAccountRead.SetResult();
+            await ReadingAsync(google);
             await google.StopAsync();
 
             // On without a usable billing account is not a setting: it is reported, not silently off.

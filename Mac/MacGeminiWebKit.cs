@@ -14,7 +14,13 @@ internal static class MacGeminiWebKit
 
     // Fixed identifier of the app's own persistent data store (a constant of this app, not an account value). Logout
     // removes the store by this identifier. The user agent and every other setting stay at the WKWebView defaults.
-    internal static readonly NSUuid DataStoreId = new("5c1b0e2a-7d3f-4b8e-9a61-2f4d8e0b7c13");
+    internal static readonly NSUuid ProductionDataStoreId = new("5c1b0e2a-7d3f-4b8e-9a61-2f4d8e0b7c13");
+
+    // The store the sign-in window, the hidden reader and logout use. A smoke run switches it to a store of its own, so
+    // its menu items never sign in to, read or remove the store of the app in real use (same bundle id, same user).
+    internal static NSUuid DataStoreId { get; private set; } = ProductionDataStoreId;
+
+    internal static void UseSmokeDataStore() => DataStoreId = new NSUuid();
 
     internal static WKWebViewConfiguration Configuration(bool restrictPlayback) =>
         Configuration(DataStoreId, restrictPlayback);
