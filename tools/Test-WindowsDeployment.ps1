@@ -9,10 +9,16 @@ $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'WindowsDeployment.ps1')
 $sourceArchiveImplementation = (Get-Command Invoke-WDSourceArchive).ScriptBlock
 $fixedRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.ai-burger-clock-tests'
-$slotRoot = Join-Path $fixedRoot $Slot
+$slotRoot = Join-Path $fixedRoot "deployment-fixtures/$Slot"
 Assert-WDNoReparse $slotRoot
-$fixtureRoot = Join-Path $slotRoot ('deployment-fixtures/' + [guid]::NewGuid().ToString('N'))
+$fixtureRoot = Join-Path $slotRoot ([guid]::NewGuid().ToString('N'))
 $null = Assert-WDChildPath $fixtureRoot $slotRoot
+foreach ($reserved in @('before', 'after')) {
+    $slotPath = Join-Path $fixedRoot $reserved
+    if ($fixtureRoot.StartsWith($slotPath + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Deployment fixtures must stay outside both Smoke slots.'
+    }
+}
 [IO.Directory]::CreateDirectory($fixtureRoot) | Out-Null
 $script:checks = 0
 $script:cases = 0

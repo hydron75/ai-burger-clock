@@ -304,7 +304,8 @@ internal static class WindowsApiCreditChecks
 
     internal static async Task CheckUiAsync(Control dispatcher, UsageStore store, Action<bool, string> check)
     {
-        var host = new WindowsApiCredits(dispatcher, store, () => { });
+        var reader = new SyntheticReader();
+        var host = new WindowsApiCredits(dispatcher, store, () => { }, reader);
         try
         {
             host.Start();
@@ -356,7 +357,7 @@ internal static class WindowsApiCreditChecks
                     await isolated.WriteApiCreditCacheAsync(new(UsageStore.ApiCreditCacheVersion, DateTimeOffset.UtcNow,
                         new(item.Provider, null, "USD", 0m, [], null)));
                 }
-                var trio = new WindowsApiCredits(dispatcher, isolated, () => { });
+                var trio = new WindowsApiCredits(dispatcher, isolated, () => { }, reader);
                 try
                 {
                     trio.Start();
@@ -386,6 +387,7 @@ internal static class WindowsApiCreditChecks
                     }
                 }
                 finally { await trio.StopAsync(); }
+                check(reader.Calls == 0, "Synthetic credit hosts never schedule a billing page read");
             }
             finally { Directory.Delete(dir, true); }
         }

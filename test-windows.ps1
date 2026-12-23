@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SourceCommit,
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$')][string]$ReportGroup,
     [ValidateRange(1, 20)][int]$Repeat = 3,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedPayloadSha256,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExeSha256,
     [switch]$StageOnly,
     [switch]$NoForceStop
 )
@@ -13,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (-not $IsWindows) { throw 'This runner requires Windows and PowerShell 7.' }
+. (Join-Path $PSScriptRoot 'tools/WindowsSmokePayload.ps1')
 $Slot = $Slot.ToLowerInvariant()
 $exeName = 'AI Burger Clock.exe'
 $markerName = '.aiburgerclock-test-slot.json'
@@ -32,32 +35,12 @@ function Test-Within([string]$Child, [string]$Parent) {
         $childPath.StartsWith($parentPath + '\', [StringComparison]::OrdinalIgnoreCase)
 }
 
-function Assert-NoReparse([string]$Path) {
-    $cursor = [IO.Path]::GetFullPath($Path)
-    while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            $item = Get-Item -LiteralPath $cursor -Force
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point refused: $cursor" }
-        }
-        $parent = [IO.Directory]::GetParent($cursor)
-        $cursor = if ($parent) { $parent.FullName } else { $null }
-    }
-}
-
 function Get-SlotFile([string]$RelativePath) {
     if ([IO.Path]::IsPathRooted($RelativePath) -or $RelativePath -eq $markerName) { throw 'Invalid slot manifest path.' }
     $path = [IO.Path]::GetFullPath((Join-Path $slotDirectory $RelativePath))
     if ($path -eq $slotDirectory -or -not (Test-Within $path $slotDirectory)) { throw 'Slot manifest escapes its directory.' }
     Assert-NoReparse $path
     return $path
-}
-
-function Assert-RuntimePath([string]$RelativePath) {
-    $extension = [IO.Path]::GetExtension($RelativePath)
-    if ($extension -notin @('.exe', '.dll', '.json', '.pdb', '.xml') -or
-        ($extension -ieq '.json' -and $RelativePath -notin @('AI Burger Clock.deps.json', 'AI Burger Clock.runtimeconfig.json'))) {
-        throw "Non-runtime file refused in payload: $RelativePath"
-    }
 }
 
 function Save-Json([string]$Path, $Value) {
@@ -135,18 +118,14 @@ $version = (Get-Item -LiteralPath $sourceExe).VersionInfo.ProductVersion
 if (-not $version.EndsWith('+' + $SourceCommit, [StringComparison]::OrdinalIgnoreCase)) {
     throw "Source executable commit does not match -SourceCommit. ProductVersion: $version"
 }
-$sourceItems = @(Get-ChildItem -LiteralPath $sourceDirectoryPath -Force -Recurse)
-$files = @(foreach ($item in $sourceItems) {
-    Assert-NoReparse $item.FullName
-    if ($item.PSIsContainer) { continue }
-    $relativePath = [IO.Path]::GetRelativePath($sourceDirectoryPath, $item.FullName)
-    Assert-RuntimePath $relativePath
-    [pscustomobject]@{
-        RelativePath = $relativePath
-        Length = $item.Length
-        SHA256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
-    }
-})
+$payload = Get-WindowsSmokePayload $sourceDirectoryPath
+$files = $payload.Files
+if ($ExpectedPayloadSha256 -and $payload.PayloadSha256 -ne $ExpectedPayloadSha256) {
+    throw 'DEPLOY:PayloadIdentityMismatch'
+}
+if ($ExpectedExeSha256 -and !($files | Where-Object { $_.RelativePath -eq $exeName -and $_.SHA256 -eq $ExpectedExeSha256 })) {
+    throw 'DEPLOY:ExeIdentityMismatch'
+}
 Assert-AppStopped
 [IO.Directory]::CreateDirectory($fixedRoot) | Out-Null
 $lock = $null
@@ -180,7 +159,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $sourceDirectoryPath $file.RelativePath) -Destination $destination -Force
     }
     Assert-Payload $files
-    $manifest = [pscustomobject]@{ Format = $ownerFormat; Slot = $Slot; Directory = $slotDirectory; SourceCommit = $SourceCommit; ProductVersion = $version; Files = $files }
+    $manifest = [pscustomobject]@{ Format = $ownerFormat; Slot = $Slot; Directory = $slotDirectory; SourceCommit = $SourceCommit; ProductVersion = $version; PayloadSha256 = $payload.PayloadSha256; Files = $files }
     Save-Json $markerPath $manifest
     Assert-NoReparse $session
     [IO.Directory]::CreateDirectory($session) | Out-Null
@@ -231,6 +210,10 @@ try {
         $newKeys = @($after | Where-Object { $_.Key -notin $beforeKeys } | ForEach-Object Key)
         $growthAfterFirst = @($slotKeys | Where-Object { $_ -notin $firstSlotKeys })
         $passes = if (Test-Path -LiteralPath $stdout) { @(Select-String -LiteralPath $stdout -Pattern '^PASS:').Count } else { 0 }
+        if (!$failure -and $exitCode -eq 0 -and
+            !(Select-String -LiteralPath $stdout -Pattern '^SMOKE_COMPLETE$' -CaseSensitive -Quiet)) {
+            $failure = 'SmokeIncomplete'
+        }
         $pngCount = @(Get-ChildItem -LiteralPath $images -File -Filter '*.png' -Recurse).Count
         $runs += [pscustomobject]@{ Run = $run; ExitCode = $exitCode; Failure = $failure; TimedOut = $timedOut; Passes = $passes; PngFiles = $pngCount; Seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 2); TotalTrayRecords = $after.Count; SlotTrayRecords = $slotKeys.Count; NewKeys = $newKeys; AddedSinceFirstRun = $growthAfterFirst }
         $growthStatus = if ($Repeat -eq 1) { 'NotEvaluated' }

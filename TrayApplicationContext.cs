@@ -58,7 +58,10 @@ namespace AiBurgerClock
         private readonly StatusMonitor? monitor;
         private readonly WindowsApiCredits? credits;
         private readonly AccountQuotaMonitor? quotaMonitor;
-        private readonly WindowsQuotaExportService mobileExport;
+        private readonly WindowsQuotaExportService? mobileExport;
+        private readonly bool allowAutoStart;
+        internal WindowsWarningLog WarningLog { get; }
+        internal bool ListensForSystemRecovery => networkRefresh is not null;
         private readonly WindowsQuotaExportBridge? mobileExportBridge;
         private readonly ToolStripMenuItem mobileExportMenuItem;
         private WindowsQuotaExportWindow? mobileExportWindow;
@@ -79,7 +82,7 @@ namespace AiBurgerClock
         internal event Action<QuotaNotificationAlert>? QuotaNotificationRequested;
 
         // Normal runs use UTC now; the explicit smoke test supplies a clock without changing Windows time.
-        public TrayApplicationContext(bool startedAutomatically, Func<DateTimeOffset>? utcNow = null, bool enableServices = true, UsageStore? usageStore = null, HttpClient? statusHttpClient = null, Action<Uri>? openStatusPage = null, IAccountQuotaClient? accountQuotaClient = null, Func<long>? notificationMilliseconds = null, Action<QuotaNotificationAlert>? quotaNotificationSink = null, Action<NotifyIcon, int>? balloonNotificationSink = null, Action<WindowsNotificationRequest>? notificationSink = null, WindowsQuotaExportService? mobileExportService = null, IWindowsGeminiWebSession? geminiSession = null)
+        public TrayApplicationContext(bool startedAutomatically, Func<DateTimeOffset>? utcNow = null, bool enableServices = true, UsageStore? usageStore = null, HttpClient? statusHttpClient = null, Action<Uri>? openStatusPage = null, IAccountQuotaClient? accountQuotaClient = null, Func<long>? notificationMilliseconds = null, Action<QuotaNotificationAlert>? quotaNotificationSink = null, Action<NotifyIcon, int>? balloonNotificationSink = null, Action<WindowsNotificationRequest>? notificationSink = null, WindowsQuotaExportService? mobileExportService = null, IWindowsGeminiWebSession? geminiSession = null, bool verifyAutoStart = false)
         {
             this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
             this.notificationMilliseconds = notificationMilliseconds ?? (() => Environment.TickCount64);
@@ -102,10 +105,14 @@ namespace AiBurgerClock
             showQuotaNotification = quotaNotificationSink ?? (alert => SubmitNotification(WindowsNotificationRequest.FromQuota(alert)));
             this.openStatusPage = openStatusPage ?? ProviderStatusPages.Open;
             store = usageStore ?? new UsageStore();
-            var warningLog = new WindowsWarningLog();
-            statusTicker = new StatusTicker(WindowsProviderNames.Provider, warn: warningLog.Write);
+            bool liveServices = enableServices && statusHttpClient is null;
+            allowAutoStart = liveServices || verifyAutoStart;
+            string dataDirectory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
+            WarningLog = new WindowsWarningLog(Path.Combine(dataDirectory, "logs"));
+            statusTicker = new StatusTicker(WindowsProviderNames.Provider, warn: WarningLog.Write);
             statusWindow = new StatusWindow();
-            statusWindow.AutoStartChanged += OnWindowAutoStartChanged;
+            statusWindow.AutoStartCheckBox.Enabled = allowAutoStart;
+            if (allowAutoStart) statusWindow.AutoStartChanged += OnWindowAutoStartChanged;
             statusWindow.RefreshRequested += (_, _) => RefreshAll(refreshGeminiWeb: true);
             statusWindow.StatisticsRequested += (_, _) => ShowStatistics();
             statusWindow.RecordRequested += RecordMeasurement;
@@ -138,7 +145,8 @@ namespace AiBurgerClock
             ToolStripMenuItem exitItem = new ToolStripMenuItem("종료");
 
             showItem.Click += delegate { ShowWindow(); };
-            autoStartMenuItem.Click += OnMenuAutoStartClicked;
+            autoStartMenuItem.Enabled = allowAutoStart;
+            if (allowAutoStart) autoStartMenuItem.Click += OnMenuAutoStartClicked;
             holidayMenuItem.Click += async (_, _) => await SetHolidayAdjustmentAsync(holidayMenuItem.Checked);
             exitItem.Click += delegate { ExitApplication(); };
             menu.Items.Add(stateMenuItem);
@@ -202,7 +210,7 @@ namespace AiBurgerClock
                 var aiStudio = statusHttpClient is null
                     ? new WindowsAiStudioStatusReader(statusWindow, Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!)
                     : null; // Synthetic HTTP fixtures do not create a browser.
-                monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, warningLog.Write), store, this.utcNow,
+                monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, WarningLog.Write), store, this.utcNow,
                     scheduleAt: GetSchedule, aiStudioReader: aiStudio);
                 quotaMonitor = CreateWindowsQuotaMonitor(accountQuotaClient ?? new AccountQuotaClient(), geminiSession);
                 if (statusHttpClient is null)
@@ -214,19 +222,29 @@ namespace AiBurgerClock
                 monitor.Changed += OnProviderChanged;
                 quotaMonitor.Changed += OnProviderChanged;
                 quotaMonitor.Succeeded += OnQuotaSucceeded;
-                SystemEvents.PowerModeChanged += OnPowerModeChanged;
-                networkRefresh = new NetworkRefreshScheduler(RefreshAfterRecovery);
-                NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+                if (liveServices)
+                {
+                    SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                    networkRefresh = new NetworkRefreshScheduler(RefreshAfterRecovery);
+                    NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+                }
             }
-            var exportCredentials = new WindowsQuotaExportCredentials();
-            mobileExport = mobileExportService ?? new WindowsQuotaExportService(
-                new WindowsQuotaExportSettingsStore(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!, WindowsQuotaExportSettingsStore.FileName)),
-                exportCredentials, new WindowsQuotaExportTransport(exportCredentials),
-                () => quotaMonitor?.Snapshot() ?? QuotaProviders.Boxes.Select(p => new QuotaState(p)).ToArray(),
-                typeof(TrayApplicationContext).Assembly.GetName().Version!.ToString(3));
-            if (quotaMonitor is not null) mobileExportBridge = new(quotaMonitor, mobileExport.Completed);
-            if (credits is not null) credits.Export.Completed += mobileExport.CreditsCompleted;
-            timer.Tick += delegate { RefreshStatus(TickReason.Timer, updateHiddenWindow: false); mobileExport.Tick(); };
+            mobileExport = mobileExportService;
+            if (liveServices && mobileExport is null)
+            {
+                var exportCredentials = new WindowsQuotaExportCredentials();
+                mobileExport = new WindowsQuotaExportService(
+                    new WindowsQuotaExportSettingsStore(Path.Combine(dataDirectory, WindowsQuotaExportSettingsStore.FileName)),
+                    exportCredentials, new WindowsQuotaExportTransport(exportCredentials),
+                    () => quotaMonitor!.Snapshot(), typeof(TrayApplicationContext).Assembly.GetName().Version!.ToString(3));
+            }
+            mobileExportMenuItem.Enabled = mobileExport is not null;
+            if (mobileExport is not null)
+            {
+                if (quotaMonitor is not null) mobileExportBridge = new(quotaMonitor, mobileExport.Completed);
+                if (credits is not null) credits.Export.Completed += mobileExport.CreditsCompleted;
+            }
+            timer.Tick += delegate { RefreshStatus(TickReason.Timer, updateHiddenWindow: false); mobileExport?.Tick(); };
             RefreshAutoStartChecks();
             RefreshStatus(false);
             timer.Start();
@@ -274,7 +292,7 @@ namespace AiBurgerClock
 
         private void ShowMobileExport()
         {
-            if (exiting || disposed) return;
+            if (exiting || disposed || mobileExport is null) return;
             if (mobileExportWindow is null || mobileExportWindow.IsDisposed)
                 mobileExportWindow = new WindowsQuotaExportWindow(mobileExport);
             mobileExportWindow.Show();
@@ -910,6 +928,7 @@ namespace AiBurgerClock
 
         internal void RefreshAutoStartChecks()
         {
+            if (!allowAutoStart) return;
             AutoStartStatus status;
             try { status = AutoStartManager.GetStatus(); }
             catch (Exception error)
@@ -967,7 +986,7 @@ namespace AiBurgerClock
             exiting = true;
             geminiWebLifetime.Cancel();
             mobileExportBridge?.Dispose();
-            mobileExport.Stop();
+            mobileExport?.Stop();
             mobileExportWindow?.Close();
             pendingQuotaAlerts.Clear();
             pendingProviderAlerts.Clear();
@@ -1015,11 +1034,11 @@ namespace AiBurgerClock
                 geminiWebSession?.Dispose();
                 geminiWebLifetime.Dispose();
                 mobileExportBridge?.Dispose();
-                mobileExport.Dispose();
+                mobileExport?.Dispose();
                 mobileExportWindow?.Dispose();
-                if (monitor is not null)
+                if (monitor is not null) monitor.Changed -= OnProviderChanged;
+                if (networkRefresh is not null)
                 {
-                    monitor.Changed -= OnProviderChanged;
                     SystemEvents.PowerModeChanged -= OnPowerModeChanged;
                     NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
                 }

@@ -31,7 +31,7 @@ internal static class SmokeTest
                 toastRequests.Add(request);
                 balloonRequests.Add((request.Title, request.Body, request.Icon, request.BalloonTimeout));
                 activeContext?.CompleteNotification(request);
-            }, geminiSession: geminiSession);
+            }, geminiSession: geminiSession, verifyAutoStart: verifyAutoStart);
         activeContext = context;
         using var diagnostics = new SmokeDiagnostics(context, activity);
         using var timer = new Timer { Interval = 1500 };
@@ -39,7 +39,7 @@ internal static class SmokeTest
         var transitionApplyOrder = new List<bool>();
         int balloonEvents = 0;
         int step = 0;
-        int exitCode = 0;
+        bool completed = false;
         int callbackSequence = 0;
         int callbacksInFlight = 0;
         var stepGuard = new SmokeStepGuard();
@@ -74,6 +74,13 @@ internal static class SmokeTest
                 {
                     case 0:
                         await context.Initialization;
+                        if (!verifyAutoStart)
+                            Check(!context.AutoStartMenuItem.Enabled && !context.StatusWindow.AutoStartCheckBox.Enabled,
+                                "Default smoke cannot change Windows startup from either surface");
+                        Check(!context.MobileExportMenuItem.Enabled, "Main smoke cannot edit real mobile credentials");
+                        Check(!context.ListensForSystemRecovery, "Only injected resume and network events reach smoke");
+                        Check(context.WarningLog.LogPath == Path.Combine(testDirectory, "logs", "status-ticker.log"),
+                            "Synthetic status warnings stay in the temporary directory");
                         await SmokeAsyncChecks.RunAsync(Check);
                         await WindowsApiCreditChecks.CheckUiAsync(context.StatusWindow, testStore, Check);
                         Check(!context.StatusWindow.Visible && context.TrayIcon.Visible, "Autostart opens only the native tray icon");
@@ -163,6 +170,7 @@ internal static class SmokeTest
                             "Main smoke submits schedule, service and holiday requests through the fake status toast sink");
                         Check(WindowsQuotaToastSender.NativeSubmissionAttempts == 0,
                             "Smoke completes with zero native toast submission attempts and no registration commands");
+                        completed = true;
                         timer.Stop();
                         context.ExitApplication();
                         break;
@@ -170,7 +178,7 @@ internal static class SmokeTest
             }
             catch (Exception error)
             {
-                exitCode = 1;
+                completed = false;
                 diagnostics.Record("smoke.failure", new { error = error.ToString() });
                 Console.Error.WriteLine("FAIL: " + error);
                 timer.Stop();
@@ -193,7 +201,13 @@ internal static class SmokeTest
         Console.WriteLine("PASS: Clean message-loop exit and resource disposal");
         try { Directory.Delete(testDirectory, recursive: true); }
         catch (IOException) { Console.WriteLine("Temporary UI test data retained: " + testDirectory); }
-        return exitCode;
+        if (!completed)
+        {
+            Console.Error.WriteLine("FAIL: SmokeIncomplete");
+            return 1;
+        }
+        Console.WriteLine("SMOKE_COMPLETE");
+        return 0;
     }
 
     internal static void RenderAndCheckLayout(StatusWindow window, string name, string? reportDirectory)

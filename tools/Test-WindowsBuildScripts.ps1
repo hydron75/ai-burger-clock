@@ -68,28 +68,44 @@ function Replace-FunctionBody([string]$Source, [string]$Name, [string]$Body) {
     $Source.Remove($start, $length).Insert($start, "{`n$Body`n}")
 }
 
-function Invoke-RunnerFixture([int]$Repetitions) {
-    $directory = Join-Path $fixture "runner-$Repetitions"
+function Invoke-RunnerFixture([int]$Repetitions, [string]$Mode = 'Complete') {
+    $directory = Join-Path $fixture "runner-$Repetitions-$Mode"
     [IO.Directory]::CreateDirectory($directory) | Out-Null
     $source = Get-Content -LiteralPath (Join-Path $repository 'test-windows.ps1') -Raw
     # Only OS boundaries are replaced in this isolated script copy. The actual loop,
     # reporting and verdict logic under test remain the repository's current source.
     $source = Replace-FunctionBody $source 'Assert-AppStopped' ''
+    # The synthetic process writes a short placeholder, never a GDI+ capture.
+    $source = Replace-FunctionBody $source 'Assert-SmokeReportPathLength' ''
     $source = Replace-FunctionBody $source 'Read-TrayRecords' @'
 [pscustomobject]@{ Key = 'synthetic-stable-tray-key'; ExecutablePath = $slotExe; UID = 1; IsPromoted = 0 }
 '@
     $source = $source.Replace("`$fixedRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.ai-burger-clock-tests'", "`$fixedRoot = Join-Path `$PSScriptRoot 'synthetic-slots'")
     $source = $source.Replace("`$version = (Get-Item -LiteralPath `$sourceExe).VersionInfo.ProductVersion", "`$version = 'synthetic+' + `$SourceCommit")
     $runner = Join-Path $directory 'test-windows.ps1'
+    $helper = Join-Path $repository 'tools/WindowsSmokePayload.ps1'
+    [void][IO.Directory]::CreateDirectory((Join-Path $directory 'tools'))
+    Copy-Item -LiteralPath $helper -Destination (Join-Path $directory 'tools')
+    . $helper
     [IO.File]::WriteAllText($runner, $source)
     $payload = Join-Path $directory 'synthetic-source'
     [IO.Directory]::CreateDirectory($payload) | Out-Null
     [IO.File]::WriteAllText((Join-Path $payload 'AI Burger Clock.exe'), 'not an executable; no UI or registry is used')
+    $library = Join-Path $payload 'synthetic.dll'
+    if ($Mode -ne 'SingleExe') { [IO.File]::WriteAllText($library, 'original') }
+    $hash = (Get-WindowsSmokePayload $payload).PayloadSha256
+    $exeHash = (Get-FileHash -LiteralPath (Join-Path $payload 'AI Burger Clock.exe')).Hash
+    if ($Mode -eq 'WrongExeHash') { $exeHash = '0' * 64 }
+    if ($Mode -eq 'Changed') { [IO.File]::WriteAllText($library, 'replaced') }
+    if ($Mode -eq 'Extra') { [IO.File]::WriteAllText((Join-Path $payload 'extra.dll'), 'extra') }
+    if ($Mode -eq 'Missing') { Remove-Item -LiteralPath $library }
     $output = & {
         function Start-Sleep { param($Seconds) }
         function Start-Process {
             param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle, [switch]$PassThru, $RedirectStandardOutput, $RedirectStandardError)
-            [IO.File]::WriteAllText($RedirectStandardOutput, 'PASS: synthetic smoke')
+            $lines = @('PASS: synthetic smoke')
+            if ($Mode -ne 'Incomplete') { $lines += 'SMOKE_COMPLETE' }
+            [IO.File]::WriteAllLines($RedirectStandardOutput, [string[]]$lines)
             [IO.File]::WriteAllText($RedirectStandardError, '')
             $images = $ArgumentList[2].Trim('"')
             [IO.File]::WriteAllText((Join-Path $images 'synthetic.png'), 'not an image; counted fixture only')
@@ -98,7 +114,8 @@ function Invoke-RunnerFixture([int]$Repetitions) {
             $process | Add-Member ScriptMethod Dispose { }
             $process
         }
-        & $runner -Slot after -SourceDirectory $payload -SourceCommit ('a' * 40) -ReportGroup synthetic -Repeat $Repetitions 6>&1 | ForEach-Object { $_.ToString() }
+        & $runner -Slot after -SourceDirectory $payload -SourceCommit ('a' * 40) -ReportGroup synthetic -Repeat $Repetitions `
+            -ExpectedPayloadSha256 $hash -ExpectedExeSha256 $exeHash 6>&1 | ForEach-Object { $_.ToString() }
     }
     $summaryPath = @(Get-ChildItem -LiteralPath (Join-Path $directory 'artifacts') -Filter summary.json -File -Recurse)
     if ($summaryPath.Count -ne 1) { throw 'Expected one isolated runner summary.' }
@@ -129,7 +146,18 @@ if ($Case -in @('All', 'BUILD-01')) {
     Assert-True ($properties.Properties.PublishDir -eq "$candidateDirectory\" -and $properties.Properties.PublishUrl -eq "$candidateDirectory\") 'BUILD-01 MSBuild global paths override the real Portable profile dist defaults'
 }
 if ($Case -in @('All', 'BUILD-05')) {
-    $single = @(Invoke-RunnerFixture 1)
+    foreach ($mode in @('Incomplete','Changed','Extra','Missing','WrongExeHash')) {
+        $errorText = ''
+        try { $null = Invoke-RunnerFixture 1 $mode }
+        catch { $errorText = $_.Exception.Message }
+        $expected = switch ($mode) {
+            'Incomplete' { 'SmokeIncomplete' }
+            'WrongExeHash' { 'ExeIdentityMismatch' }
+            default { 'PayloadIdentityMismatch' }
+        }
+        Assert-True ($errorText -match $expected) "Runner rejects $mode ($expected)"
+    }
+    $single = @(Invoke-RunnerFixture 1 SingleExe)
     $result = $single[-1]
     $result.Output | Write-Output
     Assert-True (-not ($result.Output -match '^Smoke passed; no additional slot tray keys')) 'BUILD-05 a single run does not claim repeated no-growth verification'

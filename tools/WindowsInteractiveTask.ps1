@@ -1,26 +1,6 @@
 # Functions shared by the two fixed interactive task entry points.
 . (Join-Path $PSScriptRoot 'WindowsDeployment.ps1')
 
-function Assert-InteractiveRepository([string]$Repository) {
-    $git = Get-Command 'git.exe' -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty Path
-    if (!$git -or ![IO.Path]::IsPathRooted($git) -or !(Test-Path -LiteralPath $git -PathType Leaf)) {
-        Stop-WD 'GitUnavailable'
-    }
-
-    $root = (Get-Item -LiteralPath $Repository).FullName
-    $options = @('--no-optional-locks', '-C', $root, '-c', "safe.directory=$root", '-c', 'core.fsmonitor=false')
-    $PSNativeCommandUseErrorActionPreference = $false
-    $topLevel = & $git @options rev-parse --show-toplevel 2>$null
-    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath([string]$topLevel) -ine $root) {
-        Stop-WD 'RepositoryNotOnMain'
-    }
-    $branch = & $git @options symbolic-ref --quiet --short HEAD 2>$null
-    if ($LASTEXITCODE -ne 0 -or $branch -cne 'main') { Stop-WD 'RepositoryNotOnMain' }
-    $changes = & $git @options status --porcelain --untracked-files=all -- tools test-windows.ps1 deploy-windows.ps1 build.ps1 2>$null
-    if ($LASTEXITCODE -ne 0 -or $changes) { Stop-WD 'RepositoryNotClean' }
-}
-
 function Resolve-InteractiveArtifact([string]$Root, [string]$RelativePath) {
     if ([string]::IsNullOrWhiteSpace($RelativePath) -or [IO.Path]::IsPathRooted($RelativePath) -or $RelativePath.Contains(':')) {
         Stop-WD 'InvalidArtifactPath'
@@ -62,6 +42,9 @@ function Invoke-InteractiveTaskRequest([string]$Purpose, [string[]]$Fields, [scr
         $log = Join-Path $run 'runner.log'
         $result.Details = & $Work $request $repository $artifacts $log
         $result.ExitCode = [int]$result.Details.ExitCode
+        if ($result.ExitCode -ne 0 -and $result.Details.Contains('Failure')) {
+            $result.Failure = $result.Details.Failure
+        }
     } catch {
         $msg = $_.Exception.Message
         $result.Failure = if ($msg -cmatch '^DEPLOY:[A-Za-z]+$') { $msg.Substring(7) } else { 'TaskFailed' }
