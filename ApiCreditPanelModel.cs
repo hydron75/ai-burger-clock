@@ -49,6 +49,7 @@ internal static class ApiCreditPanelModel
     public const string SectionHeading = "API 크레딧";
     public const string LoginRequiredValue = "로그인 필요";
     public const string ExpiredItemValue = "만료된 항목 포함 · 다시 조회 필요";
+    public const string ExpiresTodayText = "오늘 만료";
     public const string UnreachableValue = "조회 실패";
     public const string FormatChangedValue = "형식 변경 · 조회 불가";
     public const string RefreshingValue = "확인 중";
@@ -212,14 +213,25 @@ internal static class ApiCreditPanelModel
 
     internal static bool HasExpiredActiveBucket(ApiCreditReading reading, DateTimeOffset now)
     {
-        if (reading.SoonestExpiryUtc is { } soonest && soonest <= now) return true;
+        if (reading.SoonestExpiryUtc is { } soonest && ExpiredFromUtc(reading.Provider, soonest) <= now) return true;
         foreach (var bucket in reading.Buckets)
         {
-            if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } exp && exp <= now)
+            if (bucket.RemainingAmount > 0m && bucket.ExpiresAtUtc is { } exp &&
+                ExpiredFromUtc(reading.Provider, exp) <= now)
                 return true;
         }
         return false;
     }
+
+    // OpenAI shows only an expiry date, stored as 00:00 KST, and the credit ends at an unknown time on that date.
+    // Keep its balance visible until the KST date is over. The countdown still ends at 00:00 so it never overstates.
+    private static DateTimeOffset ExpiredFromUtc(ApiCreditProvider provider, DateTimeOffset expiresAtUtc) =>
+        provider == ApiCreditProvider.OpenAI && AgentSchedule.ToKst(expiresAtUtc).TimeOfDay == TimeSpan.Zero
+            ? expiresAtUtc.AddDays(1)
+            : expiresAtUtc;
+
+    private static bool IsExpiryDay(ApiCreditProvider provider, DateTimeOffset expiresAtUtc, DateTimeOffset now) =>
+        expiresAtUtc <= now && now < ExpiredFromUtc(provider, expiresAtUtc);
 
     internal static string FormatMoney(string currency, decimal amount)
     {
@@ -330,7 +342,7 @@ internal static class ApiCreditPanelModel
                 string amount = FormatMoney(reading.Currency, summary.TotalAvailable);
                 string prevSuffix = visibleState.IsPrevious ? " (이전)" : "";
                 string expirySuffix = summary.SoonestExpiryUtc is { } soonest
-                    ? " · " + FormatShortExpiry(soonest)
+                    ? " · " + (IsExpiryDay(reading.Provider, soonest, now) ? ExpiresTodayText : FormatShortExpiry(soonest))
                     : "";
                 valueText = $"{amount}{prevSuffix}{expirySuffix} · {checkedText}";
                 tone = ToneForReading(summary, visibleState.IsPrevious, now);
@@ -561,7 +573,7 @@ internal static class ApiCreditPanelModel
             string usedText = Math.Round(usedPercent, 1, MidpointRounding.AwayFromZero)
                 .ToString("0.#", CultureInfo.InvariantCulture) + "% 사용";
             string remainingSuffix = group.SoonestExpiryUtc is { } barExpiry
-                ? " · " + FormatRemainingTime(barExpiry, now)
+                ? " · " + (IsExpiryDay(reading.Provider, barExpiry, now) ? ExpiresTodayText : FormatRemainingTime(barExpiry, now))
                 : "";
             string barValueText = $"{money}{countSuffix}{prevSuffix} · {usedText}{remainingSuffix}";
             string barText = $"{labelText}  {barValueText}";
@@ -700,7 +712,8 @@ internal static class ApiCreditPanelModel
                         : FormatMoney(bucket.Currency, bucket.RemainingAmount);
                     string expiry = bucket.ExpiresAtUtc is { } exp
                         ? " · 만료 " + AgentSchedule.ToKst(exp).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " KST" +
-                          (bucket.RemainingAmount > 0m && exp <= now ? " (만료 경과)" : "")
+                          (bucket.RemainingAmount <= 0m || exp > now ? ""
+                              : IsExpiryDay(reading.Provider, exp, now) ? $" ({ExpiresTodayText})" : " (만료 경과)")
                         : "";
                     string started = bucket.GrantedAtUtc is { } grantedAt
                         ? " · 시작 " + AgentSchedule.ToKst(grantedAt).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " KST"
