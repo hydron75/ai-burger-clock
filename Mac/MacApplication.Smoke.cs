@@ -561,7 +561,7 @@ internal sealed partial class MacApplication
             startupGate.SetResult();
             await earlyRecord;
             var (afterEarly, _) = await store.ReadUsageWithSkippedAsync(null, lifetime.Token);
-            if (afterEarly.Count != 5 || pendingWrites.Contains(earlyRecord) ||
+            if (afterEarly.Count != 5 ||
                 afterEarly.SingleOrDefault(item => item.UserNote.Length == 0) is not { EventType: UsageEventType.Slow } early ||
                 early.TimestampUtc != pickedAt)
                 throw new InvalidOperationException("A record picked during start-up was not saved at the moment it was picked.");

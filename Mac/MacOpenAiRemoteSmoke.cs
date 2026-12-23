@@ -672,11 +672,12 @@ internal static class MacOpenAiRemoteSmoke
             prompt.Answer = () => new(SyntheticSiteOrigin, null);
             restarted.Configure();
             await restarted.Action;
-            restarted.Refresh();
-            Check(!prompt.LastHasStoredToken && http.Requests == 0 &&
+            Check(!prompt.LastHasStoredToken &&
                   restarted.State.Mode == ApiCreditSourceMode.Off && restarted.Settings.ConfigurePending &&
                   notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
                 "an unfinished origin/token change let the stored token be kept for the old origin.");
+            restarted.Refresh();
+            Check(http.Requests == 0, "a refresh after an unfinished origin/token change sent a request.");
 
             // Entering the token again finishes the change and clears the mark.
             notes.Clear();
