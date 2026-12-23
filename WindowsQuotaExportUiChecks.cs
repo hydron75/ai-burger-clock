@@ -58,8 +58,9 @@ internal static class WindowsQuotaExportUiChecks
         window.SiteInput.Text = "https://quota.example.test";
         Check(!window.TestButton.Enabled, "unsaved address cannot be tested");
         window.SaveButton.PerformClick();
-        await Wait(() => window.TestButton.Enabled);
-        Check(!fixture.Service.Status.Enabled && fixture.Http.Count == 0, "saving an OFF address does not send");
+        await Wait(() => window.SaveButton.Enabled);
+        Check(!window.TestButton.Enabled && !fixture.Service.Status.Enabled && fixture.Http.Count == 0,
+            "unbound address cannot use an existing credential even while OFF");
         window.ReplaceButton.PerformClick();
         Check(window.TokenInput.Visible && window.TokenInput.UseSystemPasswordChar, "explicit token replacement opens masked input");
         const string replacement = "SYNTHETIC-REPLACEMENT-NOT-A-CREDENTIAL";

@@ -82,14 +82,16 @@ internal sealed class WindowsQuotaExportWindow : Form
     }
 
     private void Edited() { if (!loading) { dirty = true; feedback.Text = "변경한 내용은 저장 후 적용됩니다. 테스트 전송도 먼저 저장해 주세요."; UpdateButtons(); } }
-    private void UpdateCredential() => credential.Text = stored switch { true => "토큰: 저장됨 (값은 표시하지 않음)", false => "토큰: 저장 안 됨", _ => "토큰: 확인 실패" };
+    private void UpdateCredential() => credential.Text = service.Status.NeedsCredential
+        ? "토큰: 이 주소에 다시 입력 필요"
+        : stored switch { true => "토큰: 저장됨 (값은 표시하지 않음)", false => "토큰: 저장 안 됨", _ => "토큰: 확인 실패" };
     private void UpdateButtons()
     {
         bool editable = !loading && !busy && service.Status.Ready;
         enabled.Enabled = site.Enabled = replace.Enabled = token.Enabled = editable;
         credits.Enabled = editable && enabled.Checked;
         save.Enabled = editable;
-        test.Enabled = editable && !dirty && stored == true && service.Status.SiteUrl.Length > 0;
+        test.Enabled = editable && !dirty && stored == true && !service.Status.NeedsCredential && service.Status.SiteUrl.Length > 0;
     }
 
     private async Task SaveAsync()

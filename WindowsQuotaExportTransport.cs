@@ -40,6 +40,7 @@ internal sealed class WindowsQuotaExportTransport : IWindowsQuotaExportTransport
         string token;
         try { token = credentials.Read(); WindowsQuotaExportCredentials.Validate(token); }
         catch { return new(false, true, WindowsQuotaExportFailure.Credential); }
+        cancellationToken.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         using var request = new HttpRequestMessage(HttpMethod.Put, endpoint);
