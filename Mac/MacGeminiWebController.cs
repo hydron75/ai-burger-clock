@@ -31,6 +31,7 @@ internal sealed class MacGeminiWebController
     private readonly NSMenuItem logout;
     private readonly MenuUpdater updater;
     private bool busy;
+    private int loginAttempt;
 
     internal MacGeminiWebController(MacGeminiWebSettings settings, IMacGeminiWebBackend backend, Action<string, bool> feedback)
     {
@@ -76,12 +77,15 @@ internal sealed class MacGeminiWebController
     internal void Login()
     {
         if (busy) return;
-        backend.ShowLogin(OnLoginSucceeded);
+        int attempt = ++loginAttempt;
+        backend.ShowLogin(() => OnLoginSucceeded(attempt));
         UpdateMenu();
     }
 
-    internal void OnLoginSucceeded()
+    // A later 끄기 or 로그아웃 wins: a sign-in opened before it no longer switches the reader on when it completes.
+    private void OnLoginSucceeded(int attempt)
     {
+        if (attempt != loginAttempt) return;
         bool saved = settings.Save(enabled: true, hasSession: true);
         backend.SetEnabled(true);
         feedback(saved ? "Gemini 사용량 조회를 켰습니다."
@@ -92,6 +96,7 @@ internal sealed class MacGeminiWebController
     internal void Off()
     {
         if (busy || !settings.Enabled) return;
+        loginAttempt++;
         backend.SetEnabled(false);
         bool saved = settings.Save(enabled: false, hasSession: settings.HasSession);
         feedback(saved ? "Gemini 사용량 조회를 껐습니다. 로그인 정보는 유지됩니다."
@@ -103,6 +108,7 @@ internal sealed class MacGeminiWebController
     {
         if (busy) return;
         busy = true;
+        loginAttempt++;
         UpdateMenu();
         try
         {

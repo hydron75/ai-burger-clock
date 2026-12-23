@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using AppKit;
+using Microsoft.Data.Sqlite;
 
 namespace AiBurgerClock;
 
@@ -24,6 +25,8 @@ internal static class MacOpenAiRemoteSmoke
         internal readonly Dictionary<string, string> Values = new(StringComparer.Ordinal);
         internal int Reads, Writes, Deletes;
         internal bool ReadFails, DeleteFails;
+        // Fails the writes it matches (by secret), e.g. only the rollback to the previous token.
+        internal Func<string, bool>? WriteFails;
 
         public string? Read(string account)
         {
@@ -35,6 +38,7 @@ internal static class MacOpenAiRemoteSmoke
         public void Write(string account, string secret)
         {
             Writes++;
+            if (WriteFails?.Invoke(secret) == true) throw new IOException("synthetic keychain write failure");
             Values[account] = secret;
         }
 
@@ -536,6 +540,7 @@ internal static class MacOpenAiRemoteSmoke
         await VerifyOriginTokenPairingAsync();
         await VerifyRefreshBeforeRestoreAsync();
         await VerifyAutoResumeAfterLoginRequiredAsync();
+        await VerifyLoginRequiredDeleteFailureAsync();
 
         return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
     }
@@ -630,9 +635,160 @@ internal static class MacOpenAiRemoteSmoke
             controller.Refresh();
             Check(http.Requests == 0, "refresh after failed reconfigure made an HTTP call.");
 
+            // The change is marked unfinished on disk, so the stored token is no longer offered for "keep".
+            Check(MacOpenAiRemoteSettings.Load(settingsPath) is { Enabled: false, ConfigurePending: true } &&
+                  controller.Settings.ConfigurePending,
+                "an unfinished origin/token change was not marked pending.");
+
+            // Final save fails again and this time the Keychain rollback fails too (the same state a crash between the
+            // token write and the final save leaves): the new token sits beside the old origin.
+            notes.Clear();
+            failFinalSave = true;
+            secrets.WriteFails = secret => secret == SyntheticToken;
+            prompt.Answer = () => new(SyntheticOtherOrigin, SyntheticToken2);
+            controller.Configure();
+            await controller.Action;
+            Check(secrets.Values[account] == SyntheticToken2 &&
+                  MacOpenAiRemoteSettings.Load(settingsPath) is { Enabled: false, SiteOrigin: SyntheticSiteOrigin, ConfigurePending: true } &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "the failed rollback fixture did not leave the old origin beside the new token.");
+            failFinalSave = false;
+            secrets.WriteFails = null;
             await controller.StopAsync();
+
+            // After a restart, keeping the stored token for the shown (old) origin is refused: the token must be entered
+            // again, and nothing is sent until it is.
+            notes.Clear();
+            var restarted = new MacOpenAiRemoteCredits(
+                store, secrets, prompt,
+                (text, error, open) => notes.Add((text, error, open)),
+                () => { },
+                new FakeHttpHandler(http, (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))),
+                () => clock,
+                saveSettings: SaveHook);
+            restarted.Start();
+            Check(restarted.State.Mode == ApiCreditSourceMode.Off && restarted.Settings.ConfigurePending,
+                "restart after an unfinished change did not start OFF with the change still pending.");
+            prompt.Answer = () => new(SyntheticSiteOrigin, null);
+            restarted.Configure();
+            await restarted.Action;
+            restarted.Refresh();
+            Check(!prompt.LastHasStoredToken && http.Requests == 0 &&
+                  restarted.State.Mode == ApiCreditSourceMode.Off && restarted.Settings.ConfigurePending &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "an unfinished origin/token change let the stored token be kept for the old origin.");
+
+            // Entering the token again finishes the change and clears the mark.
+            notes.Clear();
+            prompt.Answer = () => new(SyntheticSiteOrigin, SyntheticToken);
+            restarted.Configure();
+            await restarted.Action;
+            await restarted.RestoreTask;
+            Check(restarted.State.Mode == ApiCreditSourceMode.Active && secrets.Values[account] == SyntheticToken &&
+                  MacOpenAiRemoteSettings.Load(settingsPath) == new MacOpenAiRemoteSettings(true, SyntheticSiteOrigin, false) &&
+                  !File.ReadAllText(settingsPath).Contains("configurePending", StringComparison.Ordinal),
+                "re-entering the token did not finish the pending change.");
+
+            await restarted.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Verifies that a cached balance the site said to drop (sign-in required) never comes back after a restart, even when
+    // its delete failed: a real SQLite lock makes the delete fail, then the next start deletes the cache instead of
+    // restoring it.
+    private static async Task VerifyLoginRequiredDeleteFailureAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-purge-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string databasePath = Path.Combine(directory, "burgerclock.db");
+            string purgePath = Path.Combine(directory, MacOpenAiRemoteCredits.CachePurgeFileName);
+            var store = new UsageStore(databasePath) { BusyTimeoutSeconds = 1 };
+            await store.InitializeAsync();
+            var secrets = new FakeSecretStore();
+            var prompt = new FakeSetupPrompt { Answer = () => new(SyntheticSiteOrigin, SyntheticToken) };
+            var notes = new List<(string Text, bool Error, bool Open)>();
+            var http = new HttpRecorder();
+            DateTimeOffset clock = new(2035, 5, 4, 3, 0, 0, TimeSpan.Zero);
+            long seq = 0;
+            Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond = (_, _) =>
+                Task.FromResult(EnvelopeResponse(OkOpenAiState(12.00m, clock.AddMinutes(-1), null), clock, ++seq));
+            MacOpenAiRemoteCredits Create() => new(
+                store, secrets, prompt,
+                (text, error, open) => notes.Add((text, error, open)),
+                () => { },
+                new FakeHttpHandler(http, (req, ct) => respond(req, ct)),
+                () => clock,
+                autoRefreshMinute: null);
+
+            MacOpenAiRemoteCredits controller = Create();
+            controller.Start();
+            controller.Configure();
+            await controller.Action;
+            await controller.RestoreTask;
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null && !File.Exists(purgePath),
+                "the purge fixture did not cache a synthetic balance.");
+
+            // Sign-in required while another connection holds the write lock: the delete fails.
+            clock = clock.AddSeconds(61);
+            respond = (_, _) => Task.FromResult(EnvelopeResponse(
+                new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
+                    Failure: new(ApiCreditFailureKind.LoginRequired, "openai.login")), clock, ++seq));
+            using (var blocker = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString()))
+            {
+                blocker.Open();
+                using SqliteCommand command = blocker.CreateCommand();
+                command.CommandText = "BEGIN EXCLUSIVE;";
+                command.ExecuteNonQuery();
+                try
+                {
+                    controller.Refresh();
+                    await controller.RefreshTask;
+                }
+                finally
+                {
+                    command.CommandText = "ROLLBACK;";
+                    command.ExecuteNonQuery();
+                }
+            }
+            Check(controller.State is { Reading: null, Failure.Kind: ApiCreditFailureKind.LoginRequired } &&
+                  controller.State.CacheError == ApiCreditRemotePolicy.CacheDeleteErrorText &&
+                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
+                  File.Exists(purgePath),
+                "the locked delete fixture did not leave the old balance on disk with the purge mark.");
+            await controller.StopAsync();
+
+            // Restart: the old balance is deleted, not restored as a previous value.
+            MacOpenAiRemoteCredits restarted = Create();
+            restarted.Start();
+            await restarted.RestoreTask;
+            Check(restarted.State.Mode == ApiCreditSourceMode.Active && restarted.State.Reading is null &&
+                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is null && !File.Exists(purgePath) &&
+                  http.Requests == 2,
+                "a balance dropped for sign-in required came back after a restart.");
+
+            // A later successful read caches normally again and nothing is purged on the next start.
+            clock = clock.AddSeconds(61);
+            respond = (_, _) => Task.FromResult(EnvelopeResponse(OkOpenAiState(13.00m, clock.AddMinutes(-1), null), clock, ++seq));
+            restarted.Refresh();
+            await restarted.RefreshTask;
+            await restarted.StopAsync();
+            MacOpenAiRemoteCredits third = Create();
+            third.Start();
+            await third.RestoreTask;
+            Check(third.State.Reading?.TotalAvailable == 13.00m && third.State.IsPrevious && !File.Exists(purgePath),
+                "a balance read after the purge was not restored on the next start.");
+            await third.StopAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     // Verifies that when manual Refresh acquires gate before startup RestoreAsync, SQLite cache is restored first

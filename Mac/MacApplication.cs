@@ -56,6 +56,9 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     // Apply the user's holiday policy only after its stored setting is read successfully.
     private bool holidayEnabled;
     private bool holidayReady;
+    // The holiday setting was read (or its read failed and the policy fell back to off); false only while start-up
+    // runs or after quit cancelled start-up before that read.
+    private bool holidayLoaded;
     private bool savingHoliday;
     private bool stopping;
     private bool stopped;
@@ -70,7 +73,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     {
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Accessory;
         panel = new(RefreshAll, ShowStatistics, enabled => _ = ChangeHolidayAsync(enabled), ChangeAutoStart,
-            OpenStatusPage, OpenAiStudioPage, (provider, type, note) => _ = RecordAsync(provider, type, note), smoke);
+            OpenStatusPage, OpenAiStudioPage, (provider, type, note) => BeginRecord(provider, type, note, initialization, DateTimeOffset.UtcNow), smoke);
         quotaNotifications = new(() => stopping, enabled => store.SetQuotaRecoveryNotificationsEnabledAsync(enabled),
             enabled => store.SetQuotaEarlyResetNotificationsEnabledAsync(enabled),
             provider => quotaMonitor?.Snapshot().FirstOrDefault(state => state.Provider == provider),
@@ -190,12 +193,14 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
         {
             await store.InitializeAsync(lifetime.Token);
             holidayEnabled = await store.GetHolidayAdjustmentAsync(lifetime.Token);
+            holidayLoaded = true;
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
         catch (Exception error)
         {
             // Never silently apply an unconfirmed policy; keep official-status and quota polling running.
             holidayEnabled = false;
+            holidayLoaded = true;
             panel?.SetFeedback(FeedbackText.HolidayReadFailed(error.Message), error: true);
             if (smoke)
             {
@@ -496,17 +501,54 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
             panel?.SetFeedback("공식 상태 페이지를 열지 못했습니다. 기본 브라우저를 확인하세요.", error: true);
     }
 
-    private async Task RecordAsync(ProviderKind provider, UsageEventType type, bool withNote)
+    // A picked record keeps the moment it was picked even while start-up is still running, and shutdown waits for it
+    // like any other accepted write.
+    private Task BeginRecord(ProviderKind provider, UsageEventType type, bool withNote, Task ready, DateTimeOffset pickedAt)
     {
-        try { await initialization; }
+        Task record = RecordAsync(provider, type, withNote, ready, pickedAt);
+        if (!record.IsCompleted)
+        {
+            pendingWrites.Add(record);
+            _ = ForgetWhenDone(record);
+        }
+        return record;
+    }
+
+    private async Task ForgetWhenDone(Task record)
+    {
+        try { await record; }
+        catch { }
+        finally { pendingWrites.Remove(record); }
+    }
+
+    private async Task RecordAsync(ProviderKind provider, UsageEventType type, bool withNote, Task ready, DateTimeOffset pickedAt)
+    {
+        try { await ready; }
         catch (Exception error)
         {
             if (!stopping) panel?.SetFeedback(FeedbackText.RecordStartupFailed(error.Message), error: true);
             return;
         }
-        if (stopping) return;
-        // Capture when the item is picked, before the note prompt (the Windows order).
-        ScheduleSnapshot schedule = Schedule(DateTimeOffset.UtcNow);
+        // A note prompt is not opened once quit has started; a record without a note is still saved.
+        if (withNote && stopping) return;
+        if (!holidayLoaded)
+        {
+            // Quit cancelled start-up before the holiday setting was read: read it here so the record is saved under
+            // the policy that was in effect.
+            try
+            {
+                await store.InitializeAsync(CancellationToken.None);
+                holidayEnabled = await store.GetHolidayAdjustmentAsync(CancellationToken.None);
+                holidayLoaded = true;
+            }
+            catch (Exception error)
+            {
+                if (!stopping) panel?.SetFeedback(FeedbackText.RecordStartupFailed(error.Message), error: true);
+                return;
+            }
+        }
+        // Capture when the item was picked, before the note prompt (the Windows order).
+        ScheduleSnapshot schedule = Schedule(pickedAt);
         UsageMeasurement measurement = UsageMeasurementFactory.Capture(provider, type, schedule,
             ProviderStates().Single(item => item.Provider == provider), AppVersion);
         string? truncated = null;
@@ -543,7 +585,6 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
 
     private async Task SaveMeasurementAsync(UsageMeasurement measurement)
     {
-        if (stopping) return;
         Task save = store.AddUsageAsync(measurement);
         pendingWrites.Add(save);
         try { await save; }

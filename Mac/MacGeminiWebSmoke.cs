@@ -211,6 +211,21 @@ internal static class MacGeminiWebSmoke
             backend.Succeeded!();
             Check(MacGeminiWebSettings.Load(directory) is { Enabled: true, HasSession: true }, "the 'on' setting did not survive a reload.");
 
+            // 끄기 chosen while a sign-in window is still open: the later 끄기 wins over that sign-in's completion.
+            controller.Login();
+            controller.Off();
+            backend.LoginOpen = false;
+            backend.Calls.Clear();
+            backend.Succeeded!();
+            Check(!controller.Enabled && !backend.Calls.Contains("enabled:True") &&
+                  MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: true } && controller.Items == (true, false, true),
+                "a sign-in that completed after '끄기' switched the reader back on.");
+            controller.Login();
+            backend.LoginOpen = false;
+            backend.Succeeded!();
+            Check(controller.Enabled && MacGeminiWebSettings.Load(directory) is { Enabled: true, HasSession: true },
+                "a new sign-in after '끄기' did not switch the reader on.");
+
             // 로그아웃: off first, then the cache, then the web views, then the data store; the session flag clears only after.
             backend.Calls.Clear();
             backend.LoginOpen = true; // a sign-in window is open: it is closed too

@@ -86,11 +86,13 @@ internal sealed class MacKeychainSecretStore : IMacSecretStore
 }
 
 // Local settings file for OpenAI remote read-only credit lookup. Holds only enabled state,
-// validated HTTPS site origin, and pending-disconnect flag; never stores the service token.
+// validated HTTPS site origin, pending-disconnect flag and a flag for an origin/token change that did not finish
+// (the Keychain token is then not known to belong to SiteOrigin); never stores the service token.
 internal sealed record MacOpenAiRemoteSettings(
     bool Enabled = false,
     string? SiteOrigin = null,
-    bool DisconnectPending = false)
+    bool DisconnectPending = false,
+    bool ConfigurePending = false)
 {
     internal const string FileName = "openai-api-credit-settings.json";
     private const int MaximumBytes = 4096;
@@ -117,6 +119,7 @@ internal sealed record MacOpenAiRemoteSettings(
             bool enabled = false;
             string? siteOrigin = null;
             bool disconnectPending = false;
+            bool configurePending = false;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonProperty prop in root.EnumerateObject())
             {
@@ -145,14 +148,19 @@ internal sealed record MacOpenAiRemoteSettings(
                             throw new InvalidDataException("Invalid disconnectPending flag.");
                         disconnectPending = prop.Value.GetBoolean();
                         break;
+                    case "configurePending":
+                        if (prop.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            throw new InvalidDataException("Invalid configurePending flag.");
+                        configurePending = prop.Value.GetBoolean();
+                        break;
                     default:
                         throw new InvalidDataException("Unexpected property in OpenAI remote settings.");
                 }
             }
 
-            if (enabled && (siteOrigin is null || disconnectPending))
+            if (enabled && (siteOrigin is null || disconnectPending || configurePending))
                 throw new InvalidDataException("Enabled OpenAI remote settings require a valid site origin.");
-            return new(enabled, siteOrigin, disconnectPending);
+            return new(enabled, siteOrigin, disconnectPending, configurePending);
         }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
@@ -163,7 +171,7 @@ internal sealed record MacOpenAiRemoteSettings(
         string? normalizedOrigin = null;
         if (value.SiteOrigin is not null)
             normalizedOrigin = ApiCreditExportContract.NormalizeSiteOrigin(value.SiteOrigin);
-        if (value.Enabled && (normalizedOrigin is null || value.DisconnectPending))
+        if (value.Enabled && (normalizedOrigin is null || value.DisconnectPending || value.ConfigurePending))
             throw new ArgumentException("Enabled OpenAI remote settings require a valid site origin.");
 
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -178,6 +186,8 @@ internal sealed record MacOpenAiRemoteSettings(
                     if (normalizedOrigin is null) writer.WriteNull("siteOrigin");
                     else writer.WriteString("siteOrigin", normalizedOrigin);
                     writer.WriteBoolean("disconnectPending", value.DisconnectPending);
+                    // Written only when set, so a normal file stays readable by older builds.
+                    if (value.ConfigurePending) writer.WriteBoolean("configurePending", true);
                     writer.WriteEndObject();
                     writer.Flush();
                 }
@@ -392,6 +402,9 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     internal const string PendingText = "OpenAI 원격 연결 해제를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
     internal const string FailedText = "OpenAI 원격 연결 설정 또는 해제 처리에 실패했습니다.";
     internal const string ConfiguredNoticeText = "OpenAI 원격 연결을 저장했습니다. '지금 조회'로 크레딧을 불러오세요.";
+    // Present while a cached balance the site told us to drop (e.g. sign-in required) could not be deleted:
+    // the next start deletes it instead of restoring it.
+    internal const string CachePurgeFileName = "openai-api-credit-cache-purge.pending";
 
     private readonly UsageStore store;
     private readonly IMacSecretStore secrets;
@@ -403,6 +416,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     private readonly int? autoRefreshMinute;
     private readonly Func<SemaphoreSlim, TimeSpan, CancellationToken, Task<bool>> waitForAutoWake;
     private readonly string settingsPath;
+    private readonly string cachePurgePath;
     private readonly string keychainAccount;
     private readonly Action<string, bool, bool> notify;
     private readonly Action changed;
@@ -468,6 +482,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         string directory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
         settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+        cachePurgePath = Path.Combine(directory, CachePurgeFileName);
         keychainAccount = KeychainAccount(directory);
 
         try { settings = MacOpenAiRemoteSettings.Load(settingsPath); }
@@ -652,7 +667,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     internal void Off() => Begin(() =>
     {
         MacOpenAiRemoteSettings current = Settings;
-        Persist(new(Enabled: false, SiteOrigin: current.SiteOrigin, DisconnectPending: false));
+        Persist(new(Enabled: false, SiteOrigin: current.SiteOrigin, DisconnectPending: false, ConfigurePending: current.ConfigurePending));
         TransitionToOff();
         return Task.CompletedTask;
     });
@@ -686,7 +701,9 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try { previousToken = await Task.Run(() => secrets.Read(keychainAccount), lifetime.Token); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
         catch (Exception) { previousToken = null; }
-        bool hasStoredToken = !string.IsNullOrEmpty(previousToken);
+        // After an origin/token change that did not finish, the stored token is not known to belong to the stored
+        // origin: ask for the token again instead of offering to keep it.
+        bool hasStoredToken = !string.IsNullOrEmpty(previousToken) && !current.ConfigurePending;
 
         MacOpenAiSetupResult? result = await setup.PromptAsync(current.SiteOrigin, hasStoredToken, lifetime.Token);
         if (result is null) return;
@@ -707,9 +724,11 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         // Disable and persist OFF before touching Keychain so a failed pre-save leaves Keychain untouched,
         // and a failed final save leaves the source OFF rather than pairing a new token with the old origin.
+        // ConfigurePending stays on disk until the final save: a crash or failed rollback in between cannot leave a
+        // token from one site paired with another site's origin that a later "keep the stored token" save would enable.
         if (replacingToken || originChanged)
         {
-            Persist(new(Enabled: false, SiteOrigin: current.SiteOrigin, DisconnectPending: false));
+            Persist(new(Enabled: false, SiteOrigin: current.SiteOrigin, DisconnectPending: false, ConfigurePending: true));
             TransitionToOff();
             await WaitIdleAsync(lifetime.Token);
         }
@@ -728,7 +747,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             if (originChanged)
+            {
                 await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, lifetime.Token);
+                MarkCachePurge(false);
+            }
             Persist(new(Enabled: true, SiteOrigin: normalizedOrigin, DisconnectPending: false));
         }
         catch
@@ -760,6 +782,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, lifetime.Token);
+            MarkCachePurge(false);
         }
         finally
         {
@@ -882,9 +905,17 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         ApiCreditCache? cache = null;
         string error = "";
-        try { cache = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI, cancellationToken).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { error = ApiCreditRemotePolicy.CacheReadErrorText; }
+        if (File.Exists(cachePurgePath))
+        {
+            // A balance that was to be dropped is never shown again: delete it now, restore nothing.
+            error = await DeleteCacheAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            try { cache = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch { error = ApiCreditRemotePolicy.CacheReadErrorText; }
+        }
 
         bool updated = false;
         lock (sync)
@@ -1147,6 +1178,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             await store.WriteApiCreditCacheAsync(cache, token).ConfigureAwait(false);
+            MarkCachePurge(false);
             return "";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -1158,9 +1190,24 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, CancellationToken.None).ConfigureAwait(false);
-            return "";
         }
-        catch { return ApiCreditRemotePolicy.CacheDeleteErrorText; }
+        catch
+        {
+            MarkCachePurge(true);
+            return ApiCreditRemotePolicy.CacheDeleteErrorText;
+        }
+        MarkCachePurge(false);
+        return "";
+    }
+
+    private void MarkCachePurge(bool pending)
+    {
+        try
+        {
+            if (pending) File.WriteAllBytes(cachePurgePath, []);
+            else File.Delete(cachePurgePath);
+        }
+        catch { }
     }
 
     private void RaiseChanged()
