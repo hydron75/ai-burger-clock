@@ -749,6 +749,56 @@ internal static class ApiCreditPanelModelTests
               unnamedGoogleRow.Detail.Contains("가용 합계: ₩25,000", StringComparison.Ordinal),
             "Google reading with only unnamed CloudCredit buckets falls back to total balance, soonest expiry, and non-Danger tone");
 
+        // OpenAI's date-only expiry (00:00 KST) keeps the balance visible for that whole KST date
+        var expiryDay = new DateTimeOffset(2035, 4, 19, 15, 0, 0, TimeSpan.Zero); // 2035-04-20 00:00 KST
+        ApiCreditRowText ExpiryDayRow(ApiCreditProvider provider, DateTimeOffset expiry, DateTimeOffset at) =>
+            ApiCreditPanelModel.Section([new ApiCreditState(
+                provider,
+                Mode: ApiCreditSourceMode.Active,
+                Reading: new ApiCreditReading(
+                    provider, null, "USD", 40m,
+                    [new ApiCreditBucket(
+                        provider == ApiCreditProvider.GoogleAi ? ApiCreditBucketKind.CloudCredit : ApiCreditBucketKind.Purchased,
+                        "USD", 40m, 100m, expiry, null, expiry.AddDays(-31))],
+                    expiry),
+                CheckedAtUtc: at,
+                LastSuccessfulCheckUtc: at)], at)!.Rows.Single();
+
+        var beforeExpiryDay = ExpiryDayRow(ApiCreditProvider.OpenAI, expiryDay, expiryDay.AddMinutes(-90));
+        Check(beforeExpiryDay.ValueText.StartsWith("$40.00 · 만료 4/20 · ", StringComparison.Ordinal) &&
+              beforeExpiryDay.Bars.Single().ValueText.EndsWith(" · 1시간 남음", StringComparison.Ordinal),
+            "OpenAI countdown still ends at 00:00 KST of the expiry date");
+
+        foreach (var at in new[] { expiryDay, expiryDay.AddHours(7), expiryDay.AddDays(1).AddTicks(-1) })
+        {
+            var row = ExpiryDayRow(ApiCreditProvider.OpenAI, expiryDay, at);
+            Check(row.ValueText.StartsWith("$40.00 · 오늘 만료 · ", StringComparison.Ordinal) &&
+                  row.Tone == PanelTone.Caution &&
+                  row.Bars.Single() is { ElapsedPercent: null, ComparisonText: null, Tone: PanelTone.Caution } bar &&
+                  bar.ValueText == "$40.00 · 60% 사용 · 오늘 만료" &&
+                  row.Detail.Contains("가용 합계: $40.00", StringComparison.Ordinal) &&
+                  row.Detail.Contains("만료 2035-04-20 00:00 KST (오늘 만료)", StringComparison.Ordinal) &&
+                  !row.Detail.Contains("만료 경과", StringComparison.Ordinal),
+                "OpenAI balance stays visible on the expiry date at " + at.ToString("O"));
+        }
+
+        var afterExpiryDay = ExpiryDayRow(ApiCreditProvider.OpenAI, expiryDay, expiryDay.AddDays(1));
+        Check(afterExpiryDay.ValueText.StartsWith(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal) &&
+              afterExpiryDay.Bars.Count == 0 &&
+              afterExpiryDay.Detail.Contains("(만료 경과)", StringComparison.Ordinal),
+            "OpenAI balance is hidden once the expiry date is over in KST");
+
+        var timedExpiry = expiryDay.AddHours(7);
+        Check(ExpiryDayRow(ApiCreditProvider.OpenAI, timedExpiry, timedExpiry).ValueText
+                  .StartsWith(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal),
+            "OpenAI expiry with a time of day still ends exactly at that time");
+        foreach (var provider in new[] { ApiCreditProvider.Claude, ApiCreditProvider.GoogleAi })
+        {
+            Check(ExpiryDayRow(provider, expiryDay, expiryDay).ValueText
+                      .StartsWith(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal),
+                $"{provider} expiry at 00:00 KST is unchanged");
+        }
+
         return count;
     }
 }
