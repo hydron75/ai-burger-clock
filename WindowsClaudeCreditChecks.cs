@@ -20,6 +20,80 @@ internal static class WindowsApiCreditChecks
         }
     }
 
+    private static async Task CheckCreditOrderingAsync(Action<bool, string> check)
+    {
+        const string origin = "https://quota.example.test";
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        foreach (string scenario in new[] { "late callback", "credential read", "queued balance", "unchanged save", "account change" })
+        {
+            using var f = new WindowsQuotaExportChecks.Fixture();
+            using var monitor = new ApiCreditMonitor(new SyntheticReader(), utcNow: f.Time.GetUtcNow);
+            using var bridge = new WindowsCreditExportBridge(monitor);
+            await f.Service.Initialization;
+            check(await f.Service.SaveAsync(true, origin, null, creditsEnabled: true), "enable credit delivery");
+            WindowsApiCredits.ActivateAfterLogin(monitor, provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            if (scenario == "account change")
+            {
+                WindowsApiCredits.ActivateAfterLogin(monitor, ApiCreditProvider.GoogleAi, GoogleId);
+                await monitor.RefreshProviderIfRequestedAsync(ApiCreditProvider.GoogleAi);
+            }
+            async Task Read()
+            {
+                f.Time.Advance(TimeSpan.FromMinutes(2));
+                check(bridge.Refresh(provider) == ApiCreditRefreshBlockReason.None, "manual credit read accepted");
+                await monitor.RefreshProviderIfRequestedAsync(provider);
+            }
+
+            bool interrupt = scenario == "late callback";
+            bridge.Completed += _ =>
+            {
+                // Interleave Off between taking the active snapshot and handing it to the sender.
+                if (!interrupt) return;
+                interrupt = false;
+                bridge.Off(provider, notify: true);
+            };
+            bridge.Completed += f.Service.CreditsCompleted;
+            bool beforeDispatch = scenario is "late callback" or "credential read";
+            if (beforeDispatch)
+            {
+                if (scenario == "credential read")
+                    f.Vault.BeforeRead = () =>
+                    {
+                        f.Vault.BeforeRead = null;
+                        bridge.Off(provider, notify: true);
+                    };
+                await Read();
+            }
+            else
+            {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                f.Http.Reply = async (index, _) =>
+                {
+                    started.TrySetResult();
+                    if (index == 0) await release.Task;
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+                };
+                try
+                {
+                    await Read();
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (scenario == "queued balance") await Read();
+                    bridge.Off(provider, notify: true);
+                    if (scenario == "account change") bridge.Off(ApiCreditProvider.GoogleAi, notify: false);
+                    if (scenario == "unchanged save")
+                        check(await f.Service.SaveAsync(true, origin + "/", null, creditsEnabled: true), "save equivalent settings");
+                }
+                finally { release.TrySetResult(); }
+            }
+            await f.Service.WaitForIdleAsync();
+            check(f.Http.Count == (beforeDispatch ? 1 : 2) &&
+                  ApiCreditExportContract.ParseEnvelope(f.Http.Last.Body).Providers.All(p => p.State == "off" && p.Buckets.Length == 0),
+                $"off is final and stale balances are discarded after {scenario}");
+        }
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -29,12 +103,13 @@ internal static class WindowsApiCreditChecks
             count++;
         }
 
+        await CheckCreditOrderingAsync(Check);
         using (var f = new WindowsQuotaExportChecks.Fixture())
         using (var monitor = new ApiCreditMonitor(new SyntheticReader(), utcNow: f.Time.GetUtcNow))
         {
             const ApiCreditProvider provider = ApiCreditProvider.Claude;
             const string origin = "https://quota.example.test";
-            var bridge = new WindowsCreditExportBridge(monitor);
+            using var bridge = new WindowsCreditExportBridge(monitor);
             bridge.Completed += f.Service.CreditsCompleted;
             await f.Service.Initialization;
             bridge.Off(provider, notify: true);

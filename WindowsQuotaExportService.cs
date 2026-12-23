@@ -2,7 +2,7 @@ namespace AiBurgerClock;
 
 internal sealed record WindowsQuotaExportStatus(bool Ready, bool Enabled, string SiteUrl,
     bool Sending, DateTimeOffset? LastSuccessUtc, DateTimeOffset? RetryAtUtc, WindowsQuotaExportFailure Failure,
-    bool CreditsEnabled, bool? CreditSuccess);
+    bool CreditsEnabled, bool? CreditSuccess, bool NeedsCredential);
 
 // Single background sender; no await/file/network operation runs in a monitor callback or UI tick.
 // Settings are separate from UsageStore. Pending snapshots and delivery status are session-only.
@@ -28,6 +28,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
     private Task creditWorker = Task.CompletedTask;
     private CancellationTokenSource? activeCredit;
     private bool? creditSuccess;
+    private bool creditOffPending;
     private Task worker = Task.CompletedTask;
     private bool ready, running, stopped, saving;
     private long epoch, heartbeatDue, notBefore;
@@ -72,7 +73,8 @@ internal sealed class WindowsQuotaExportService : IDisposable
                 DateTimeOffset? due = delayed ? clock.GetUtcNow() +
                     TimeSpan.FromSeconds(Math.Max(0, (double)(notBefore - clock.GetTimestamp()) / clock.TimestampFrequency)) : null;
                 return new(ready && settings is not null, settings?.Enabled == true && !saving && !stopped, settings?.SiteUrl ?? "",
-                    running, lastSuccess, due, failure, settings?.CreditsEnabled == true, creditSuccess);
+                    running, lastSuccess, due, failure, settings?.CreditsEnabled == true, creditSuccess,
+                    settings is { SiteUrl.Length: > 0, CredentialBound: false });
             }
         }
     }
@@ -116,9 +118,11 @@ internal sealed class WindowsQuotaExportService : IDisposable
     internal async Task<bool> SaveAsync(bool enabled, string siteUrl, string? replacementToken, bool creditsEnabled = false)
     {
         await Initialization.ConfigureAwait(false);
+        string origin = "";
         try
         {
-            if (siteUrl.Trim().Length > 0 || enabled) _ = WindowsQuotaExportSettingsStore.Endpoint(siteUrl.Trim());
+            if (siteUrl.Trim().Length > 0 || enabled || replacementToken is not null)
+                origin = WindowsQuotaExportSettingsStore.Endpoint(siteUrl.Trim()).GetLeftPart(UriPartial.Authority);
         }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Address; Notify(); return false; }
         try { if (replacementToken is not null) WindowsQuotaExportCredentials.Validate(replacementToken); }
@@ -127,7 +131,18 @@ internal sealed class WindowsQuotaExportService : IDisposable
         lock (sync)
         {
             if (stopped || saving || settings is null) return false;
+            if (replacementToken is null && origin.Length > 0 && (!settings.CredentialBound || origin != settings.SiteUrl))
+            {
+                failure = WindowsQuotaExportFailure.Credential;
+                return false;
+            }
+            // Do not invalidate queued credit removals for an unchanged subscription.
+            // An OFF save may still need to persist a previous failed disable.
+            if (replacementToken is null && enabled && settings.Enabled && origin == settings.SiteUrl &&
+                creditsEnabled == settings.CreditsEnabled)
+                return true;
             saving = true; epoch++; cancel = activeRequest; cancelCredit = activeCredit; creditSuccess = null;
+            creditOffPending = false;
             pending = null; retry = null; delayed = false; failures = 0;
         }
         try { cancel?.Cancel(); } catch (ObjectDisposedException) { }
@@ -141,15 +156,16 @@ internal sealed class WindowsQuotaExportService : IDisposable
             try
             {
                 // A token/configuration update cannot be atomic across two Windows stores.
-                // Persist OFF before replacing the token; a partial save stays safely OFF.
+                // Neither the old nor the new origin is safe until both writes succeed.
                 if (replacementToken is not null)
                 {
-                    store.Update(false, siteUrl);
+                    var unbound = store.Update(false, "");
+                    lock (sync) { settings = unbound; lastSuccess = null; }
                     failedPhase = WindowsQuotaExportFailure.Credential;
                     credentials.Replace(replacementToken);
                     failedPhase = WindowsQuotaExportFailure.Settings;
                 }
-                var updated = store.Update(enabled, siteUrl, creditsEnabled);
+                var updated = store.Update(enabled, origin, creditsEnabled);
                 lock (sync)
                 {
                     if (settings?.SiteUrl != updated.SiteUrl) lastSuccess = null;
@@ -161,7 +177,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
             {
                 lock (sync)
                 {
-                    if (settings is not null) settings = settings with { Enabled = false };
+                    if (settings is not null) settings = settings with { Enabled = false, CreditsEnabled = false };
                     failure = failedPhase;
                 }
             }
@@ -174,50 +190,52 @@ internal sealed class WindowsQuotaExportService : IDisposable
     internal async Task<bool> TestAsync()
     {
         await Initialization.ConfigureAwait(false);
-        lock (sync) if (stopped || saving || settings is null || settings.SiteUrl.Length == 0) return false;
+        lock (sync) if (stopped || saving || settings is not { CredentialBound: true, SiteUrl.Length: > 0 }) return false;
         try { Offer(snapshot(), manual: true); return true; }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Payload; Notify(); return false; }
     }
 
     // Credits are ordered independently. No timer, quota retries or test button enqueue them.
-    internal void CreditsCompleted(IReadOnlyList<ApiCreditState> states)
+    internal void CreditsCompleted(WindowsCreditExportBridge.Delivery delivery)
     {
         lock (sync)
         {
-            if (stopped || saving || settings is not { Enabled: true, CreditsEnabled: true }) return;
+            if (stopped || saving || delivery.Revoked || settings is not { Enabled: true, CreditsEnabled: true }) return;
+            // A silent account switch only replaces a revoked, still-pending explicit removal.
+            if (!delivery.Notify && !creditOffPending) return;
+            if (delivery.Clearing) creditOffPending = true;
             var previous = creditWorker;
             var version = epoch;
             var at = clock.GetUtcNow();
-            var snapshot = states.ToArray();
             creditWorker = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
-                await SendCreditsAsync(snapshot, at, version).ConfigureAwait(false);
+                await SendCreditsAsync(delivery, at, version).ConfigureAwait(false);
             });
         }
     }
 
-    private async Task SendCreditsAsync(ApiCreditState[] states, DateTimeOffset at, long version)
+    private async Task SendCreditsAsync(WindowsCreditExportBridge.Delivery delivery, DateTimeOffset at, long version)
     {
         bool success = false;
         try
         {
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, delivery.Cancellation);
             await settingsGate.WaitAsync(request.Token).ConfigureAwait(false);
             WindowsQuotaExportSettings reserved;
             try
             {
-                lock (sync) if (stopped || saving || version != epoch) return;
-                reserved = store.ReserveSequence(credits: true);
+                lock (sync) if (stopped || saving || delivery.Revoked || version != epoch) return;
+                reserved = ReserveSequence(credits: true);
                 lock (sync)
                 {
-                    if (stopped || saving || version != epoch) return;
-                    settings = reserved;
+                    if (stopped || saving || delivery.Revoked || version != epoch) return;
                     activeCredit = request;
                 }
             }
             finally { settingsGate.Release(); }
-            var body = ApiCreditExportContract.Serialize(states, reserved.SourceId, reserved.CreditSeq, at, appVersion);
+            var body = ApiCreditExportContract.Serialize(delivery.States, reserved.SourceId, reserved.CreditSeq, at, appVersion);
+            if (delivery.Revoked) return;
             var result = await transport.SendAsync(ApiCreditExportContract.Endpoint(reserved.SiteUrl), body, request.Token).ConfigureAwait(false);
             success = result.Succeeded;
         }
@@ -227,10 +245,25 @@ internal sealed class WindowsQuotaExportService : IDisposable
             lock (sync)
             {
                 activeCredit = null;
-                if (!stopped && version == epoch) creditSuccess = success;
+                if (!stopped && !delivery.Revoked && version == epoch)
+                {
+                    creditSuccess = success;
+                    if (delivery.Clearing) creditOffPending = false;
+                }
             }
             Notify();
         }
+    }
+
+    // A reservation advances counters only. It cannot restore consent or change the destination.
+    private WindowsQuotaExportSettings ReserveSequence(bool credits = false)
+    {
+        var reserved = store.ReserveSequence(credits);
+        lock (sync)
+            if (!reserved.CredentialBound || settings is not { CredentialBound: true, SiteUrl.Length: > 0 } ||
+                reserved.SiteUrl != settings.SiteUrl)
+                throw new InvalidOperationException("Export destination changed.");
+        return reserved;
     }
 
     private void StartWorker()
@@ -267,10 +300,9 @@ internal sealed class WindowsQuotaExportService : IDisposable
                         try
                         {
                             lock (sync) if (stopped || saving || epoch != version) continue;
-                            var reserved = store.ReserveSequence();
+                            var reserved = ReserveSequence();
                             packet = new(WindowsQuotaExportSettingsStore.Endpoint(reserved.SiteUrl),
                                 WindowsQuotaExportSnapshot.Serialize(draft.States, reserved, draft.AtUtc, appVersion), draft.Manual);
-                            lock (sync) if (epoch == version && !saving) settings = reserved;
                         }
                         finally { settingsGate.Release(); }
                     }

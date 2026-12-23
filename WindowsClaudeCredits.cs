@@ -237,6 +237,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         lifetime.Cancel();
         await Task.WhenAll(sessions.Values.Select(session => session.Action));
         await monitor.StopAsync();
+        Export.Dispose();
         monitor.Dispose();
         foreach (var session in sessions.Values) session.Web.Dispose();
         lifetime.Dispose();

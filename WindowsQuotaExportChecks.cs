@@ -24,8 +24,9 @@ internal static class WindowsQuotaExportChecks
         internal string Value = SyntheticToken;
         internal int Reads, Writes, Checks;
         internal bool Fail;
+        internal Action? BeforeRead;
         public bool Exists() { Checks++; return Value.Length > 0; }
-        public string Read() { Interlocked.Increment(ref Reads); if (Fail) throw new IOException(SyntheticToken); return Value; }
+        public string Read() { BeforeRead?.Invoke(); Interlocked.Increment(ref Reads); if (Fail) throw new IOException(SyntheticToken); return Value; }
         public void Replace(string token) { Writes++; if (Fail) throw new IOException(SyntheticToken); Value = token; }
     }
 
@@ -135,6 +136,93 @@ internal static class WindowsQuotaExportChecks
             ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl, creditsEnabled);
     }
 
+    private static async Task CheckSaveFailuresAsync(Action<bool, string> check)
+    {
+        const string origin = "https://quota.example.test";
+        const string other = "https://changed.example.test";
+        foreach (bool enabled in new[] { true, false })
+        {
+            using var f = new Fixture(false);
+            await f.Service.Initialization;
+            var legacy = new { version = 1, enabled, siteUrl = origin, sourceId = f.Store.Load().SourceId, seq = 4, creditSeq = 2 };
+            File.WriteAllText(f.SettingsPath, JsonSerializer.Serialize(legacy));
+            using var service = new WindowsQuotaExportService(new WindowsQuotaExportSettingsStore(f.SettingsPath), f.Vault,
+                new WindowsQuotaExportTransport(f.Vault, f.Http), () => f.States, "0.0.0-synthetic", f.Time);
+            await service.Initialization;
+            bool test = await service.TestAsync();
+            await service.WaitForIdleAsync();
+            check(test == enabled && service.Status.Enabled == enabled && service.Status.NeedsCredential == !enabled &&
+                  f.Http.Count == (enabled ? 1 : 0),
+                "legacy ON retains its origin but legacy OFF needs a replacement before testing");
+            if (enabled) continue;
+            check(!await service.SaveAsync(true, origin, null) && f.Vault.Reads == 0, "legacy OFF cannot be enabled without re-entry");
+            check(await service.SaveAsync(false, origin, Credentials.SyntheticToken), "rebind legacy OFF");
+            check(!service.Status.NeedsCredential, "re-entry clears the legacy credential prompt");
+            using var restarted = new WindowsQuotaExportService(new WindowsQuotaExportSettingsStore(f.SettingsPath), f.Vault,
+                new WindowsQuotaExportTransport(f.Vault, f.Http), () => f.States, "0.0.0-synthetic", f.Time);
+            await restarted.Initialization;
+            check(await restarted.TestAsync(), "confirmed OFF survives restart");
+            await restarted.WaitForIdleAsync();
+            var saved = new WindowsQuotaExportSettingsStore(f.SettingsPath).Load();
+            check(!saved.Enabled && saved.SourceId == legacy.sourceId && saved.Seq == 5 && saved.CreditSeq == 2,
+                "OFF migration keeps identity and counters");
+        }
+        using (var f = new Fixture())
+        {
+            await f.Service.Initialization;
+            check(!await f.Service.SaveAsync(true, other, null), "a different origin requires its own credential");
+        }
+        foreach (bool failVault in new[] { true, false })
+        {
+            using var f = new Fixture();
+            IWindowsQuotaExportSettingsStore store = failVault ? f.Store : new FailingSettings(f.Store);
+            using var service = new WindowsQuotaExportService(store, f.Vault,
+                new WindowsQuotaExportTransport(f.Vault, f.Http), () => f.States, "0.0.0-synthetic", f.Time);
+            await service.Initialization;
+            f.Vault.Fail = failVault;
+            check(!await service.SaveAsync(true, other, "SYNTHETIC-ROTATED-TOKEN", creditsEnabled: true),
+                "interrupted credential or destination save reported");
+            f.Vault.Fail = false;
+            bool queued = await service.TestAsync();
+            await service.WaitForIdleAsync();
+            check(!queued && f.Http.Count == 0 && f.Vault.Reads == 0, $"partial save blocks same-session tests (vault={failVault})");
+
+            using var restarted = new WindowsQuotaExportService(new WindowsQuotaExportSettingsStore(f.SettingsPath), f.Vault,
+                new WindowsQuotaExportTransport(f.Vault, f.Http), () => f.States, "0.0.0-synthetic", f.Time);
+            await restarted.Initialization;
+            bool test = await restarted.TestAsync();
+            bool reenabled = await restarted.SaveAsync(true, other, null, creditsEnabled: true);
+            restarted.Completed(f.States);
+            f.Time.Advance(WindowsQuotaExportService.HeartbeatInterval);
+            restarted.Tick();
+            await restarted.WaitForIdleAsync();
+            check(!test && !reenabled && f.Http.Count == 0 && f.Vault.Reads == 0,
+                $"partial save stays unbound after restart (vault={failVault})");
+            check(await restarted.SaveAsync(true, origin, Credentials.SyntheticToken) && await restarted.TestAsync(),
+                "a successful explicit replacement restores testing");
+            await restarted.WaitForIdleAsync();
+            check(f.Http.Last.Uri == WindowsQuotaExportSettingsStore.Endpoint(origin), "only the rebound origin is used");
+        }
+
+        using (var f = new Fixture())
+        {
+            await f.Service.Initialization;
+            check(await f.Service.SaveAsync(true, origin, null, creditsEnabled: true), "enable both senders");
+            using (File.Open(f.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                check(!await f.Service.SaveAsync(false, origin, null), "locked settings prevent disabling on disk");
+            check(await f.Service.TestAsync(), "previously bound address permits one explicit test");
+            await f.Service.WaitForIdleAsync();
+            f.Service.Completed(f.States);
+            f.Time.Advance(WindowsQuotaExportService.HeartbeatInterval);
+            f.Service.Tick();
+            await f.Service.WaitForIdleAsync();
+            check(f.Http.Count == 1 && !f.Service.Status.Enabled && !f.Service.Status.CreditsEnabled,
+                "test reservation after failed disable cannot re-enable either sender");
+            check(await f.Service.SaveAsync(false, origin, null) &&
+                !new WindowsQuotaExportSettingsStore(f.SettingsPath).Load().Enabled, "a later disable still persists OFF");
+        }
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -149,6 +237,7 @@ internal static class WindowsQuotaExportChecks
 
         var wireTime = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
         WindowsQuotaExportFixtureChecks.Run(Check);
+        await CheckSaveFailuresAsync(Check);
         var wireSettings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
             "00000000-0000-0000-0000-000000000001", 1);
         var displayOrdered = Readings(wireTime);
@@ -167,7 +256,7 @@ internal static class WindowsQuotaExportChecks
             f.Service.Completed(f.States); f.Time.Advance(TimeSpan.FromDays(1)); f.Service.Tick();
             await f.Service.WaitForIdleAsync();
             Check(f.Http.Count == 0 && f.Vault.Reads == 0, "OFF produces no automatic request or credential read");
-            Check(await f.Service.SaveAsync(false, "https://quota.example.test", null), "save while OFF");
+            Check(await f.Service.SaveAsync(false, "https://quota.example.test", Credentials.SyntheticToken), "bind first address while OFF");
             Check(f.Http.Count == 0, "saving does not send");
             Check(await f.Service.TestAsync(), "explicit OFF test queued"); await f.Service.WaitForIdleAsync();
             Check(f.Http.Count == 1 && !f.Service.Status.Enabled, "OFF test is one explicit request and leaves OFF");

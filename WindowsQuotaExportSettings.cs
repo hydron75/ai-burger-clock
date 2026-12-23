@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace AiBurgerClock;
 
 internal sealed record WindowsQuotaExportSettings(int Version, bool Enabled, string SiteUrl, string SourceId, long Seq,
-    bool CreditsEnabled = false, long CreditSeq = 0);
+    bool CreditsEnabled = false, long CreditSeq = 0, bool CredentialBound = false);
 internal interface IWindowsQuotaExportSettingsStore
 {
     WindowsQuotaExportSettings Load();
@@ -46,7 +46,8 @@ internal sealed class WindowsQuotaExportSettingsStore(string path) : IWindowsQuo
                 value.SiteUrl is null || (value.Enabled && value.SiteUrl.Length == 0))
                 throw new InvalidDataException("Invalid export settings.");
             if (value.SiteUrl.Length > 0) _ = Endpoint(value.SiteUrl);
-            return current = value;
+            // Legacy OFF also covered interrupted replacements. Only legacy ON is trusted on upgrade.
+            return current = value with { CredentialBound = value.Enabled || value.CredentialBound };
         }
     }
 
@@ -57,7 +58,11 @@ internal sealed class WindowsQuotaExportSettingsStore(string path) : IWindowsQuo
             string normalized = siteUrl.Trim();
             if (normalized.Length > 0) normalized = Endpoint(normalized).GetLeftPart(UriPartial.Authority);
             else if (enabled) throw new ArgumentException("A site address is required.");
-            var next = Load() with { Enabled = enabled, SiteUrl = normalized, CreditsEnabled = enabled && creditsEnabled };
+            var next = Load() with
+            {
+                Enabled = enabled, SiteUrl = normalized, CreditsEnabled = enabled && creditsEnabled,
+                CredentialBound = normalized.Length > 0
+            };
             Write(next);
             return current = next;
         }
