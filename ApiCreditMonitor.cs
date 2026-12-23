@@ -21,6 +21,7 @@ internal sealed record ApiCreditState(
 
 internal interface IApiCreditStore
 {
+    string DatabasePath { get; }
     Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken);
     Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken);
     Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken);
@@ -81,6 +82,7 @@ internal sealed class ApiCreditMonitor : IDisposable
 
     private sealed class UsageStoreApiCreditAdapter(UsageStore usageStore) : IApiCreditStore
     {
+        public string DatabasePath => usageStore.DatabasePath;
         public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
             usageStore.ReadApiCreditCacheAsync(provider, cancellationToken);
         public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
@@ -380,7 +382,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 googleBillingAccountId = null;
         }
         // Only the cached reading is deleted; the KST daily counter stays persisted.
-        return store is null ? Task.CompletedTask : store.DeleteCacheAsync(provider, cancellationToken);
+        return store is null ? Task.CompletedTask : DeleteCachedReadingAsync(provider, cancellationToken);
     }
 
     internal async Task WaitReadAsync(ApiCreditProvider provider, CancellationToken cancellationToken = default)
@@ -448,7 +450,15 @@ internal sealed class ApiCreditMonitor : IDisposable
 
         ApiCreditCache? cache = null;
         string error = "";
-        try { cache = await store.ReadCacheAsync(provider, cancellationToken).ConfigureAwait(false); }
+        bool pendingDelete = false;
+        try
+        {
+            pendingDelete = HasPendingDelete(provider);
+            if (pendingDelete)
+                error = await DeleteCacheOnLoginRequiredAsync(provider).ConfigureAwait(false);
+            else
+                cache = await store.ReadCacheAsync(provider, cancellationToken).ConfigureAwait(false);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { error = "저장된 API 크레딧 정보 확인 실패"; }
 
@@ -459,7 +469,16 @@ internal sealed class ApiCreditMonitor : IDisposable
             if (entry.Generation != 0 || state.Mode != ApiCreditSourceMode.Active ||
                 state.IsRefreshing || state.CheckedAtUtc is not null)
                 return;
-            if (cache is not null)
+            if (pendingDelete)
+            {
+                entry.State = state with
+                {
+                    Failure = new(ApiCreditFailureKind.LoginRequired, "cache.loginRequired"),
+                    CacheError = error.Length > 0 ? error : state.CacheError
+                };
+                updated = true;
+            }
+            else if (cache is not null)
             {
                 entry.State = state with
                 {
@@ -724,6 +743,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 var parsed = ApiCreditPages.Parse(provider, load, now, timeZone, googleId);
 
                 Task<string>? storeTask = null;
+                bool invalidateCache = false;
                 lock (sync)
                 {
                     if (generation != entry.Generation) return;
@@ -753,14 +773,16 @@ internal sealed class ApiCreditMonitor : IDisposable
                             CheckedAtUtc = now,
                             LastSuccessfulCheckUtc = loginRequired ? null : old.LastSuccessfulCheckUtc,
                             IsPrevious = !loginRequired && old.Reading is not null,
-                            Failure = failure
+                            // A failed retry cannot confirm that the user has signed in again.
+                            Failure = old.Failure?.Kind == ApiCreditFailureKind.LoginRequired ? old.Failure : failure
                         };
-                        if (loginRequired && store is not null)
-                            storeTask = DeleteCacheOnLoginRequiredAsync(provider);
+                        invalidateCache = loginRequired && store is not null;
                     }
                     readCompleted = true;
                 }
 
+                if (invalidateCache)
+                    storeTask = DeleteCacheOnLoginRequiredAsync(provider);
                 if (storeTask is not null)
                 {
                     string cacheError = await storeTask.ConfigureAwait(false);
@@ -827,14 +849,39 @@ internal sealed class ApiCreditMonitor : IDisposable
         {
             await store!.WriteCacheAsync(
                 new ApiCreditCache(UsageStore.ApiCreditCacheVersion, successfulAtUtc, reading), token).ConfigureAwait(false);
+            File.Delete(PendingDeletePath(reading.Provider));
             return "";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return "저장된 API 크레딧 정보 저장 실패"; }
     }
 
+    // An SQLite write lock must not prevent invalidation. The empty marker contains no account data.
+    private string PendingDeletePath(ApiCreditProvider provider) =>
+        $"{store!.DatabasePath}.api-credit-{provider}.delete-pending";
+
+    private bool HasPendingDelete(ApiCreditProvider provider)
+    {
+        // Access errors must not be mistaken for a missing marker.
+        try { File.GetAttributes(PendingDeletePath(provider)); return true; }
+        catch (FileNotFoundException) { return false; }
+    }
+
+    private async Task DeleteCachedReadingAsync(ApiCreditProvider provider, CancellationToken token)
+    {
+        await store!.DeleteCacheAsync(provider, token).ConfigureAwait(false);
+        File.Delete(PendingDeletePath(provider));
+    }
+
     private async Task<string> DeleteCacheOnLoginRequiredAsync(ApiCreditProvider provider)
     {
+        // Invalidate before waiting for SQLite. A successful delete alone does not prove a new login.
+        try
+        {
+            using var marker = new FileStream(PendingDeletePath(provider), FileMode.CreateNew, FileAccess.Write);
+        }
+        catch (IOException) { } // Already marked, or the directory is unavailable. Still attempt the delete.
+        catch (UnauthorizedAccessException) { }
         try
         {
             await store!.DeleteCacheAsync(provider, CancellationToken.None).ConfigureAwait(false);
