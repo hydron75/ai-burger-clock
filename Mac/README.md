@@ -66,7 +66,7 @@ Claude 콘솔·OpenAI(원격 읽기)·Google Cloud 결제 계정의 API 크레�
 
 ## 0.14.0: Antigravity 한도를 공식 `agy` CLI로 조회
 
-공통 원본의 조회 방식 변경(PR #229)과 Mac 호스트(PR #230)를 싣는 버전입니다. Antigravity 사용량을 웹 화면 대신 공식 CLI로 읽습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../docs/archive/MACOS_PORT_104-108.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트), [109절](../MACOS_PORT.md#109-0140-정리-antigravity-공식-cli-조회)
+공통 원본의 조회 방식 변경(PR #229)과 Mac 호스트(PR #230)를 싣는 버전입니다. Antigravity 사용량을 웹 화면 대신 공식 CLI로 읽습니다. 아래 0.13.2 이하 버전 절의 Antigravity 웹 조회·켜기 메뉴·투명 창·리셋 `약` 표시·`agy` 미실행 설명은 그 버전 기준입니다. 기록: [MACOS_PORT 108절](../docs/archive/MACOS_PORT_104-108.md#108-antigravity-공식-cli-조회pr-229의-mac-호스트), [109절](../docs/archive/MACOS_PORT_109-109.md#109-0140-정리-antigravity-공식-cli-조회)
 
 - **조회:** Antigravity 박스는 설정 없이 항상 켜져 있습니다. 설치·로그인된 공식 CLI를 `agy -p /usage --output-format json --print-timeout 20s`로 실행해 `Gemini Models` 그룹의 5시간·주간 두 행을 읽습니다. 성공·실패 모두 30분 뒤에 다시 조회하고, 로그인 필요가 확인되면 자동 조회를 멈춥니다. 터미널에서 `agy`에 로그인한 뒤 Refresh를 누르면 다시 확인합니다. 앱은 로그인·로그아웃을 실행하지 않습니다.
 - **표시:** 리셋 시각은 CLI가 준 정확한 시각이라 `약`을 붙이지 않습니다. 행의 남은 시간은 Codex·Claude와 같은 공통 형식(`약 N 후 리셋`)입니다. 첫 조회 전에는 `한도 조회 대기` 한 줄입니다.
