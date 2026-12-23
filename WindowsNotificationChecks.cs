@@ -171,6 +171,13 @@ internal static class WindowsNotificationChecks
                 if (!condition) throw new InvalidOperationException("Notification timing: " + message);
                 Console.WriteLine("PASS: " + message);
             }
+            // The controls can be ready after a failed read, with no confirmed policy yet.
+            var original = now;
+            now = new DateTimeOffset(2026, 12, 25, 14, 0, 0, TimeSpan.Zero);
+            context.RefreshStatus(true);
+            Check(requests.Count == 0, "An unconfirmed holiday policy cannot raise a transition");
+            now = original;
+            context.RefreshStatus(false);
             var ticker = new StatusTicker(WindowsProviderNames.Provider);
             var schedule = AgentSchedule.GetSnapshot(now, false);
             ProviderStatus[] States(OfficialStatus first) => Enum.GetValues<ProviderKind>()
