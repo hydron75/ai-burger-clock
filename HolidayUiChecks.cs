@@ -13,6 +13,7 @@ internal static class HolidayUiChecks
         }
         static DateTimeOffset Kst(int month, int day, int hour, int minute = 0, int second = 0) =>
             new(2026, month, day, hour, minute, second, TimeSpan.FromHours(9));
+        await CheckStartupAsync(Check);
         await context.Initialization;
         Check(context.HolidayAdjustmentEnabled && context.HolidayMenuItem.Checked &&
             context.StatusWindow.HolidayCheckBox.Checked, "Holiday adjustment defaults ON on both UI surfaces");
@@ -107,6 +108,42 @@ internal static class HolidayUiChecks
         var stableIcon = context.TrayIcon.Icon;
         for (int i = 0; i < 100; i++) context.RefreshStatus(false);
         Check(ReferenceEquals(stableIcon, context.TrayIcon.Icon), "One hundred unchanged ticks reuse the native icon");
+    }
+
+    private static async Task CheckStartupAsync(Action<bool, string> check)
+    {
+        string directory = Directory.CreateTempSubdirectory("AiBurgerClock-holiday-start-").FullName;
+        try
+        {
+            var store = new UsageStore(Path.Combine(directory, "startup.db"));
+            var clicked = new DateTimeOffset(2026, 12, 25, 14, 0, 0, TimeSpan.Zero);
+            var now = clicked.AddSeconds(-1);
+            using var http = new HttpClient(new TestStatusHttpHandler());
+            var requests = new List<WindowsNotificationRequest>();
+            await store.OperationGateForTest.WaitAsync();
+            using var tray = new TrayApplicationContext(true, () => now, usageStore: store,
+                statusHttpClient: http, accountQuotaClient: new TestAccountQuotaClient(() => now),
+                notificationSink: requests.Add, geminiSession: new WindowsGeminiWebChecks.FakeSession());
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tray.ThreadExit += (_, _) => exited.SetResult();
+            try
+            {
+                now = clicked;
+                tray.RefreshStatus(true);
+                var menu = tray.TrayIcon.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>()
+                    .Single(i => i.Text == "사용 경험 기록").DropDownItems.OfType<ToolStripMenuItem>().First();
+                menu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Success").PerformClick();
+                now = clicked.AddDays(3);
+                tray.ExitApplication();
+            }
+            finally { store.OperationGateForTest.Release(); }
+            await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            check(requests.Count == 0, "No transition while holiday policy is loading");
+            var saved = (await store.ReadUsageAsync(null)).Single();
+            check(saved.TimestampUtc == clicked && saved.HolidayExtendedFullThrottle &&
+                saved.OfficialStatus == OfficialStatus.Unknown, "Exit drains the click with its original time, holiday and status");
+        }
+        finally { Directory.Delete(directory, true); }
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)

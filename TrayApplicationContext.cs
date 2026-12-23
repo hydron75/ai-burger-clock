@@ -69,6 +69,7 @@ namespace AiBurgerClock
         private readonly NetworkRefreshScheduler? networkRefresh;
         private readonly Action<Uri> openStatusPage;
         private volatile bool holidayAdjustmentEnabled;
+        private bool? initialHolidayAdjustment;
         private bool holidaySettingsReady;
         private bool changingHolidaySetting;
         private readonly Task initialization;
@@ -284,7 +285,11 @@ namespace AiBurgerClock
         private async Task InitializeServicesAsync(bool enableServices)
         {
             if (!enableServices) return;
-            try { holidayAdjustmentEnabled = await store.GetHolidayAdjustmentAsync(); }
+            try
+            {
+                holidayAdjustmentEnabled = await store.GetHolidayAdjustmentAsync();
+                initialHolidayAdjustment = holidayAdjustmentEnabled;
+            }
             catch (Exception error)
             {
                 // Never silently apply an unconfirmed policy if persisted settings cannot be read.
@@ -333,6 +338,7 @@ namespace AiBurgerClock
                 await save;
                 if (exiting || disposed) return;
                 holidayAdjustmentEnabled = enabled;
+                initialHolidayAdjustment ??= enabled; // First confirmed setting after a failed read.
                 // A policy-only change must not consume a concurrently queued
                 // provider incident when the schedule itself remains FULL.
                 TickResult result = RefreshStatus(TickReason.PolicyChanged);
@@ -386,7 +392,7 @@ namespace AiBurgerClock
             if (stateMenuItem.ForeColor != stateColor) stateMenuItem.ForeColor = stateColor;
             string countdownText = "전환까지 " + StatusWindow.FormatRemaining(snapshot.Remaining);
             if (countdownMenuItem.Text != countdownText) countdownMenuItem.Text = countdownText;
-            if (result.Transition is { } transition)
+            if (holidaySettingsReady && initialHolidayAdjustment.HasValue && result.Transition is { } transition)
                 ShowTransitionNotification(snapshot, transition);
             // Apply the decision in the existing order: schedule UI, transition,
             // icon/tooltip, provider alerts, then provider/quota UI.
@@ -811,7 +817,23 @@ namespace AiBurgerClock
 
         private async void RecordMeasurement(ProviderKind provider, UsageEventType type, bool withNote)
         {
-            if (exiting) return;
+            if (exiting || disposed) return;
+            // Exit waits for a committed choice, never for an open note prompt.
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!withNote) pendingWrites.Add(done.Task);
+            try { await RecordMeasurementAsync(provider, type, withNote, done.Task); }
+            finally
+            {
+                pendingWrites.Remove(done.Task);
+                done.SetResult();
+            }
+        }
+
+        private async Task RecordMeasurementAsync(ProviderKind provider, UsageEventType type, bool withNote, Task done)
+        {
+            var at = utcNow().ToUniversalTime();
+            var status = CurrentProviders().Single(s => s.Provider == provider);
+            var schedule = holidaySettingsReady ? GetSchedule(at) : null;
             // async void: a faulted startup task must be reported here, not rethrown.
             try { await initialization; }
             catch (Exception error)
@@ -819,30 +841,25 @@ namespace AiBurgerClock
                 if (!disposed) statusWindow.SetFeedback(FeedbackText.RecordStartupFailed(error.Message), true);
                 return;
             }
-            if (exiting || disposed) return;
-            var at = utcNow().ToUniversalTime();
-            var schedule = GetSchedule(at);
-            var status = CurrentProviders().Single(s => s.Provider == provider);
+            if (disposed || (exiting && withNote)) return;
+            // Apply the persisted holiday policy to the click, not the end of startup.
+            schedule ??= AgentSchedule.GetSnapshot(at, initialHolidayAdjustment ?? false);
             var item = UsageMeasurementFactory.Capture(provider, type, schedule, status, Application.ProductVersion.Split('+')[0]);
             string? truncatedNoteFeedback = null;
             if (withNote)
             {
                 using var dialog = new MeasurementDialog(provider, type);
-                if (dialog.ShowDialog() != DialogResult.OK) return;
+                if (dialog.ShowDialog() != DialogResult.OK || exiting || disposed) return;
+                pendingWrites.Add(done);
                 type = dialog.EventType;
                 string note = dialog.UserNote;
                 item = UsageMeasurementFactory.WithNote(item, type, note);
                 if (item.UserNote.Length < note.Length)
                     truncatedNoteFeedback = FeedbackText.NoteTruncated(item.UserNote.Length);
             }
-            // Exit may start while the modal note dialog is open; ExitApplication has then
-            // already collected pendingWrites, so a save started now would outlive it.
-            if (exiting || disposed) return;
-            Task save = store.AddUsageAsync(item);
-            pendingWrites.Add(save);
             try
             {
-                await save;
+                await store.AddUsageAsync(item);
                 if (!disposed)
                 {
                     statusWindow.SetFeedback(truncatedNoteFeedback ?? FeedbackText.RecordSaved(provider, type, schedule));
@@ -865,7 +882,6 @@ namespace AiBurgerClock
                     }
                 }
             }
-            finally { pendingWrites.Remove(save); }
         }
 
         internal void ShowStatistics()
