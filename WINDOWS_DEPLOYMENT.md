@@ -13,10 +13,13 @@
 
 [등록·삭제 스크립트](tools/Manage-WindowsRuntimeTasks.ps1)는 현재 사용자, `Interactive` 로그온 토큰(`/IT`에 해당), `Limited` 실행 수준을 사용합니다. 자동 실행 트리거가 없으며 등록은 병합 후 별도 지시에 따릅니다. 미리보기는 `-Operation Register -WhatIf` 또는 `-Operation Unregister -WhatIf`로 합니다. [Microsoft 예약 작업 주체 문서](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal)
 
-- Smoke·Deploy는 요청을 읽기 전에, 실제 Register는 등록 전에 작업 저장소가 `main`이며 `tools/`·`test-windows.ps1`·`deploy-windows.ps1`·`build.ps1`에 미추적 파일을 포함한 변경이 없는지 확인합니다. 절대 경로의 Git을 찾지 못하면 중단하고, 요청 전 검사 실패는 `result.json`의 `Failure`로 기록합니다. Smoke는 기본 3회 실행해 첫 실행 이후 트레이 기록 증가를 검사합니다.
-- Smoke와 Deploy는 각각 `artifacts/windows-interactive/smoke/request.json`, `artifacts/windows-interactive/deploy/request.json`만 읽습니다. 모든 요청은 새 32자리 소문자 16진수 `RequestId`를 사용합니다. Smoke 필드는 `RequestId`, `SourceCommit`(40자리), `SourceDirectory`(artifacts 기준 상대 경로), `ExeSha256`(64자리)입니다. Deploy 필드는 `RequestId`, `ReceiptPath`(artifacts 기준 상대 경로)입니다.
+- Smoke·Deploy는 예약 작업 정의에 저장한 검사로 **저장소 스크립트를 읽기 전에** 작업 폴더가 `main`이고 `tools/`·`test-windows.ps1`·`deploy-windows.ps1`·`build.ps1`에 미추적 파일을 포함한 변경이 없는지 확인합니다. 실제 Register와 요청 처리 잠금 뒤에도 같은 검사로 확인합니다. 절대 경로의 Git을 찾지 못하면 중단합니다. 첫 검사 실패 시 안전하게 쓸 수 있는 결과 폴더에 `RequestId=null`과 실패 코드를 남깁니다.
+- **기존 작업 전환**은 병합과 별도 승인 뒤에 합니다. 이전 `-File` 방식에는 사전 검사가 없으므로 재등록 전에는 Quit으로 앱을 종료하거나 Smoke·Deploy를 요청하지 않습니다. 기존 네 작업의 신원과 실행 중이 아님을 대조한 뒤 관리 스크립트의 Unregister와 Register로 교체하고 동작 정의를 다시 확인합니다. 이전 동작은 삭제할 때만 정확히 일치하는 경우에 허용합니다.
+- Smoke와 Deploy는 각각 `artifacts/windows-interactive/smoke/request.json`, `artifacts/windows-interactive/deploy/request.json`만 읽습니다. 모든 요청은 새 32자리 소문자 16진수 `RequestId`를 사용합니다. Smoke 필드는 `RequestId`, `SourceCommit`(40자리), `SourceDirectory`(artifacts 기준 상대 경로), `ExeSha256`과 `PayloadSha256`(각 64자리)입니다. Deploy 필드는 `RequestId`, `ReceiptPath`(artifacts 기준 상대 경로)입니다.
+- 검토한 빌드 결과에서 복사 전에 `. ./tools/WindowsSmokePayload.ps1`을 불러와 `(Get-WindowsSmokePayload $sourceDirectory).PayloadSha256`을 구합니다. 단일 EXE도 동일합니다. 각 파일의 SHA-256과 상대 경로를 공백으로 잇고, 전체 줄을 `StringComparer.Ordinal`로 정렬한 뒤 LF로 연결한 UTF-8 바이트의 SHA-256입니다. 실행기는 요청과 대조한 파일 목록을 복사 및 매회 실행 직전에 검사합니다. 기본 3회 모두 `SMOKE_COMPLETE`가 있어야 합니다.
 - 요청 대상은 검토한 소스에서 빌드한 산출물과 영수증입니다. 커밋 표기·해시 비교는 서로 다른 산출물을 섞는 일을 방지합니다. 요청은 명령줄이나 스크립트 본문을 받지 않습니다.
 - 각 디렉터리의 `result.json`과 `<RequestId>/runner.log`에 결과를 남깁니다. 요청 ID를 대조해 이전 결과와 구분하고, smoke는 `artifacts/is-<RequestId 앞 8자리>/windows-tests/after/`의 요약도 읽습니다. 같은 보고서 그룹이 이미 있으면 `SmokeReportGroupExists`, 예상 캡처 경로가 248자를 넘으면 `ReportPathTooLong`으로 중단합니다. Quit/Run의 실행 결과는 Task Scheduler의 완료 상태와 실제 프로세스로 대조합니다.
+- Deploy에서 `runner.log`를 쓰지 못해도 실행 확인을 계속합니다. `result.json`의 `Details.LogFailure`가 `RunnerLogWriteFailed`이면 `Details.Deployment`와 `Details.Runtime`을 확인하고 실행 요청을 반복하지 않습니다.
 - 시작 전에 Quit 작업으로 운영 앱이 정상 종료됐는지 확인합니다. Smoke와 Deploy의 시간 초과는 멈춘 상태로 보고하며 프로세스를 강제 종료하지 않습니다. Deploy는 기존 영수증 검사를 마친 뒤 Run 작업을 요청하고 같은 세션의 새 EXE를 대조합니다. Run 요청 뒤에는 화면·상주 검증과 실행 요청 성공을 구분합니다.
 - 아래는 기존 외부 PowerShell 호출의 계약·실행 기록입니다. 현재 절차는 이 절의 목적별 작업을 사용합니다.
 
@@ -87,7 +90,7 @@ WAL/SHM은 0바이트라도 존재하면 중단하며 지우지 않습니다. �
 
 ## 검사 경계
 
-[Test-WindowsDeployment.ps1](tools/Test-WindowsDeployment.ps1)은 고정 `~/.ai-burger-clock-tests/before|after/deployment-fixtures/<임의값>` 아래 가짜 저장소·텍스트 EXE·가짜 DB/로그로 실행합니다. 슬롯의 기존 앱/산출물을 덮어쓰지 않고, fixture를 자동 삭제하지 않습니다. 실제 파일 복사·해시·WAL/SHM·ZIP·원자적 교체·EXE 복원을 실행하며 소스 archive는 각 fixture의 작은 실제 Git 저장소/두 커밋을 사용합니다. 프로세스·등록·dry-run·버전 읽기 경계만 가짜로 대체합니다. 운영 dist/DB 읽기·쓰기, 실제 앱 실행·운영 등록·OS 알림 호출은 0건입니다. 프로덕션 스크립트에는 `-SkipChecks`·테스트 우회 옵션이 없습니다.
+[Test-WindowsDeployment.ps1](tools/Test-WindowsDeployment.ps1)은 고정 `~/.ai-burger-clock-tests/deployment-fixtures/before|after/<임의값>` 아래 가짜 저장소·텍스트 EXE·가짜 DB/로그로 실행합니다. 슬롯의 기존 앱/산출물을 덮어쓰지 않고, fixture를 자동 삭제하지 않습니다. 실제 파일 복사·해시·WAL/SHM·ZIP·원자적 교체·EXE 복원을 실행하며 소스 archive는 각 fixture의 작은 실제 Git 저장소/두 커밋을 사용합니다. 프로세스·등록·dry-run·버전 읽기 경계만 가짜로 대체합니다. 운영 dist/DB 읽기·쓰기, 실제 앱 실행·운영 등록·OS 알림 호출은 0건입니다. 프로덕션 스크립트에는 `-SkipChecks`·테스트 우회 옵션이 없습니다.
 
 ```powershell
 pwsh -NoLogo -NoProfile -File ./tools/Test-WindowsDeployment.ps1 -Slot before

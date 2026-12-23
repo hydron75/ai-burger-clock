@@ -32,7 +32,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     internal WindowsCreditExportBridge Export { get; }
     internal ApiCreditSectionText? Section => ApiCreditPanelModel.Section(monitor.Snapshot(), DateTimeOffset.UtcNow);
 
-    internal WindowsApiCredits(Control dispatcher, UsageStore store, Action changed)
+    internal WindowsApiCredits(Control dispatcher, UsageStore store, Action changed, IApiCreditPageReader? syntheticReader = null)
     {
         string directory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
         foreach (var site in CreditSite.Supported)
@@ -52,11 +52,11 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             catch { dispatcher.BeginInvoke(() => Warn($"{ProviderNames.ApiCredit(site.Provider)} 크레딧 설정을 읽지 못해 조회를 껐습니다.")); }
         }
         var google = sessions[ApiCreditProvider.GoogleAi];
-        monitor = new(this, store, new ApiCreditSettings(
+        monitor = new(syntheticReader ?? this, store, new ApiCreditSettings(
             Claude: sessions[ApiCreditProvider.Claude].Settings,
             OpenAI: sessions[ApiCreditProvider.OpenAI].Settings,
             GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId),
-            autoRefreshMinute: ApiCreditMonitor.WindowsAutoRefreshMinute);
+            autoRefreshMinute: syntheticReader is null ? ApiCreditMonitor.WindowsAutoRefreshMinute : null);
         Export = new(monitor);
         monitor.Changed += changed;
     }
