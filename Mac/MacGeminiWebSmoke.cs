@@ -217,6 +217,7 @@ internal static class MacGeminiWebSmoke
             backend.LoginOpen = false;
             backend.Calls.Clear();
             backend.Succeeded!();
+            controller.UpdateMenu();
             Check(!controller.Enabled && !backend.Calls.Contains("enabled:True") &&
                   MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: true } && controller.Items == (true, false, true),
                 "a sign-in that completed after '끄기' switched the reader back on.");
