@@ -496,6 +496,7 @@ bash Mac/build.sh
 - 질문할 수 없는 환경(파이프·자동화 도구)에서는 묻지 않고 경고 후 종료 코드 2로 멈춥니다.
 - `bash Mac/build.sh --quit-running`은 묻지 않고 종료를 요청한 뒤 빌드합니다.
 - 종료 요청이 실패하거나 20초 안에 끝나지 않으면 빌드를 시작하지 않고 종료 코드 2로 멈춥니다. 앱을 메뉴바 아이콘 오른쪽 클릭 → 종료로 닫고 다시 실행하세요.
+- 프로세스 목록(`ps`)을 읽지 못하면 앱이 실행 중일 수 있는 것으로 보고, 빌드를 시작하지 않고 종료 코드 2로 멈춥니다. 종료를 기다리는 중에 읽지 못한 경우도 아직 실행 중으로 봅니다.
 - **저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다.** 이 명령은 위 보호 없이 같은 bundle을 덮어써서, 실행 중인 앱의 디스크 번들이 개발 중 코드로 바뀝니다(2026-10-20 실제로 발생). 컴파일·빌드·smoke 확인은 `git worktree`나 `rsync`로 만든 **임시 사본**에서 `bash Mac/build.sh`로 하고, 저장소 경로에서는 코드 편집과 git만 합니다. 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `build.sh`(`--quit-running`)로 빌드합니다.
 
 ### Xcode와 워크로드가 요구하는 버전이 다를 때 (`--allow-xcode-mismatch`)
@@ -617,7 +618,7 @@ echo "검사 종료 코드: $?"
 
 앱 아이콘은 `Mac/Assets.xcassets/AppIcon.appiconset`에 있습니다. 바꿀 때는 `swift Mac/tools/make-app-icon.swift`로 다시 생성합니다.
 
-성공 기준은 `PASS: bundle version, menu-tracking countdown timer, 20pt color menu icon/1x-2x pixels, left/right/control-click routing, ...` 출력과 종료 코드 `0`입니다. 소스 `66fb868`부터 bundle의 `CFBundleShortVersionString`이 앱 버전과 다르면 `FAIL: Bundle version ...`으로 실패합니다. Mac 버전은 `Mac/AiBurgerClock.Mac.csproj`에서만 `Version`·`AssemblyVersion`·`FileVersion`·`ApplicationVersion` 네 필드를 함께 바꾸고(`AssemblyVersion`은 공식 상태 조회 User-Agent와 CLI 클라이언트 버전에 쓰이며 [AGENTS](../AGENTS.md)의 규칙과 같습니다), `Info.plist`에는 적지 않습니다. SDK가 `Info.plist`만 바뀐 증분 빌드에서 bundle manifest를 다시 만들지 않기 때문입니다. 오류가 있으면 출력과 종료 코드를 보존하고 일반 실행·자동 시작 설정 전에 원인을 확인합니다.
+성공 기준은 `PASS: bundle version, menu-tracking countdown timer, 20pt color menu icon/1x-2x pixels, left/right/control-click routing, ...` 출력과 종료 코드 `0`입니다. 검사가 끝나기 전에 앱이 종료되면(시작 중 종료 포함) 종료 코드는 `1`입니다. 소스 `66fb868`부터 bundle의 `CFBundleShortVersionString`이 앱 버전과 다르면 `FAIL: Bundle version ...`으로 실패합니다. Mac 버전은 `Mac/AiBurgerClock.Mac.csproj`에서만 `Version`·`AssemblyVersion`·`FileVersion`·`ApplicationVersion` 네 필드를 함께 바꾸고(`AssemblyVersion`은 공식 상태 조회 User-Agent와 CLI 클라이언트 버전에 쓰이며 [AGENTS](../AGENTS.md)의 규칙과 같습니다), `Info.plist`에는 적지 않습니다. SDK가 `Info.plist`만 바뀐 증분 빌드에서 bundle manifest를 다시 만들지 않기 때문입니다. 오류가 있으면 출력과 종료 코드를 보존하고 일반 실행·자동 시작 설정 전에 원인을 확인합니다.
 
 2026-10-03 KST 사용자 Mac에서 이전 0.1.0뿐 아니라 새 0.1.1의 종료 코드 0도 확인했습니다. 0.1.1 성공 출력에는 `compact one-screen layout/standard quota rows`와 `injected quota countdown`이 포함됐습니다. 가짜 한도 데이터로 실행한 검사이므로 실제 CLI 계정 조회 성공이나 OS 알림 노출을 뜻하지 않습니다. [검사 기록](../docs/archive/MACOS_PORT_1-96.md#18-011-새-native-smoke-통과)
 

@@ -52,19 +52,24 @@ task_executables=(
   "$task_app/Contents/MacOS/AI Burger Clock"
   "$(cd -- "$task_script_dir" && pwd -P)/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app/Contents/MacOS/AI Burger Clock"
 )
+# Fails when the process list cannot be read: callers then treat the app as possibly running.
 task_running_pids() {
-  local pid command
+  local pid command listing
+  listing="$(/bin/ps -axo pid=,comm=)" || return 1
   while read -r pid command; do
     if [[ "$command" == "${task_executables[0]}" || "$command" == "${task_executables[1]}" ]]; then
       printf '%s\n' "$pid"
     fi
-  done < <(/bin/ps -axo pid=,comm=)
+  done <<< "$listing"
 }
 # Stops (or asks to stop) an app running from the bundle about to be rewritten. It runs twice: at the start,
 # and again right before the compile, because Shared.Tests take a while and the app can be started meanwhile.
 task_ensure_app_not_running() {
   local task_pids task_pid_list task_quit task_answer
-  task_pids="$(task_running_pids)"
+  if ! task_pids="$(task_running_pids)"; then
+    echo "프로세스 목록을 읽지 못해 실행 중인 앱이 없는지 확인할 수 없습니다. 빌드를 시작하지 않았습니다." >&2
+    exit 2
+  fi
   if [[ -n "$task_pids" ]]; then
     task_pid_list="$(printf '%s' "$task_pids" | tr '\n' ' ')"
     echo "실행 중인 AI Burger Clock(PID ${task_pid_list% })이 빌드할 bundle을 사용 중입니다: $task_app" >&2
@@ -103,11 +108,12 @@ APPLESCRIPT
       echo "종료 요청에 실패했습니다. 앱을 직접 종료한 뒤 다시 실행하세요. 빌드를 시작하지 않았습니다." >&2
       exit 2
     fi
+    # A failed process listing counts as still running.
     for _ in $(seq 1 40); do
-      [[ -z "$(task_running_pids)" ]] && break
+      if task_pids="$(task_running_pids)" && [[ -z "$task_pids" ]]; then break; fi
       sleep 0.5
     done
-    if [[ -n "$(task_running_pids)" ]]; then
+    if ! task_pids="$(task_running_pids)" || [[ -n "$task_pids" ]]; then
       echo "20초 안에 앱이 종료되지 않았습니다. 앱을 직접 종료한 뒤 다시 실행하세요. 빌드를 시작하지 않았습니다." >&2
       exit 2
     fi

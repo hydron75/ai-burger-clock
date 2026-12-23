@@ -67,7 +67,8 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     private int timerTicks;
     // Smoke: official-page requests that reached the host (the browser is not opened in a smoke run).
     private int statusPageRequests;
-    internal int ExitCode { get; private set; }
+    // A smoke run fails unless its checks finish and pass (a quit during start-up must not read as a pass).
+    internal int ExitCode { get; private set; } = smoke ? 1 : 0;
 
     public override void DidFinishLaunching(NSNotification notification)
     {
@@ -137,6 +138,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     {
         string directory = Path.GetDirectoryName(store.DatabasePath)!;
         var settings = MacGeminiWebSettings.Load(directory);
+        if (smoke) MacGeminiWebKit.UseSmokeDataStore();
         geminiReader = new(action => BeginInvokeOnMainThread(action));
         var login = new MacGeminiLoginWindow(action => BeginInvokeOnMainThread(action));
         geminiWeb = new(settings, new MacGeminiWebBackend(() => quotaMonitor, store, geminiReader, login, lifetime.Token),
@@ -187,6 +189,11 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
         else ShowPanel();
     }
 
+    private void ReportSmokeStoppedEarly()
+    {
+        if (smoke) Console.Error.WriteLine("FAIL: native smoke was quit during start-up, before its checks ran.");
+    }
+
     private async Task InitializeAsync()
     {
         try
@@ -195,7 +202,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
             holidayEnabled = await store.GetHolidayAdjustmentAsync(lifetime.Token);
             holidayLoaded = true;
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { ReportSmokeStoppedEarly(); return; }
         catch (Exception error)
         {
             // Never silently apply an unconfirmed policy; keep official-status and quota polling running.
@@ -220,7 +227,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
         if (claudeAuthWarning is not null) await claudeAuthWarning.LoadAsync();
         try
         {
-            if (stopping) return;
+            if (stopping) { ReportSmokeStoppedEarly(); return; }
             holidayReady = true;
             RefreshHolidayControls();
             RefreshDisplay(TickReason.Initial);

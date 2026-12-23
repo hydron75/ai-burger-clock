@@ -143,6 +143,9 @@ internal static class MacGeminiWebSmoke
             "the right-click menu has no 'Gemini 사용량' submenu with exactly 로그인… / 끄기 / 로그아웃.");
         Check(!appController.Enabled && !appController.HasSession && appController.Items == (true, false, true),
             "a fresh run is not off with sign-in and logout usable.");
+        // Those usable items act on a data store of the smoke run only, never on the one the app in real use signed in to.
+        Check(!MacGeminiWebKit.DataStoreId.IsEqual(MacGeminiWebKit.ProductionDataStoreId),
+            "the smoke run's Gemini sign-in, reader and logout use the real app's WebKit data store.");
 
         // Which items can be used in each state.
         // 로그아웃 is usable in every state except while a logout is running.
