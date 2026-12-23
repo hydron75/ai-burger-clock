@@ -332,8 +332,50 @@ internal static class XaiStatusTests
         }
         finally { Directory.Delete(directory, recursive: true); }
         await CheckMissingIncidentStorageAsync(Check);
+        await CheckStartupReadFailureAsync(open, false, Check);
+        await CheckStartupReadFailureAsync(open, true, Check);
         await CheckNoticeStorageAsync(Check);
         return count;
+    }
+
+    private static async Task CheckStartupReadFailureAsync(ProviderStatus open, bool outage, Action<bool, string> check)
+    {
+        string directory = Directory.CreateTempSubdirectory("AiBurgerClock-xai-load-").FullName;
+        try
+        {
+            string database = Path.Combine(directory, "synthetic.db");
+            var store = new UsageStore(database);
+            await store.SaveProviderAsync(open, AgentSchedule.GetSnapshot(Now), Recommendation.Stop);
+            // Make startup fail, then restore the database before the first HTTP response can be saved.
+            File.Move(database, database + ".saved");
+            Directory.CreateDirectory(database);
+            using var handler = new TestStatusHttpHandler();
+            if (outage) handler.XaiRss = Rss(Item("grok-bot", "another", severity: "outage"));
+            handler.BeforeResponseAsync = (number, _) =>
+            {
+                if (number == 1)
+                {
+                    Directory.Delete(database);
+                    File.Move(database + ".saved", database);
+                }
+                return Task.CompletedTask;
+            };
+            using var http = new HttpClient(handler);
+            using var monitor = new StatusMonitor(new ProviderStatusClient(http, () => Now), store, () => Now);
+            monitor.Start();
+            await MonitorTests.WaitUntilAsync(() => monitor.NextRefreshUtc.HasValue);
+            check(monitor.Snapshot().Single(s => s.Provider == ProviderKind.Xai).Status ==
+                (outage ? OfficialStatus.MajorOutage : OfficialStatus.Unknown), "unread tracking cannot hide a confirmed outage or give GO");
+            var cached = (await store.ReadLatestStatusesAsync()).Single(s => s.Provider == ProviderKind.Xai);
+            check(cached.PendingXaiIncidentIds == "synthetic-incident", "failed startup read cannot erase pending tracking");
+            handler.XaiRss = Rss(Item("grok-bot", "another", state: "resolved"));
+            await monitor.RefreshOnceAsync();
+            check(monitor.StorageError.Length == 0 && monitor.Snapshot().Single(s => s.Provider == ProviderKind.Xai) is
+                { Status: OfficialStatus.Unknown, PendingXaiIncidentIds: "synthetic-incident", XaiMissingIncidents.Count: 1 },
+                "retry restores tracking before processing a missing incident");
+            await monitor.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private static void CheckIgnoredComponentDiagnostics(Action<bool, string> check)
@@ -583,6 +625,20 @@ internal static class XaiStatusTests
         var update = new JsonObject { ["id"] = "synthetic-update", ["status"] = "investigating", ["body"] = "Resolved old text is not current state",
             ["created_at"] = "2026-01-01T00:00:00Z", ["affected_components"] = new JsonArray("imagine") };
         withUpdates["incident_updates"] = new JsonArray(update.DeepClone());
+        var badUpdate = withUpdates.DeepClone().AsObject();
+        badUpdate["incident_updates"]![0]!["created_at"] = "invalid";
+        foreach (string field in new[] { "components", "incident_updates", "update date" })
+        {
+            var broken = field == "update date" ? badUpdate : Event();
+            broken.Remove(field);
+            var outage = Incident("another-incident", impact: "critical", components: ["cursor-cli"]);
+            foreach (string history in new[] { History(broken, outage), History(outage, broken) })
+            {
+                var result = Read(history: history);
+                check(result.Status == OfficialStatus.MajorOutage && result.IncidentId == "another-incident" &&
+                    result.AssessmentIssue.Length > 0, "retain independent critical outage alongside malformed " + field);
+            }
+        }
         check(Read(history: Events(withUpdates)).Status == OfficialStatus.PartialOutage, "update body and affected_components never override current root scope/state");
         foreach (string name in new[] { "id", "status", "body", "created_at" })
         {
@@ -647,6 +703,25 @@ internal static class XaiStatusTests
         const string newProduct = "grok-bot-imagine";
         string resolvedRss = Rss(Item(newProduct, state: "resolved"));
         string resolvedJson = History(Incident(state: "resolved", components: [newProduct]));
+        var damaged = JsonSerializer.SerializeToNode(Incident(components: [newProduct]))!.AsObject();
+        damaged.Remove("incident_updates");
+        foreach (var (rss, json) in new[]
+        {
+            (Rss(Item(newProduct)), resolvedJson),
+            (resolvedRss, History(damaged)),
+            (resolvedRss, History(Incident(components: [newProduct])))
+        })
+        {
+            var tracker = new XaiStatusFeed();
+            _ = ReadAt(tracker, Now, Rss(Item("grok-bot")));
+            var conflict = tracker.Parse(rss, SummaryJson, json, Now.AddMinutes(5));
+            check(conflict.Status == OfficialStatus.Unknown && conflict.PendingXaiIncidentIds == "synthetic-incident",
+                "unknown-scope activity prevents same-ID resolution");
+            check(ReadAt(tracker, Now.AddMinutes(10)).Status == OfficialStatus.Unknown,
+                "missing after a scope conflict still observes the grace period");
+            check(ReadAt(tracker, Now.AddMinutes(15), resolvedRss).Status == OfficialStatus.Operational,
+                "later uncontested resolution releases the incident");
+        }
         foreach (var (source, rss, json) in new[]
         {
             ("RSS", resolvedRss, IncidentsJson),

@@ -28,6 +28,13 @@ internal static class ProviderStatusTests
         Expect("OpenAI image-only outage does not lower Agent health", Page([Component("ChatGPT", "operational"), Component("Images", "major_outage")], indicator: "critical"), OfficialStatus.Operational);
         Expect("OpenAI voice Sora outages ignored", Page([Component("Codex Web", "operational"), Component("Voice mode", "major_outage"), Component("Sora", "major_outage")]), OfficialStatus.Operational);
         Expect("Claude console-only outage ignored", Page([Component("Claude Code", "operational"), Component("Claude Console (platform.claude.com)", "major_outage")], indicator: "major"), OfficialStatus.Operational, ProviderKind.Claude);
+        Expect("Claude API domain and Console are not Console-only", Page([Component("Claude API", "operational", "api")],
+            [Incident("Elevated errors on api.anthropic.com and Console", "major", ["api"])]), OfficialStatus.PartialOutage, ProviderKind.Claude);
+        foreach (string word in new[] { "downloads", "uploads" })
+            Expect("Files incident retains " + word, Page([Component("Files", "operational", "files")],
+                [Incident($"ChatGPT file {word} are failing", "critical", ["files"])]), OfficialStatus.MajorOutage);
+        Expect("Standalone Ads remains excluded", Page([Component("ChatGPT", "operational", "chat")],
+            [Incident("ChatGPT Ads: delivery delays", "major", ["chat"])]), OfficialStatus.Operational);
         Expect("Claude government-only outage ignored", Page([Component("claude.ai", "operational"), Component("Claude for Government", "major_outage")]), OfficialStatus.Operational, ProviderKind.Claude);
         Expect("OpenAI degraded", Page([Component("Agent", "degraded_performance")]), OfficialStatus.Degraded);
         Expect("OpenAI partial", Page([Component("Codex Web", "partial_outage")]), OfficialStatus.PartialOutage);
@@ -398,6 +405,15 @@ internal static class ProviderStatusTests
             JsonSerializer.Serialize(new { components = new[] { Component("Codex CLI", "partial_outage", "codex-cli") } }));
         Check(catalogOutage.Status == OfficialStatus.PartialOutage,
             "summary operational cannot erase a known catalog outage for the same component ID");
+        foreach (bool renamedInSummary in new[] { false, true })
+        {
+            var renamed = Component("Coding workspace", "major_outage", "new-cli");
+            var original = Component("Codex CLI", "operational", "new-cli");
+            var status = await FetchOpenAiAsync(Page([renamedInSummary ? renamed : original]),
+                JsonSerializer.Serialize(new { components = new[] { renamedInSummary ? original : renamed } }));
+            Check(status.Status == OfficialStatus.MajorOutage,
+                "same ID retains outage across component rename, renamed in summary=" + renamedInSummary);
+        }
         foreach (bool unknownInSummary in new[] { true, false })
         {
             string summaryStatus = unknownInSummary ? "synthetic-new-status" : "operational";

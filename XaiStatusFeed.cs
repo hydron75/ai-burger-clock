@@ -122,7 +122,8 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
 
         foreach (string id in reading.Active.Keys.Intersect(reading.Resolved))
             reading.Issues.Add("동일 사건의 진행/해결 상태가 출처 간 상충");
-        foreach (string id in reading.Resolved.Except(reading.Active.Keys))
+        // An ongoing item on a new product path may only be in Uncertain.
+        foreach (string id in reading.Resolved.Except(reading.Active.Keys).Except(reading.Uncertain.Keys))
         {
             unresolved.Remove(id);
             missingSince.Remove(id);
@@ -331,7 +332,9 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         {
             string id = Text(item, "id"), title = Clean(Text(item, "name"), 500), state = Text(item, "status");
             bool addedSeen = id.Length is > 0 and <= 128 && reading.Seen.Add(id);
-            var links = Array(item, "components");
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("components", out var links) ||
+                links.ValueKind != JsonValueKind.Array)
+            { MalformedIncident(reading, id, title, state); continue; }
             var services = new List<string>();
             bool unknownScope = links.GetArrayLength() == 0;
             foreach (var link in links.EnumerateArray())
@@ -350,10 +353,10 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             if (!StringField(item, "name") || state is not ("investigating" or "monitoring" or "resolved") ||
                 !TimestampField(item, "created_at") || !TimestampField(item, "updated_at") || !TimestampField(item, "resolved_at", nullable: true))
             { Uncertain(reading, id, title, "xAI 사건 필수 필드/상태 형식 이상"); continue; }
-            foreach (var update in Array(item, "incident_updates").EnumerateArray())
-                if (!StringField(update, "id") || !StringField(update, "body") ||
-                    Text(update, "status") is not ("investigating" or "monitoring" or "resolved") || !TimestampField(update, "created_at"))
-                    throw new InvalidDataException();
+            if (!item.TryGetProperty("incident_updates", out var updates) || updates.ValueKind != JsonValueKind.Array ||
+                updates.EnumerateArray().Any(update => !StringField(update, "id") || !StringField(update, "body") ||
+                    Text(update, "status") is not ("investigating" or "monitoring" or "resolved") || !TimestampField(update, "created_at")))
+            { MalformedIncident(reading, id, title, state); continue; }
             var status = Text(item, "impact") switch
             {
                 "none" => OfficialStatus.Operational,
@@ -368,6 +371,13 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             if (unknownScope) Uncertain(reading, id, title, "xAI 진행 사건의 제품 범위를 확인할 수 없음");
             foreach (string service in services) Add(reading, status, service, id, title);
         }
+    }
+
+    private static void MalformedIncident(Reading reading, string id, string title, string state)
+    {
+        reading.Issues.Add("xAI incidents 응답 형식 이상");
+        if (id.Length is > 0 and <= 128 && state is "investigating" or "monitoring")
+            reading.Uncertain[id] = title;
     }
 
     private static bool StringField(JsonElement value, string name) => value.ValueKind == JsonValueKind.Object &&
