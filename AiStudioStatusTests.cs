@@ -175,7 +175,83 @@ internal static class AiStudioStatusTests
         await monitor.RefreshOnceAsync();
         Check(Google() is { Status: OfficialStatus.Unknown, GoogleSources.WorkspaceStatus: OfficialStatus.Operational },
             "an outdated Studio issue is CHECK instead of normal");
+        await CheckStudioRestartAsync(http, active, schedule, Check);
         return count;
+    }
+
+    private static async Task CheckStudioRestartAsync(HttpClient http, AiStudioPageText active, ScheduleSnapshot schedule,
+        Action<bool, string> check)
+    {
+        string directory = Directory.CreateTempSubdirectory("AiBurgerClock-studio-").FullName;
+        try
+        {
+            string path = Path.Combine(directory, "synthetic.db");
+            var reader = new FakeStudio { Page = active };
+            StatusMonitor NewMonitor() => new(new ProviderStatusClient(http, () => Now), new UsageStore(path),
+                () => Now, aiStudioReader: reader);
+            var ticker = new StatusTicker();
+            ProviderStatus Google(StatusMonitor m) => m.Snapshot().Single(s => s.Provider == ProviderKind.Gemini);
+            IReadOnlyList<ProviderAlert> Alerts(StatusMonitor m) => ticker.Tick(schedule, [Google(m)], TickReason.Timer).ProviderAlerts;
+            using (var first = NewMonitor())
+            {
+                await first.RefreshOnceAsync();
+                await first.RefreshAiStudioAsync(reader, CancellationToken.None);
+                check(Google(first).Status == OfficialStatus.Degraded && Alerts(first).Count == 0, "Studio outage before restart");
+            }
+            reader.Throw = true;
+            // Simulate a transient failure when the next process tries to restore the Studio marker.
+            File.Move(path, path + ".saved");
+            Directory.CreateDirectory(path);
+            using (var unavailable = NewMonitor())
+            {
+                unavailable.Start();
+                await MonitorTests.WaitUntilAsync(() => unavailable.NextRefreshUtc.HasValue);
+                check(Google(unavailable).Status == OfficialStatus.Unknown, "unread Studio marker cannot imply recovery");
+                await unavailable.StopAsync();
+            }
+            Directory.Delete(path);
+            File.Move(path + ".saved", path);
+            using (var restarted = NewMonitor())
+            {
+                restarted.Start();
+                await MonitorTests.WaitUntilAsync(() => restarted.NextRefreshUtc.HasValue && reader.Calls >= 3);
+                check(Google(restarted).Status == OfficialStatus.Unknown && Alerts(restarted).Count == 0,
+                    "Studio failure after restart cannot signal recovery");
+                reader.Throw = false;
+                reader.Page = Healthy;
+                await restarted.RefreshAiStudioAsync(reader, CancellationToken.None);
+                check(Google(restarted).Status == OfficialStatus.Operational && Alerts(restarted) is [{ Recovered: true }],
+                    "confirmed Studio recovery after restart");
+                await restarted.StopAsync();
+            }
+            reader.Throw = true;
+            using var recovered = NewMonitor();
+            recovered.Start();
+            await MonitorTests.WaitUntilAsync(() => recovered.NextRefreshUtc.HasValue && reader.Calls >= 5);
+            check(Google(recovered).Status == OfficialStatus.Operational, "confirmed recovery clears persisted Studio issue");
+            await recovered.StopAsync();
+
+            using (var retry = NewMonitor())
+            {
+                File.Move(path, path + ".saved");
+                Directory.CreateDirectory(path);
+                reader.Throw = false;
+                reader.Page = active;
+                await retry.RefreshAiStudioAsync(reader, CancellationToken.None);
+                check(retry.StorageError.Length > 0, "failed Studio marker write is reported");
+                Directory.Delete(path);
+                File.Move(path + ".saved", path);
+                reader.Throw = true;
+                await retry.RefreshAiStudioAsync(reader, CancellationToken.None);
+                check(retry.StorageError.Length == 0, "failed Studio read retries the last confirmed marker write");
+            }
+            using var afterRetry = NewMonitor();
+            afterRetry.Start();
+            await MonitorTests.WaitUntilAsync(() => afterRetry.NextRefreshUtc.HasValue);
+            check(Google(afterRetry).Status == OfficialStatus.Unknown, "retried Studio issue survives restart");
+            await afterRetry.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     private sealed class FakeStudio : IAiStudioStatusReader

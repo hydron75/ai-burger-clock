@@ -20,7 +20,7 @@ internal sealed class StatusMonitor : IDisposable
         Enum.GetValues<ProviderKind>().ToDictionary(p => p, p => ProviderStatus.Unknown(p));
     private Task? runner, aiStudioRunner;
     private readonly IAiStudioStatusReader? aiStudioReader;
-    private bool aiStudioIssueUnresolved; // Set by a confirmed issue, cleared only by a read normal status.
+    private bool? aiStudioIssueUnresolved; // A live assessment takes precedence over a pending cache read.
     private AiStudioAssessment aiStudio = AiStudioStatusPage.Unavailable("아직 확인하지 않음");
     private DateTimeOffset? aiStudioCheckedAt;
     private bool disposed;
@@ -28,6 +28,8 @@ internal sealed class StatusMonitor : IDisposable
     private DateTimeOffset? nextRefresh;
     // Provider saves run concurrently; one provider's success must not hide another's failure.
     private string cacheLoadError = "";
+    private bool cacheLoaded;
+    private string aiStudioSaveError = "";
     private readonly Dictionary<ProviderKind, string> saveErrors = new();
 
     public event Action? Changed;
@@ -39,6 +41,7 @@ internal sealed class StatusMonitor : IDisposable
         {
             lock (sync)
                 return cacheLoadError.Length > 0 ? cacheLoadError
+                    : aiStudioSaveError.Length > 0 ? aiStudioSaveError
                     : saveErrors.OrderBy(e => e.Key).Select(e => e.Value).FirstOrDefault() ?? "";
         }
     }
@@ -65,8 +68,14 @@ internal sealed class StatusMonitor : IDisposable
             return states.Values.OrderBy(state => state.Provider).Select(state =>
             {
                 var fresh = WithFreshness(state, now);
-                return state.Provider == ProviderKind.Gemini && aiStudioReader is not null
-                    ? AiStudioStatusPage.Combine(fresh, studio, aiStudioCheckedAt, aiStudioIssueUnresolved) : fresh;
+                var combined = state.Provider == ProviderKind.Gemini && aiStudioReader is not null
+                    ? AiStudioStatusPage.Combine(fresh, studio, aiStudioCheckedAt, aiStudioIssueUnresolved == true) : fresh;
+                // Missing restart evidence must not hide a live outage or confirm recovery.
+                if (cacheLoadError.Length > 0 && combined.Status == OfficialStatus.Operational &&
+                    (state.Provider == ProviderKind.Xai ||
+                     state.Provider == ProviderKind.Gemini && aiStudioReader is not null && aiStudioIssueUnresolved is null))
+                    return combined with { Status = OfficialStatus.Unknown, Reason = "미해결 사건 추적 범위를 확인할 수 없음" };
+                return combined;
             }).ToArray();
         }
     }
@@ -125,11 +134,23 @@ internal sealed class StatusMonitor : IDisposable
         catch (OperationCanceledException) { result = AiStudioStatusPage.Unavailable("조회 시간 초과"); }
         catch (Exception) { result = AiStudioStatusPage.Unavailable(); }
         token.ThrowIfCancellationRequested();
+        bool? pendingWrite;
         lock (sync)
         {
             aiStudio = result;
+            var previous = aiStudioIssueUnresolved;
             if (result.Status != OfficialStatus.Unknown) aiStudioIssueUnresolved = AiStudioStatusPage.IsIssue(result.Status);
+            pendingWrite = previous != aiStudioIssueUnresolved || aiStudioSaveError.Length > 0 ? aiStudioIssueUnresolved : null;
             aiStudioCheckedAt = utcNow();
+        }
+        if (store is not null && pendingWrite is bool unresolved)
+        {
+            try
+            {
+                await store.SaveAiStudioIssueAsync(unresolved).ConfigureAwait(false);
+                lock (sync) aiStudioSaveError = "";
+            }
+            catch (Exception error) { lock (sync) aiStudioSaveError = StorageMessage(error); }
         }
         RaiseChanged();
     }
@@ -150,23 +171,6 @@ internal sealed class StatusMonitor : IDisposable
     {
         try
         {
-            if (store is not null)
-            {
-                try
-                {
-                    await store.InitializeAsync(lifetime.Token).ConfigureAwait(false);
-                    var cached = await store.ReadLatestStatusesAsync(lifetime.Token).ConfigureAwait(false);
-                    lock (sync)
-                        foreach (var state in cached)
-                        {
-                            client.RestoreXai(state);
-                            states[state.Provider] = WithFreshness(state, utcNow());
-                        }
-                    RaiseChanged();
-                }
-                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
-                catch (Exception error) { lock (sync) cacheLoadError = StorageMessage(error); }
-            }
             while (!lifetime.IsCancellationRequested)
             {
                 await RefreshOnceAsync(lifetime.Token).ConfigureAwait(false);
@@ -178,6 +182,30 @@ internal sealed class StatusMonitor : IDisposable
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
     }
 
+    private async Task RestoreCacheAsync(UsageStore storage, CancellationToken token)
+    {
+        try
+        {
+            var cached = await storage.ReadLatestStatusesAsync(token).ConfigureAwait(false);
+            bool studioIssue = aiStudioReader is not null && await storage.ReadAiStudioIssueAsync(token).ConfigureAwait(false);
+            lock (sync)
+            {
+                aiStudioIssueUnresolved ??= studioIssue;
+                foreach (var state in cached)
+                {
+                    // Other providers may already have fresh readings when retrying a failed startup read.
+                    if (cacheLoadError.Length > 0 && state.Provider != ProviderKind.Xai) continue;
+                    client.RestoreXai(state);
+                    states[state.Provider] = WithFreshness(state, utcNow());
+                }
+                cacheLoaded = true;
+                cacheLoadError = "";
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception error) { lock (sync) cacheLoadError = StorageMessage(error); }
+    }
+
     internal async Task RefreshOnceAsync(CancellationToken token = default)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
@@ -185,6 +213,8 @@ internal sealed class StatusMonitor : IDisposable
             return;
         try
         {
+            if (store is not null && !cacheLoaded)
+                await RestoreCacheAsync(store, linked.Token).ConfigureAwait(false);
             lock (sync) { refreshing = true; nextRefresh = null; }
             RaiseChanged();
             await Task.WhenAll(Enum.GetValues<ProviderKind>().Select(p => FetchOneAsync(p, linked.Token))).ConfigureAwait(false);
@@ -227,13 +257,14 @@ internal sealed class StatusMonitor : IDisposable
             result = Failure(previous, utcNow(), "공식 상태 응답 수신 실패: " + Short(error.Message));
         }
         lock (sync) states[provider] = result;
-        if (store is not null)
+        // Continue polling during a cache failure, but never overwrite unread tracking metadata.
+        if (store is not null && (provider != ProviderKind.Xai || cacheLoaded))
         {
             try
             {
                 var schedule = scheduleAt(result.CheckedAtUtc);
                 await store.SaveProviderAsync(result, schedule, RecommendationPolicy.Calculate(schedule.State, result.Status), token).ConfigureAwait(false);
-                lock (sync) { saveErrors.Remove(provider); cacheLoadError = ""; }
+                lock (sync) saveErrors.Remove(provider);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception error) { lock (sync) saveErrors[provider] = StorageMessage(error); }

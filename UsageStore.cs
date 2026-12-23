@@ -377,6 +377,25 @@ internal sealed partial class UsageStore(string? databasePath = null)
             return true;
         }, cancellationToken);
 
+    // The Gemini cache holds Workspace only. Keep the independent Studio recovery guard across restarts.
+    internal Task<bool> ReadAiStudioIssueAsync(CancellationToken cancellationToken) =>
+        ExecuteAsync(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM AppMetadata WHERE Key='AiStudioIssueUnresolved.v1';";
+            return command.ExecuteScalar() is not null;
+        }, cancellationToken);
+
+    internal Task SaveAiStudioIssueAsync(bool unresolved) =>
+        ExecuteAsync(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = unresolved
+                ? "INSERT OR IGNORE INTO AppMetadata(Key,Value) VALUES('AiStudioIssueUnresolved.v1','1');"
+                : "DELETE FROM AppMetadata WHERE Key='AiStudioIssueUnresolved.v1';";
+            return command.ExecuteNonQuery();
+        }, CancellationToken.None);
+
     public Task<IReadOnlyList<ProviderStatus>> ReadLatestStatusesAsync(CancellationToken cancellationToken = default) =>
         ExecuteAsync<IReadOnlyList<ProviderStatus>>(connection =>
         {

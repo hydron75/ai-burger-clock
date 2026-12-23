@@ -55,6 +55,8 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
     // Confirmed OpenAI incident wording (2026-09-22); do not infer scope from generic Pro/Plus words.
     private static readonly Regex OpenAiPlanUsers = new(@"\bPlus\s+and\s+Pro\s+users\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex OpenAiAds = new(@"\bads\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     // Confirmed support-desk wording (2026-12-18). Only a title that is entirely this wording is
     // out of scope; mixed titles such as "ChatGPT outage and support request delays" are not.
     private static readonly Regex OpenAiSupportDesk = new(@"^\s*issues?\s+(with\s+)?creating\s+(new\s+)?support\s+(requests?|cases?|tickets?)[\s.]*$",
@@ -246,7 +248,6 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
             var relevantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var problems = new List<Problem>();
             var uncertainDetails = new List<Problem>();
-            int relevantCount = 0;
             bool uncertain = false;
             foreach (var item in components.EnumerateArray())
             {
@@ -255,9 +256,17 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
                 if (id.Length == 0 || name.Length == 0)
                     return Unknown(provider, now, source, "공식 component 구조가 변경됨");
                 componentNames[id] = name;
-                if (!Relevant(provider, id, name)) continue;
-                relevantCount++;
-                relevantIds.Add(id);
+                if (Relevant(provider, id, name)) relevantIds.Add(id);
+            }
+            if (relevantIds.Count == 0)
+                return Unknown(provider, now, source, "관련 component를 찾을 수 없음");
+
+            // Summary and catalog can disagree on the name of the same OpenAI component.
+            foreach (var item in components.EnumerateArray())
+            {
+                var id = Text(item, "id");
+                var name = Text(item, "name");
+                if (provider == ProviderKind.OpenAI ? !relevantIds.Contains(id) : !Relevant(provider, id, name)) continue;
                 var status = ComponentStatus(Text(item, "status"));
                 if (status == OfficialStatus.Unknown)
                 {
@@ -266,8 +275,6 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
                 }
                 else if (status != OfficialStatus.Operational) problems.Add(new(status, name, "", ""));
             }
-            if (relevantCount == 0)
-                return Unknown(provider, now, source, "관련 component를 찾을 수 없음");
 
             foreach (var item in incidents.EnumerateArray())
             {
@@ -452,10 +459,11 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
     private static bool ExplicitlyUnrelated(ProviderKind provider, string name)
     {
         if (provider == ProviderKind.Claude)
-            return ContainsAny(name, "console", "government") && !ContainsAny(name, "claude code", "claude.ai", "claude api", "cowork");
+            return ContainsAny(name, "console", "government") && !IncidentTitleRelevant(provider, name);
         // A specific Agent/Codex capability mentioned alongside an excluded product remains relevant.
         if (ContainsAny(name, "codex", "deep research", "chatgpt work", "conversation", "file upload", "connector", "agent mode", "chatgpt search")) return false;
-        return ContainsAny(name, "sora", "voice", "image", "realtime", "embedding", "fine-tun", "fedramp", "ads ", "billing", "overbilling");
+        return ContainsAny(name, "sora", "voice", "image", "realtime", "embedding", "fine-tun", "fedramp", "billing", "overbilling") ||
+            OpenAiAds.IsMatch(name);
     }
 
     private static bool IncidentTitleRelevant(ProviderKind provider, string title) =>
