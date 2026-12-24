@@ -1,0 +1,49 @@
+name: PR 검사
+
+# 앱 실행 검사(--self-test, --smoke-test, Mac 빌드)는 여기서 하지 않는다. AGENTS.md의 "PR 확인 범위"를 따른다.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  repository:
+    name: 저장소 규칙
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 저장소 불변 조건
+        run: python3 -B tools/check_repo_invariants.py
+      - name: 도구 검사
+        if: ${{ !cancelled() }}
+        run: python3 -B tools/test_check_repo_invariants.py && python3 -B tools/test_guard_mac_repo_build.py
+
+  dotnet:
+    name: 공통 검사와 Windows 컴파일
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: 공통 검사
+        run: dotnet run --project Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release --property:TreatWarningsAsErrors=true
+      - name: Windows 컴파일
+        if: ${{ !cancelled() }}
+        run: dotnet build AiBurgerClock.csproj -c Release -warnaserror -p:EnableWindowsTargeting=true
