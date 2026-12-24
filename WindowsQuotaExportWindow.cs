@@ -4,7 +4,7 @@ internal sealed class WindowsQuotaExportWindow : Form
 {
     internal const string MenuLabel = "모바일 사이트 연동…";
     private readonly WindowsQuotaExportService service;
-    private readonly CheckBox credits = new() { Text = "API 크레딧 잔액·만료일도 보내기 (수동 조회 완료·끄기·로그아웃)", AutoSize = true };
+    private readonly CheckBox credits = new() { Text = "API 크레딧 잔액·만료일도 보내기 (수동·자동 조회 완료, 끄기, 로그아웃)", AutoSize = true };
     private readonly CheckBox enabled = new() { Text = "모바일 사이트로 한도 스냅샷 보내기", AutoSize = true };
     private readonly TextBox site = new() { Dock = DockStyle.Fill, MaxLength = 2048, AccessibleName = "사이트 주소" };
     private readonly Label credential = new() { AutoSize = true, Text = "토큰: 확인 중…" };
@@ -69,16 +69,23 @@ internal sealed class WindowsQuotaExportWindow : Form
             MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
             Size = new Size(Math.Min(desired.Width, area.Width), Math.Min(desired.Height, area.Height));
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
-            await service.Initialization;
-            if (IsDisposed) return;
-            enabled.Checked = service.Status.Enabled; site.Text = service.Status.SiteUrl; credits.Checked = service.Status.CreditsEnabled;
-            stored = await service.CredentialStoredAsync();
-            if (IsDisposed) return;
-            loading = false; dirty = false; UpdateCredential(); UpdateStatus(); UpdateButtons();
+            await LoadSettingsAsync();
         };
         service.Changed += OnServiceChanged;
         UpdateButtons(); UpdateStatus();
         ResumeLayout(false);
+    }
+
+    internal async Task LoadSettingsAsync()
+    {
+        await service.Initialization;
+        await service.LocalSave;
+        if (IsDisposed) return;
+        var state = service.Status;
+        enabled.Checked = state.Enabled; site.Text = state.SiteUrl; credits.Checked = state.CreditsEnabled;
+        stored = await service.CredentialStoredAsync();
+        if (IsDisposed) return;
+        loading = false; dirty = false; UpdateCredential(); UpdateStatus(); UpdateButtons();
     }
 
     private void Edited() { if (!loading) { dirty = true; feedback.Text = "변경한 내용은 저장 후 적용됩니다. 테스트 전송도 먼저 저장해 주세요."; UpdateButtons(); } }

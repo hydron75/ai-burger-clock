@@ -13,6 +13,8 @@ internal static class SelfTest
             int autoStart = AutoStartTests.Run();
             Console.WriteLine($"PASS autostart paths/Windows approval assessment: {autoStart:N0} assertions (no registry changes)");
             int shared = await SharedTestSuite.RunAllAsync();
+            int quotaHistory = await WindowsQuotaHistoryChecks.RunAsync();
+            Console.WriteLine($"PASS Windows quota history CSV: {quotaHistory:N0} assertions (temporary files only)");
             int tray = TrayPresentationTests.Run();
             Console.WriteLine($"PASS Windows provider adapter/native tray icon pixels: {tray:N0} assertions");
             int quotaClient = await AccountQuotaClientTests.RunAsync();
@@ -41,7 +43,7 @@ internal static class SelfTest
             Console.WriteLine($"PASS Windows Claude/OpenAI/Google AI API credits: {credits:N0} assertions (synthetic only)");
             int quotaP0 = await WindowsQuotaP0Checks.RunAsync().ConfigureAwait(false);
             Console.WriteLine($"PASS Windows quota sources P0 characterization: {quotaP0:N0} assertions (synthetic packets, no site calls)");
-            Console.WriteLine($"PASS ALL: {runningInstance + autoStart + shared + tray + quotaClient + warningLog + quotaNotifications + quotaToast + quotaLayout + detailWrapping + smokePrivacy + notifications + quotaExport + gemini + credits + quotaP0:N0} assertions");
+            Console.WriteLine($"PASS ALL: {runningInstance + autoStart + shared + quotaHistory + tray + quotaClient + warningLog + quotaNotifications + quotaToast + quotaLayout + detailWrapping + smokePrivacy + notifications + quotaExport + gemini + credits + quotaP0:N0} assertions");
             return 0;
         }
         catch (Exception error)

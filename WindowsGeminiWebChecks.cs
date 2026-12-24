@@ -168,10 +168,11 @@ internal static class WindowsGeminiWebChecks
             var settings = new WindowsGeminiWebSettingsStore(preferences);
             using var session = new FakeSession { ReadPage = () => ValidPage(now, TimeZoneInfo.Utc) };
             using var monitor = new AccountQuotaMonitor(new NoCli(), store, () => now, geminiWebReader: session, geminiWebTimeZone: TimeZoneInfo.Utc);
-            var access = new WindowsGeminiWebAccess(monitor, session, settings, settings.Load());
+            var access = new WindowsGeminiWebAccess(monitor, session, settings, settings.LoadForStartup());
             QuotaState Gemini() => monitor.Snapshot().Single(state => state.Provider == QuotaProvider.Gemini);
 
-            Check(settings.Load() == new WindowsGeminiWebSettings() && !File.Exists(preferences), "absent settings are off without a write");
+            Check(settings.Load() == new WindowsGeminiWebSettings() && !File.Exists(preferences) && access.MenuState.Login,
+                "absent settings are off without a write and allow login");
             await access.LoginAsync(default);
             await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
             Check(Gemini().Mode == QuotaSourceMode.Off && session.Reads == 0 && !File.Exists(preferences),
@@ -241,6 +242,29 @@ internal static class WindowsGeminiWebChecks
                 "logout only removes the web cache");
             Check(retry.MenuState == new WindowsGeminiWebMenuState(true, false, true) && session.SignIns == 2,
                 "logout leaves explicit login and logout available while off");
+
+            session.HasProfile = true;
+            session.BeforeDelete = null;
+            File.WriteAllText(preferences, "{");
+            var blocked = new WindowsGeminiWebAccess(monitor, session, settings, settings.LoadForStartup());
+            Check(blocked.MenuState == new WindowsGeminiWebMenuState(false, false, true) && !blocked.LogoutPending,
+                "unreadable settings allow only explicit logout, never automatic cleanup");
+            await blocked.RetryLogoutAsync(default);
+            await blocked.LoginAsync(default);
+            Check(session.SignIns == 2 && session.ProfileDeletes == 2 && session.HasProfile &&
+                Gemini().Mode == QuotaSourceMode.Off && File.ReadAllText(preferences) == "{",
+                "unreadable settings prevent direct login without changing the profile or settings");
+            using (File.Open(preferences, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { await blocked.LogoutAsync(default); throw new InvalidOperationException("Expected locked settings."); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                Check(!blocked.MenuState.Login && session.ProfileDeletes == 2, "failed pending write keeps login blocked");
+            }
+            await blocked.LogoutAsync(default);
+            Check(blocked.MenuState.Login && session.ProfileDeletes == 3 && !session.HasProfile && !settings.Load().LogoutPending,
+                "explicit logout completes cleanup before unblocking login");
+            await blocked.LoginAsync(default);
+            Check(session.SignIns == 3 && settings.Load().Enabled, "login succeeds after explicit cleanup");
         }
         finally
         {

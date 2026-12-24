@@ -12,17 +12,12 @@ internal sealed partial class TrayApplicationContext
         string dataDirectory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
         var settingsStore = new WindowsGeminiWebSettingsStore(Path.Combine(dataDirectory, WindowsGeminiWebSettingsStore.FileName));
         geminiWebWarnings = new WindowsWarningLog(Path.Combine(dataDirectory, "logs"));
-        WindowsGeminiWebSettings settings;
-        try { settings = settingsStore.Load(); }
-        catch
-        {
-            settings = new();
-            ReportGeminiIssue("Gemini 웹 조회 설정을 읽지 못했습니다. 조회를 꺼 둡니다.");
-        }
+        var settings = settingsStore.LoadForStartup();
+        if (settings is null) ReportGeminiIssue(WindowsGeminiWebAccess.SettingsUnreadableText);
 
         geminiWebSession = session ?? new WindowsGeminiWebSession(statusWindow, dataDirectory, ReportGeminiIssue);
         statusWindow.UseGeminiWebQuota();
-        var sources = AccountQuotaMonitor.CreateSources(client, store, geminiWebSession, settings.Enabled);
+        var sources = AccountQuotaMonitor.CreateSources(client, store, geminiWebSession, settings?.Enabled == true);
         var quotas = new AccountQuotaMonitor(sources, store, utcNow,
             historyRecorder: new QuotaHistoryRecorder(store, geminiWebWarnings.Write));
         var access = new WindowsGeminiWebAccess(quotas, geminiWebSession, settingsStore, settings);
@@ -41,7 +36,8 @@ internal sealed partial class TrayApplicationContext
             login.Enabled = state.Login;
             off.Enabled = state.Off;
             logout.Enabled = state.Logout;
-            root.ToolTipText = access.LogoutPending ? WindowsGeminiWebAccess.LogoutPendingText : "";
+            root.ToolTipText = access.SettingsUnreadable ? WindowsGeminiWebAccess.SettingsUnreadableText :
+                access.LogoutPending ? WindowsGeminiWebAccess.LogoutPendingText : "";
         }
 
         menu.Opening += (_, _) => UpdateMenu();

@@ -24,6 +24,12 @@ internal sealed class WindowsGeminiWebSettingsStore(string path)
         catch (DirectoryNotFoundException) { return new(); }
     }
 
+    internal WindowsGeminiWebSettings? LoadForStartup()
+    {
+        try { return Load(); }
+        catch { return null; }
+    }
+
     internal void Save(WindowsGeminiWebSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -51,17 +57,20 @@ internal readonly record struct WindowsGeminiWebMenuState(bool Login, bool Off, 
 
 internal sealed class WindowsGeminiWebAccess(
     AccountQuotaMonitor monitor, IWindowsGeminiWebSession session,
-    WindowsGeminiWebSettingsStore settingsStore, WindowsGeminiWebSettings initial)
+    WindowsGeminiWebSettingsStore settingsStore, WindowsGeminiWebSettings? initial)
 {
     private const QuotaProvider Provider = QuotaProvider.Gemini;
-    private WindowsGeminiWebSettings settings = initial;
+    private WindowsGeminiWebSettings settings = initial ?? new();
+    // Unreadable settings require explicit cleanup. Only a persisted logout can trigger startup deletion.
+    internal bool SettingsUnreadable { get; private set; } = initial is null;
     private bool busy;
     private bool logoutModeSet;
 
     internal const string LogoutPendingText = "Gemini 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
+    internal const string SettingsUnreadableText = "Gemini 웹 조회 설정을 읽지 못해 조회를 껐습니다. 로그아웃으로 정리한 뒤 다시 로그인해 주세요.";
     internal bool LogoutPending => settings.LogoutPending;
     internal WindowsGeminiWebMenuState MenuState =>
-        MenuFor(monitor.Snapshot().Single(state => state.Provider == Provider), busy, LogoutPending);
+        MenuFor(monitor.Snapshot().Single(state => state.Provider == Provider), busy, LogoutPending || SettingsUnreadable);
 
     internal static WindowsGeminiWebMenuState MenuFor(QuotaState state, bool busy, bool logoutPending)
     {
@@ -106,6 +115,7 @@ internal sealed class WindowsGeminiWebAccess(
     {
         settingsStore.Save(next);
         settings = next;
+        SettingsUnreadable = false;
     }
 
     internal async Task LogoutAsync(CancellationToken cancellationToken)
