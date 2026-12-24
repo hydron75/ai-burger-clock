@@ -538,11 +538,12 @@ internal static class MacOpenAiRemoteSmoke
         finally { Directory.Delete(directory, recursive: true); }
 
         await VerifyOriginTokenPairingAsync();
+        await VerifyUnknownPreviousOriginAsync();
         await VerifyRefreshBeforeRestoreAsync();
         await VerifyAutoResumeAfterLoginRequiredAsync();
         await VerifyLoginRequiredDeleteFailureAsync();
 
-        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
+        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, stored token never sent to another or unknown site, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
     }
 
     // Verifies that replacing origin/token never pairs a new token with the old origin when settings persistence fails.
@@ -601,6 +602,38 @@ internal static class MacOpenAiRemoteSmoke
                   controller.Settings == new MacOpenAiRemoteSettings(true, SyntheticSiteOrigin, false) &&
                   secrets.Values[account] == SyntheticToken,
                 "initial setup did not succeed.");
+            notes.Clear();
+
+            // Only the address is changed, without a token: refused before anything is written, and nothing is sent.
+            (int writes, int deletes) = (secrets.Writes, secrets.Deletes);
+            string savedText = File.ReadAllText(settingsPath);
+            await store.WriteApiCreditCacheAsync(OldOpenAiCache(clock));
+            prompt.Answer = () => new(SyntheticOtherOrigin, null);
+            controller.Configure();
+            await controller.Action;
+            Check(prompt.LastHasStoredToken && http.Requests == 0 &&
+                  (secrets.Writes, secrets.Deletes) == (writes, deletes) && secrets.Values[account] == SyntheticToken &&
+                  File.ReadAllText(settingsPath) == savedText && controller.State.Mode == ApiCreditSourceMode.Active &&
+                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "changing only the site address kept the stored token, sent a request or changed something.");
+            notes.Clear();
+            Check(MacOpenAiRemoteCredits.CanKeepToken(SyntheticSiteOrigin, true, SyntheticSiteOrigin) &&
+                  !MacOpenAiRemoteCredits.CanKeepToken(SyntheticSiteOrigin, true, SyntheticOtherOrigin) &&
+                  !MacOpenAiRemoteCredits.CanKeepToken(null, true, SyntheticSiteOrigin) &&
+                  !MacOpenAiRemoteCredits.CanKeepToken(SyntheticSiteOrigin, false, SyntheticSiteOrigin),
+                "the setup window's rule for keeping the stored token is wrong.");
+
+            // A Keychain read error is a failed setup, not "no token": the stored item stays even when the save would fail.
+            secrets.ReadFails = failFinalSave = true;
+            prompt.Answer = () => new(SyntheticOtherOrigin, SyntheticToken2);
+            controller.Configure();
+            await controller.Action;
+            secrets.ReadFails = failFinalSave = false;
+            Check((secrets.Writes, secrets.Deletes) == (writes, deletes) && secrets.Values[account] == SyntheticToken &&
+                  File.ReadAllText(settingsPath) == savedText && http.Requests == 0 &&
+                  notes is [(MacOpenAiRemoteCredits.FailedText, true, true)],
+                "a Keychain read error during setup changed the stored token or settings.");
             notes.Clear();
 
             // Pre-save (Enabled: false) fails when changing origin+token: Keychain is NOT touched, old pair stays intact.
@@ -693,6 +726,63 @@ internal static class MacOpenAiRemoteSmoke
             await restarted.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static ApiCreditCache OldOpenAiCache(DateTimeOffset checkedAtUtc) =>
+        new(UsageStore.ApiCreditCacheVersion, checkedAtUtc,
+            new(ApiCreditProvider.OpenAI, null, "USD", 9.75m,
+                [new(ApiCreditBucketKind.Purchased, "USD", 9.75m, 10m, null)], null));
+
+    // Verifies that without a known previous site (settings unreadable or gone) a token left in the Keychain is not
+    // offered or used, and that the saved reading of that unknown site is deleted when a new one is set up.
+    private static async Task VerifyUnknownPreviousOriginAsync()
+    {
+        foreach (bool unreadable in new[] { true, false })
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "openai-remote-unknown-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string account = MacOpenAiRemoteCredits.KeychainAccount(directory);
+                string settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+                if (unreadable) File.WriteAllText(settingsPath, "synthetic garbage");
+                DateTimeOffset clock = new(2035, 5, 2, 3, 0, 0, TimeSpan.Zero);
+                var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+                await store.InitializeAsync();
+                await store.WriteApiCreditCacheAsync(OldOpenAiCache(clock));
+                var secrets = new FakeSecretStore();
+                secrets.Values[account] = SyntheticToken;
+                var prompt = new FakeSetupPrompt { Answer = () => new(SyntheticOtherOrigin, null) };
+                var notes = new List<string>();
+                var http = new HttpRecorder();
+                var controller = new MacOpenAiRemoteCredits(
+                    store, secrets, prompt, (text, _, _) => notes.Add(text), () => { },
+                    new FakeHttpHandler(http, (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))),
+                    () => clock);
+                controller.Start();
+                notes.Clear();
+                controller.Configure();
+                await controller.Action;
+                controller.Refresh();
+                Check(!prompt.LastHasStoredToken && http.Requests == 0 && secrets.Writes == 0 && secrets.Deletes == 0 &&
+                      !controller.Settings.Enabled && File.Exists(settingsPath) == unreadable &&
+                      await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
+                      notes[0] == MacOpenAiRemoteCredits.FailedText,
+                    "a stored token of an unknown site was kept for a new address.");
+
+                prompt.Answer = () => new(SyntheticOtherOrigin, SyntheticToken2);
+                controller.Configure();
+                await controller.Action;
+                await controller.RestoreTask;
+                Check(controller.Settings == new MacOpenAiRemoteSettings(true, SyntheticOtherOrigin, false) &&
+                      secrets.Values[account] == SyntheticToken2 && http.Requests == 0 &&
+                      await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is null &&
+                      MacApiCredits.Section([controller], clock)!.Rows.Single().ValueText == ApiCreditPanelModel.WaitingValue,
+                    "the reading of an unknown previous site was shown for the new one.");
+                await controller.StopAsync();
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        }
     }
 
     // Verifies that a cached balance the site said to drop (sign-in required) never comes back after a restart, even when

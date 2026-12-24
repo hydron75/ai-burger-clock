@@ -46,7 +46,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
     internal static string SettingsFile(MacApiCreditSite site) => site.Key + "-api-credit-settings.json";
     internal static string PendingText(MacApiCreditSite site) => site.Name + " 로그아웃 정리를 완료하지 못했습니다. 다음 시작 때 다시 시도합니다.";
     internal static string FailedText(MacApiCreditSite site) => site.Name + " 크레딧 로그인 또는 설정 처리에 실패했습니다.";
-    internal static string SettingsUnreadableText(MacApiCreditSite site) => site.Name + " 크레딧 설정을 읽지 못해 조회를 껐습니다.";
+    internal static string SettingsUnreadableText(MacApiCreditSite site) => site.Name + " 크레딧 설정을 읽지 못해 조회를 껐습니다. 로그아웃한 뒤 다시 로그인해 주세요.";
 
     internal MacApiCredits(MacApiCreditSite site, UsageStore store, IMacApiCreditWeb web, Action<string, bool, bool> notify,
         Action changed)
@@ -80,7 +80,8 @@ internal sealed class MacApiCredits : IMacApiCreditSource
     }
 
     public NSMenuItem MenuItem { get; }
-    internal bool SettingsUnreadable { get; }
+    // Blocks sign-in until a logout completes: the unreadable file may have held an unfinished one.
+    internal bool SettingsUnreadable { get; private set; }
     internal ApiCreditProviderSettings Settings => settings;
     // The running menu action (sign-in, off or logout); completed when idle.
     internal Task Action => action;
@@ -113,7 +114,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
         ApiCreditState state = State;
         bool active = state.Mode == ApiCreditSourceMode.Active;
         refresh.Enabled = off.Enabled = ready && active;
-        login.Enabled = web.LoginOpen || (ready && !settings.LogoutPending &&
+        login.Enabled = web.LoginOpen || (ready && !settings.LogoutPending && !SettingsUnreadable &&
             (!active || state.Failure?.Kind == ApiCreditFailureKind.LoginRequired));
         logout.Enabled = ready;
     }
@@ -162,7 +163,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
 
     private async Task LoginCoreAsync()
     {
-        if (settings.LogoutPending) return;
+        if (settings.LogoutPending || SettingsUnreadable) return;
         MacApiCreditLogin? signedIn = await web.LoginAsync(lifetime.Token);
         if (signedIn is null) return; // closed by the user: nothing changes
         lifetime.Token.ThrowIfCancellationRequested();
@@ -173,8 +174,9 @@ internal sealed class MacApiCredits : IMacApiCreditSource
             return;
         }
         // A saved reading of another billing account must not come back as this one's, even when the first read is not
-        // run (same order as Windows: off, wait for a running read, delete, on).
-        if (site.PicksAccount && signedIn.AccountId != accountId)
+        // run (same order as Windows: off, wait for a running read, delete, on). Claude reports no account, so a sign-in
+        // from off always counts as another one.
+        if (site.PicksAccount ? signedIn.AccountId != accountId : State.Mode != ApiCreditSourceMode.Active)
         {
             Persist(new(), accountId);
             monitor.SetProviderOff(site.Provider);
@@ -197,6 +199,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
         }
         finally { await web.DeleteStoreAsync(); }
         Persist(new());
+        SettingsUnreadable = false;
     }
 
     // Off keeps the billing account; logout drops it.
