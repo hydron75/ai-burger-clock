@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.23.5 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)는 캐시 읽기를 재시도할 때 현재 xAI 상태를 유지하고 사건 추적을 복원합니다. [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs)는 조회 중에도 이전 값 표시를 유지하고, 로그인 만료로 한도를 지울 때 저장된 캐시도 삭제합니다. [WindowsQuotaExportService.cs](WindowsQuotaExportService.cs)는 종료 시 HTTP 전송을 취소하고 로컬 설정 저장을 기다립니다. [2.23.5 배포 기록](MAINTENANCE_2_23_5.md)
+
 **Windows 2.23.4 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)와 [UsageStore.cs](UsageStore.cs)가 미해결 사건을 복원합니다. [TrayApplicationContext.cs](TrayApplicationContext.cs)는 공휴일 정책을 불러올 때 전환 알림을 보류하고, 시작 중 선택한 사용 기록을 저장한 뒤 종료합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인이 필요한 제공사의 이전 잔액을 복원하지 않습니다. [2.23.4 배포 기록](MAINTENANCE_2_23_4.md)
 
 **Windows 2.23.3 기준**으로 [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs)의 WindowsApiCredits가 Claude·OpenAI·Google AI 메뉴를 연결합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)가 매시 11분 자동 조회와 제공사별 60초 대기·하루 30회 제한을 적용합니다. Google 결제 계정 변경 뒤 첫 조회에는 직전 계정의 대기 시간을 적용하지 않습니다. 모바일 송신을 별도로 허용하면 [WindowsCreditExportBridge.cs](WindowsCreditExportBridge.cs)가 자동·수동 조회 완료·끄기·로그아웃을 전달합니다. [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs)가 종류·이름(원격은 그룹 번호)·통화와 KST 만료일로 지급분을 묶습니다. 표시와 송신에서 함께 쓰는 `ClassifyGoogleBucket`은 이름이 없으면 원격 v3의 `GoogleCategory`를 사용합니다. [UsageStore.ApiCredits.cs](UsageStore.ApiCredits.cs)가 이 분류를 캐시에 보존합니다. Google AI 월 지급분은 만료일과 무관하게 합치고, 행 합계에서는 Vertex 체험만 제외합니다. [AccountQuotaView.cs](AccountQuotaView.cs)가 사용률과 경과선을 그립니다. [ApiCreditExport.cs](ApiCreditExport.cs)는 Google 크레딧의 분류를 담은 v3를 송신하고 v1·v2·v3를 읽습니다. 사이트는 Mac 원격 조회에 항상 v2로 응답합니다. [배포 기록](MAINTENANCE_2_23_3.md)
@@ -412,7 +414,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.4 소스 커밋의 추적 C#은 루트·Properties 183개, Mac 42개, 공통 검사 입구 1개로 총 226개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.5 소스 커밋의 추적 C#은 루트·Properties 184개, Mac 42개, 공통 검사 입구 1개로 총 227개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -457,6 +459,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [QuotaHistory.cs](QuotaHistory.cs) | 주기 판정, 기록 대상과 보관 기간, CSV 형식 |
 | [UsageStore.QuotaHistory.cs](UsageStore.QuotaHistory.cs) | 한도 주기 표 생성·저장·조회 및 지난 기록 정리 |
 | [QuotaHistoryTests.cs](QuotaHistoryTests.cs) | 주기 판정·SQLite 보관·CSV 합성 검사 |
+| [WindowsQuotaHistoryChecks.cs](WindowsQuotaHistoryChecks.cs) | 한도 기록 CSV 쓰기·교체 실패 시 원본 보존과 임시 파일 정리, 성공 시 UTF-8 BOM 검사 |
 
 | P5 Antigravity CLI에서 찾을 파일 | 맡은 일 |
 |---|---|
