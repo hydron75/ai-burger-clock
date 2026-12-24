@@ -25,6 +25,8 @@ auth.json
 /.claude/*
 !/.claude/settings.json
 !/.claude/hooks/
+!/.claude/skills/
+__pycache__/
 /.codex/
 
 # macOS Finder metadata.
