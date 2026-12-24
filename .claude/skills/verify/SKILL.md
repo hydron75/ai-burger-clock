@@ -9,15 +9,16 @@ description: 커밋 전이나 PR을 올리기 전에 변경 범위에 맞는 검
 
 ## 1. 범위 고르기
 
-`git status --short`와 `git diff HEAD --stat`으로 바뀐 파일을 확인합니다. 여러 줄에 해당하면 모두 실행합니다.
+`git status --short`와 `git diff HEAD --stat`으로 바뀐 파일을 확인합니다. 여러 줄에 해당하면 각 줄의 검사를 합쳐 한 번씩 실행합니다.
 
 | 바뀐 파일 | 실행할 검사 |
 |---|---|
 | 모든 변경(문서 포함) | A |
-| `tools/*.py`, `.claude/hooks/` | A, B |
-| 루트의 `.cs`, `*.csproj`, `Shared/`, `Shared.Tests/`, `testdata/`, `global.json` | A, C, D |
-| `Mac/`의 코드·프로젝트·`build.sh`, 또는 공통 원본(`Shared/SharedSources.props` 목록) | 위 검사와 E |
-| `*.ps1`, Windows 전용 동작 | 위 검사와 F |
+| `tools/*.py`, `.claude/hooks/`, `.claude/settings.json` | A, B |
+| 루트의 `.cs`·`.csproj`·`.sln`·`app.manifest`, `Properties/`, `Shared.Tests/`, `testdata/` | A, C, D |
+| 공통 원본(`Shared/SharedSources.props`와 그 목록의 파일), `global.json` | A, C, D, E |
+| `Mac/`의 코드·프로젝트·`Info.plist`·이미지·`build.sh`·`tools/` | A, E |
+| Windows 전용 동작, `*.ps1` | 위에서 고른 검사와 F |
 
 통과한 뒤 파일이 바뀌지 않았으면 같은 검사를 다시 실행하지 않습니다.
 
@@ -25,7 +26,7 @@ description: 커밋 전이나 PR을 올리기 전에 변경 범위에 맞는 검
 
 저장소 루트에서 실행합니다.
 
-**A. 저장소 불변 조건** (1초 이내)
+**A. 저장소 불변 조건** (1초 이내). 추적 중인 파일만 검사하므로 새 파일은 `git add`한 뒤 실행합니다.
 
 ```sh
 python3 -B tools/check_repo_invariants.py
@@ -37,7 +38,7 @@ python3 -B tools/check_repo_invariants.py
 python3 -B tools/test_check_repo_invariants.py && python3 -B tools/test_guard_mac_repo_build.py
 ```
 
-**C. 공통 검사** (클라우드 실측 12~25초). 마지막 줄이 `PASS ALL SHARED: … assertions`여야 합니다.
+**C. 공통 검사** (실측 클라우드 12~25초, Mac 14초). 마지막 줄이 `PASS ALL SHARED: … assertions`여야 합니다.
 
 ```sh
 dotnet run --project Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release --property:TreatWarningsAsErrors=true
@@ -49,13 +50,13 @@ dotnet run --project Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release -
 dotnet build AiBurgerClock.csproj -c Release -warnaserror -p:EnableWindowsTargeting=true
 ```
 
-**E. Mac 빌드** (macOS만). 커밋마다 하지 않고, 푸시하기 전 마지막 상태에서 한 번 실행합니다. 저장소 경로에서 빌드하면 실행 중인 앱의 번들이 덮어써지므로 임시 사본을 씁니다. `Mac/build.sh`가 C도 함께 실행하므로 C를 따로 돌리지 않아도 됩니다.
+**E. Mac 빌드** (macOS만, 실측 48초). 커밋마다 하지 않고, 푸시하기 전 마지막 상태에서 한 번 실행합니다. 저장소 경로에서 빌드하면 실행 중인 앱의 번들이 덮어써지므로 임시 사본을 씁니다. `Mac/build.sh`가 C도 함께 실행하므로 C를 따로 돌리지 않아도 됩니다. `Mac/build.sh`를 바꿨으면 `bash Mac/tools/check-build-script.sh`도 실행합니다.
 
 ```sh
-copy="$(mktemp -d)" && rsync -a --exclude bin --exclude obj --exclude dist --exclude artifacts ./ "$copy/" && (cd "$copy" && bash Mac/build.sh); echo "사본: $copy"
+copy="$(mktemp -d)" && echo "사본: $copy" && rsync -a --exclude bin --exclude obj --exclude dist --exclude artifacts ./ "$copy/" && (cd "$copy" && bash Mac/build.sh)
 ```
 
-결과를 확인한 뒤 직접 만든 사본만 지웁니다.
+종료 코드 0을 확인합니다. 결과를 확인한 뒤 직접 만든 사본만 지웁니다.
 
 **F. Windows 실행 검사**. 여기서 실행하지 않습니다. `build.ps1`, `--self-test`, `--smoke-test`는 Windows 담당이 PR HEAD로 실행하므로 PR 본문에 확인 항목으로 적습니다.
 

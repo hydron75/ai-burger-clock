@@ -21,11 +21,11 @@
 
 | 경계 | 위협 | 대책 | 근거 |
 |---|---|---|---|
-| 공식 상태 응답 | 변조되거나 너무 큰 응답, 본문 속 링크 | 응답 4 MiB 제한, RSS의 DTD와 외부 참조 금지, 판정할 수 없으면 UNKNOWN, 브라우저는 코드에 고정한 주소만 열기 | [ProviderStatusClient.cs](../ProviderStatusClient.cs), [XaiStatusFeed.cs](../XaiStatusFeed.cs), [ProviderStatusPages.cs](../ProviderStatusPages.cs) |
+| 공식 상태 응답 | 변조되거나 너무 큰 응답, 본문 속 링크 | HTTP 응답 4 MiB 제한, RSS의 DTD와 외부 참조 금지, 판정할 수 없으면 UNKNOWN, 브라우저는 코드에 고정한 주소만 열기. AI Studio는 로그인 없는 숨은 WebView로 고정 주소만 읽고 글자 수를 제한 | [ProviderStatusClient.cs](../ProviderStatusClient.cs), [XaiStatusFeed.cs](../XaiStatusFeed.cs), [ProviderStatusPages.cs](../ProviderStatusPages.cs), [AiStudioStatusPage.cs](../AiStudioStatusPage.cs) |
 | 공식 CLI 실행 | 명령 주입, 의도하지 않은 모델 호출, 끝나지 않는 실행 | 셸 없이 절대 경로와 고정 인자로 실행, 출력 크기와 시간 제한, 앱이 띄운 프로세스만 종료. Claude는 훅·MCP·도구를 끄고 턴 0 | [AccountQuotaClient.cs](../AccountQuotaClient.cs) |
-| 로그인 WebView | 권한 요청, 다운로드, 외부 앱 실행, 다른 페이지 읽기 | Windows는 권한·다운로드·외부 앱 실행을 거부하고, Mac은 새 창과 카메라·마이크를 거부하며 HTTPS 이동만 허용. 결제 화면은 허용한 HTTPS 주소와 경로에서만 읽음. 쿠키와 토큰을 꺼내지 않음 | [WindowsWebProfile.cs](../WindowsWebProfile.cs), [MacGeminiWebKit.cs](../Mac/MacGeminiWebKit.cs), [ApiCreditPages.cs](../ApiCreditPages.cs) |
-| 모바일 사이트 송수신 | 토큰 유출, 다른 서버로 전달, 과다 정보 전송 | 기본 꺼짐, HTTPS만 허용, 리다이렉트와 쿠키 금지, OS 인증서 검증 유지, 정해진 필드만 전송. 이름·계정 ID·오류 원문은 제외 | [WINDOWS_QUOTA_EXPORT](../WINDOWS_QUOTA_EXPORT.md), [API_CREDITS_EXPORT](../API_CREDITS_EXPORT.md) |
-| 로컬 기록 | 로그에 민감 정보가 남음 | 토큰, 전송 본문, CLI 원문을 저장하지 않음. 진단 파일은 크기를 제한하고 실패는 분류 코드로만 기록 | [QuotaFailure.cs](../QuotaFailure.cs), [DiagnosticLogFile.cs](../DiagnosticLogFile.cs) |
+| 로그인 WebView | 권한 요청, 다운로드, 외부 앱 실행, 다른 페이지 읽기 | Windows는 권한·다운로드·외부 앱 실행을 거부하고, Mac은 새 창과 카메라·마이크를 거부하며 주 프레임은 HTTPS 이동만 허용. 결제 화면은 허용한 HTTPS 주소와 경로에서만 읽음. 쿠키와 토큰을 꺼내지 않음 | [WindowsWebProfile.cs](../WindowsWebProfile.cs), [MacGeminiWebKit.cs](../Mac/MacGeminiWebKit.cs), [ApiCreditPages.cs](../ApiCreditPages.cs) |
+| 모바일 사이트 송수신 | 토큰 유출, 다른 서버로 전달, 과다 정보 전송 | 기본 꺼짐, HTTPS만 허용, 리다이렉트와 쿠키 금지, OS 인증서 검증 유지, 정해진 필드만 전송. 계정과 크레딧 이름, 계정 ID, 오류 원문은 제외. 한도 행 이름은 전송 | [WINDOWS_QUOTA_EXPORT](../WINDOWS_QUOTA_EXPORT.md), [API_CREDITS_EXPORT](../API_CREDITS_EXPORT.md) |
+| 로컬 기록 | 로그에 민감 정보가 남음 | 토큰, 전송 본문, CLI 원문을 저장하지 않음. 진단 파일은 크기를 제한하고 한도 조회 실패는 분류 코드로 기록. 공식 상태 조회 실패는 짧은 예외 문구가 DB에 남음 | [QuotaFailure.cs](../QuotaFailure.cs), [DiagnosticLogFile.cs](../DiagnosticLogFile.cs) |
 | 배포와 개발 도구 | 잘못된 실행 파일로 교체, 데이터 손상, 실행 중인 앱 덮어쓰기 | 후보 해시 대조, 교체 전 백업, 정해진 예약 작업만 사용, 저장소 경로의 Mac 빌드 차단 훅 | [WINDOWS_DEPLOYMENT](../WINDOWS_DEPLOYMENT.md), [AGENTS](../AGENTS.md#windows-배포) |
 | 공개 저장소 | 계정 정보나 비밀값이 커밋됨 | 합성 데이터만 사용, DB·로그·인증 파일을 `.gitignore`로 제외, 게시 전 확인 | [AGENTS](../AGENTS.md#공개-저장소-계정-정보-보호) |
 
