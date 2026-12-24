@@ -455,9 +455,9 @@ internal static class MacApiCreditSmoke
             int logins = 0;
             web.Login = () => { logins++; return SignedIn(site); };
             broken.Start();
-            broken.UpdateMenu();
             broken.Login();
             await broken.Action;
+            broken.UpdateMenu();
             Check(broken.Items == (false, false, false, true) && logins == 0 &&
                   File.ReadAllText(settingsPath) == "synthetic garbage" &&
                   notes is [(var unreadable, true, false)] && unreadable == MacApiCredits.SettingsUnreadableText(site),
@@ -465,9 +465,9 @@ internal static class MacApiCreditSmoke
             web.DeleteFails = true;
             broken.Logout();
             await broken.Action;
-            broken.UpdateMenu();
             broken.Login();
             await broken.Action;
+            broken.UpdateMenu();
             Check(!broken.Items.Login && logins == 0, "a failed logout lifted the sign-in block.");
             web.DeleteFails = false;
             broken.Logout();
