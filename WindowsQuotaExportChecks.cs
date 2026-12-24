@@ -223,6 +223,82 @@ internal static class WindowsQuotaExportChecks
         }
     }
 
+    private static async Task CheckPendingRefreshAsync(Action<bool, string> check)
+    {
+        using var f = new Fixture();
+        await f.Service.Initialization;
+        var client = new Client(f.Time);
+        using var monitor = new AccountQuotaMonitor(client, utcNow: f.Time.GetUtcNow);
+        await monitor.RefreshSourceIfDueAsync(QuotaProvider.Antigravity);
+        using var bridge = new WindowsQuotaExportBridge(monitor, f.Service.Completed);
+        f.Time.Advance(TimeSpan.FromMinutes(36));
+        var release = client.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = monitor.RefreshSourceIfDueAsync(QuotaProvider.Antigravity);
+        client.Gate = null; // Only the already-started read waits.
+        try
+        {
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Codex);
+            await f.Service.WaitForIdleAsync();
+            check(f.Http.Count == 1 && !pending.IsCompleted, "another provider completes while Antigravity is pending");
+            f.Time.Advance(WindowsQuotaExportService.HeartbeatInterval);
+            f.States = monitor.Snapshot();
+            f.Service.Tick();
+            await f.Service.WaitForIdleAsync();
+            check(f.Http.Count == 2 && !pending.IsCompleted, "heartbeat also sends during the pending read");
+            foreach (var request in f.Http.Requests)
+            {
+                var body = JsonSerializer.Deserialize(request.Body, WindowsQuotaExportJson.Default.WindowsQuotaExportEnvelope)!;
+                var provider = body.Providers.Single(p => p.Provider == "Antigravity");
+                check(provider is { Reading: "previous", Rows.Length: 2 } && provider.Rows.All(row => row.IsPrevious),
+                    "completion and heartbeat preserve both overdue rows without a reset passing");
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pending;
+            await f.Service.WaitForIdleAsync();
+        }
+    }
+
+    private static async Task CheckLoginExpiryRestartAsync(Action<bool, string> check)
+    {
+        using var f = new Fixture();
+        await f.Service.Initialization;
+        string database = Path.Combine(f.DirectoryPath, "signed-out.db");
+        var now = GeminiUsagePageTests.Now;
+        var client = new AntigravityUsageTests.Client { Reading = AntigravityUsageTests.Reading(now) };
+        var web = new GeminiReader(QuotaP0Harness.WebOk);
+        QuotaProvider[] providers = [QuotaProvider.Gemini, QuotaProvider.Antigravity];
+        using (var monitor = new AccountQuotaMonitor(client, new UsageStore(database), () => now,
+            geminiWebReader: web, geminiWebEnabled: true, geminiWebTimeZone: TimeZoneInfo.Utc))
+        {
+            foreach (var provider in providers) await monitor.RefreshSourceIfDueAsync(provider);
+            check(monitor.Snapshot().Count(s => s.Reading is not null) == 2, "both providers have successful readings");
+            now = now.AddMinutes(30);
+            client.Failure = QuotaFailureKind.LoginRequired;
+            web.Page = QuotaP0Harness.WebSignedOut;
+            foreach (var provider in providers) await monitor.RefreshSourceIfDueAsync(provider);
+        }
+        using var restart = new QuotaP0Harness(database, hasWeb: true, enabled: true)
+        {
+            Now = now,
+            WebRead = _ => Task.FromResult(GeminiUsagePageLoad.LoadFailed),
+            CliRead = (_, _) => throw new TimeoutException()
+        };
+        restart.Start();
+        try
+        {
+            await QuotaP0Harness.WaitAsync(() => providers.All(p => restart.State(p) is { Attempted: not null, ReadingNow: false }));
+            var body = JsonSerializer.Deserialize(restart.CurrentPacket(), WindowsQuotaExportJson.Default.WindowsQuotaExportEnvelope)!;
+            foreach (var provider in providers)
+                check(body.Providers.Single(p => p.Provider == provider.ToString()) is
+                    { WebState: "loadFailed", Reading: "none", LastSuccessUtc: null, Rows.Length: 0 },
+                    $"{provider} failure after restart cannot export a signed-out success");
+        }
+        finally { await restart.StopAsync(); }
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -237,6 +313,8 @@ internal static class WindowsQuotaExportChecks
 
         var wireTime = new DateTimeOffset(2032, 3, 4, 0, 0, 0, TimeSpan.Zero);
         WindowsQuotaExportFixtureChecks.Run(Check);
+        await CheckPendingRefreshAsync(Check);
+        await CheckLoginExpiryRestartAsync(Check);
         await CheckSaveFailuresAsync(Check);
         var wireSettings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
             "00000000-0000-0000-0000-000000000001", 1);
