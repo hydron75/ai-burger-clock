@@ -193,10 +193,9 @@ internal sealed class StatusMonitor : IDisposable
                 aiStudioIssueUnresolved ??= studioIssue;
                 foreach (var state in cached)
                 {
-                    // Other providers may already have fresh readings when retrying a failed startup read.
-                    if (cacheLoadError.Length > 0 && state.Provider != ProviderKind.Xai) continue;
+                    // A retry restores incident tracking, but must not replace live readings before the next poll.
                     client.RestoreXai(state);
-                    states[state.Provider] = WithFreshness(state, utcNow());
+                    if (cacheLoadError.Length == 0) states[state.Provider] = WithFreshness(state, utcNow());
                 }
                 cacheLoaded = true;
                 cacheLoadError = "";
