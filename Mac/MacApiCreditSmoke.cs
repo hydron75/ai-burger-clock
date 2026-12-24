@@ -335,6 +335,7 @@ internal static class MacApiCreditSmoke
         foreach (MacApiCreditSite site in MacApiCreditSite.All) await VerifyLifecycleAsync(site);
         await VerifyIndependenceAsync();
         await VerifyAccountChangeAsync();
+        await VerifyClaudeSignInFromOffAsync();
         return "credit menus off/sign-in/one read/60 s notice/restart without a read/off/pending logout/quit with the window open " +
                "(both providers), and one provider's logout leaving the other alone";
     }
@@ -450,6 +451,33 @@ internal static class MacApiCreditSmoke
             File.WriteAllText(settingsPath, "synthetic garbage");
             MacApiCredits broken = Create();
             Check(broken.SettingsUnreadable && !broken.Settings.Enabled, "an unreadable setting is not off.");
+            // It may have held an unfinished logout: sign-in is blocked, from the menu and past it, until a logout completes.
+            int logins = 0;
+            web.Login = () => { logins++; return SignedIn(site); };
+            broken.Start();
+            broken.Login();
+            await broken.Action;
+            broken.UpdateMenu();
+            Check(broken.Items == (false, false, false, true) && logins == 0 &&
+                  File.ReadAllText(settingsPath) == "synthetic garbage" &&
+                  notes is [(var unreadable, true, false)] && unreadable == MacApiCredits.SettingsUnreadableText(site),
+                "an unreadable setting did not block sign-in.");
+            web.DeleteFails = true;
+            broken.Logout();
+            await broken.Action;
+            broken.Login();
+            await broken.Action;
+            broken.UpdateMenu();
+            Check(!broken.Items.Login && logins == 0, "a failed logout lifted the sign-in block.");
+            web.DeleteFails = false;
+            broken.Logout();
+            await broken.Action;
+            broken.UpdateMenu();
+            Check(!broken.SettingsUnreadable && broken.Items == (false, true, false, true) &&
+                  Saved() == new ApiCreditProviderSettings(), "a completed logout did not allow sign-in again.");
+            broken.Login();
+            await broken.Action;
+            Check(logins == 1 && Saved().Enabled, "sign-in after the clean-up logout did not work.");
             await broken.StopAsync();
             Check(Directory.GetFiles(directory, "*.tmp").Length == 0, "the setting save left a temporary file.");
         }
@@ -500,6 +528,43 @@ internal static class MacApiCreditSmoke
             var broken = new MacApiCredits(GoogleAi, store, web, (_, _, _) => { }, () => { });
             Check(broken.SettingsUnreadable && !broken.Settings.Enabled, "a setting without a billing account was accepted.");
             await broken.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Claude reports no account: a sign-in after "끄기" may be another one, so the saved reading must not come back, not even
+    // after a restart before the new sign-in was read. The page is held back for that.
+    private static async Task VerifyClaudeSignInFromOffAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "api-credit-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            var web = new FakeWeb(Claude) { Login = () => SignedIn(Claude) };
+            MacApiCredits Create() => new(Claude, store, web, (_, _, _) => { }, () => { });
+            bool ShowsAmount(MacApiCredits credits) =>
+                MacApiCredits.Section([credits], DateTimeOffset.UtcNow)!.Rows[0].ValueText.Contains('$');
+            MacApiCredits claude = Create();
+            claude.Start();
+            claude.Login();
+            await claude.Action;
+            await ReadingAsync(claude);
+            claude.Off();
+            await claude.Action;
+            Check(await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is not null, "'끄기' dropped the saved reading.");
+            web.LoadGate = new TaskCompletionSource().Task;
+            claude.Login();
+            await claude.Action;
+            Check(claude.Settings.Enabled && await store.ReadApiCreditCacheAsync(ApiCreditProvider.Claude) is null &&
+                  !ShowsAmount(claude), "a Claude sign-in from off kept the previous reading.");
+            await claude.StopAsync();
+            MacApiCredits restarted = Create();
+            restarted.Start();
+            await Task.Delay(200);
+            Check(restarted.Settings.Enabled && !ShowsAmount(restarted), "a restart brought the previous Claude reading back.");
+            await restarted.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

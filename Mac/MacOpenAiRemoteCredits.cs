@@ -325,9 +325,11 @@ internal sealed class MacOpenAiSetupWindow(Action<Action> runOnMainThread) : IMa
             string? tokenToSave;
             if (rawToken.Length == 0)
             {
-                if (!hasStoredToken)
+                if (!MacOpenAiRemoteCredits.CanKeepToken(currentSiteOrigin, hasStoredToken, normalizedOrigin))
                 {
-                    errorLabel.StringValue = "서비스 토큰을 입력해 주세요.";
+                    errorLabel.StringValue = hasStoredToken
+                        ? "사이트 주소를 바꾸려면 새 사이트의 서비스 토큰을 입력해 주세요."
+                        : "서비스 토큰을 입력해 주세요.";
                     return;
                 }
                 tokenToSave = null;
@@ -452,6 +454,11 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes("openai-api-credit-remote\n" + normalized));
         return "openai-" + Convert.ToHexString(hash.AsSpan(0, 16)).ToLowerInvariant();
     }
+
+    // The stored token belongs to the stored site address only: it is never sent to another or a not yet known address.
+    internal static bool CanKeepToken(string? currentSiteOrigin, bool hasStoredToken, string normalizedOrigin) =>
+        hasStoredToken && currentSiteOrigin is not null &&
+        string.Equals(currentSiteOrigin, normalizedOrigin, StringComparison.Ordinal);
 
     internal MacOpenAiRemoteCredits(
         UsageStore store,
@@ -697,13 +704,12 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         MacOpenAiRemoteSettings current = Settings;
         if (current.DisconnectPending) return;
 
-        string? previousToken = null;
-        try { previousToken = await Task.Run(() => secrets.Read(keychainAccount), lifetime.Token); }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
-        catch (Exception) { previousToken = null; }
-        // After an origin/token change that did not finish, the stored token is not known to belong to the stored
-        // origin: ask for the token again instead of offering to keep it.
-        bool hasStoredToken = !string.IsNullOrEmpty(previousToken) && !current.ConfigurePending;
+        // A Keychain read error ends the setup: taken for "no token", a later rollback would delete the stored one.
+        string? previousToken = await Task.Run(() => secrets.Read(keychainAccount), lifetime.Token);
+        // After an origin/token change that did not finish, or without a stored origin, the stored token is not known
+        // to belong to a site: ask for the token again instead of offering to keep it.
+        bool hasStoredToken = !string.IsNullOrEmpty(previousToken) && !current.ConfigurePending &&
+            current.SiteOrigin is not null;
 
         MacOpenAiSetupResult? result = await setup.PromptAsync(current.SiteOrigin, hasStoredToken, lifetime.Token);
         if (result is null) return;
@@ -713,11 +719,13 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         bool replacingToken = result.Token is not null;
         if (replacingToken)
             ApiCreditExportContract.ValidateServiceToken(result.Token!);
-        else if (!hasStoredToken)
+        else if (!CanKeepToken(current.SiteOrigin, hasStoredToken, normalizedOrigin))
             throw new InvalidOperationException("Missing service token.");
 
         bool originChanged = current.SiteOrigin is not null &&
             !string.Equals(current.SiteOrigin, normalizedOrigin, StringComparison.Ordinal);
+        // A saved reading of an unknown site (no or unreadable settings) must not come back as this one's either.
+        bool dropCache = originChanged || current.SiteOrigin is null;
         bool clearCooldown;
         lock (sync)
             clearCooldown = ApiCreditRemotePolicy.ShouldClearCooldownOnReconfigure(state, originChanged);
@@ -746,7 +754,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         try
         {
-            if (originChanged)
+            if (dropCache)
             {
                 await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, lifetime.Token);
                 MarkCachePurge(false);
