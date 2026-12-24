@@ -1,6 +1,6 @@
 # 작업 안내
 
-AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 위한 요약입니다. 사용법은 [README](README.md), 소스 구조는 [CODE_GUIDE](CODE_GUIDE.md)를 봅니다.
+AI Burger Clock 저장소에서 코드를 고치는 사람과 에이전트를 위한 요약입니다. 사용법은 [README](README.md), 소스 구조는 [CODE_GUIDE](CODE_GUIDE.md)를 봅니다. 기능·화면·보안에 영향을 주는 변경은 [제품 원칙](docs/PRODUCT.md), [화면 원칙](docs/DESIGN.md), [보안 원칙](docs/SECURITY.md)을 먼저 확인합니다.
 
 ## 대상 환경
 
@@ -42,7 +42,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 | `--smoke-test --report-directory 경로` | 검사 중 폼을 PNG로 저장 | 지정 폴더에 이미지 생성 |
 | `--quit-running` | 같은 사용자 로그온 세션의 운영 인스턴스에 트레이 종료를 요청하고 최대 15초 동안 Mutex 해제를 기다림 | 단독 사용. 종료 확인 0, 시간 초과 1, 혼합 인자 2, 실행 중 아님 3 |
 | `--check-providers` | OpenAI·Claude·Gemini·xAI 공식 상태를 지금 조회해 출력 | 실제 인터넷 사용. 사용자 DB에는 기록하지 않음 |
-| `--check-quotas` | 로그인된 Codex·Claude CLI에서 계정 한도만 조회해 출력 | 실제 계정 조회. 모델 요청·리셋권 사용·사용자 DB 저장 없음. 한 Provider라도 실패하면 종료 코드 1 |
+| `--check-quotas` | 로그인된 Codex·Claude·Grok·agy CLI에서 계정 한도만 조회해 출력 | 실제 계정 조회. 모델 요청·리셋권 사용·사용자 DB 저장 없음. 한 Provider라도 실패하면 종료 코드 1 |
 | `--register-quota-notifications` / `--unregister-quota-notifications [--dry-run]` | 한도 알림용 Windows 알림 등록·해제 | **실제 HKCU 등록을 바꿈**(`--dry-run`은 해제 대상 확인만). 별도 승인 범위([Windows 배포](#windows-배포)) |
 
 - 검사는 가짜 현재 시각을 주입합니다. 시스템 시계를 바꾸지 않습니다.
@@ -50,6 +50,7 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 - 새 공통 검사는 루트의 `*Tests.cs` 파일로 만들고 `SharedTestSuite` 목록에만 등록합니다. 두 호스트 모두 이 파일들을 자동으로 컴파일합니다. 이미 다른 검사에서 호출하는 하위 검사는 다시 등록하지 않습니다. 예: `HolidayStorageTests`는 `StorageTests`를 거쳐 호출됩니다.
 - Windows 전용 검사는 `SelfTest`에서 별도로 실행하고 `Shared.Tests/AiBurgerClock.Shared.Tests.csproj`의 공통 검사 컴파일 목록에서는 제외합니다. `SharedTestSuite`는 검사 전용 원본이므로 앱의 공통 원본 목록(`Shared/SharedSources.props`)에는 넣지 않습니다. 네이티브 UI 검사는 [SmokeTest.cs](SmokeTest.cs)에서 호출되는 경로에 연결합니다.
 - 저장소 불변 조건(공통 테스트 등록·버전·`Mac/Info.plist`·패키지 버전 일치·공통 원본 이식성·저장소에 추적 중인 모든 마크다운의 상대 링크·앵커·이력 문서 크기·AGENTS.md 이력 표현·API 크레딧 로그인 창 복귀 페이지 판정을 공통 `ApiCreditPages.IsReturnPage` 한 곳에 두는지)은 OS와 무관하게 `python3 tools/check_repo_invariants.py`로 점검합니다.
+- **커밋 전 검증:** 변경 범위별로 실행할 검사와 명령은 [verify 스킬](.claude/skills/verify/SKILL.md)에 있습니다. Claude Code는 문서·검사만 바꾼 커밋이 아니면 커밋 직전에 이 스킬을 실행합니다. 문서만 바꾼 커밋도 `check_repo_invariants.py`는 실행합니다.
 - 실행 명령 예시는 [CODE_GUIDE 13절](CODE_GUIDE.md#13-검사는-어떻게-실행하나요)에 있습니다.
 - **이력 문서 한도:** 루트 [MACOS_PORT](MACOS_PORT.md)가 24절 또는 110,000B를 넘거나, 루트 `MAINTENANCE_*.md`가 12개 또는 합계 90,000B를 넘으면 위 검사가 실패합니다. 아래 "이력 보관" 규칙대로 오래된 것을 `docs/archive/`로 옮깁니다.
 - **AGENTS.md 표현:** 이 문서에는 지금 지킬 규칙만 씁니다. PR 번호(`#숫자`)와 병합 이력(`병합됐`·`병합되었`·`merged in`)은 쓰지 않고 MACOS_PORT·MAINTENANCE 기록에 남깁니다. 링크 대상과 백틱 코드는 검사하지 않으며, 날짜 라벨(예: `(2026-12-06)`)은 씁니다.
@@ -92,8 +93,8 @@ Windows 앱 검사는 앱 EXE에 옵션을 붙여 실행합니다. 아래 표는
 - Windows와 사이트가 함께 쓰는 v3 합성 데이터는 [testdata/quota-export-v3/cases.json](testdata/quota-export-v3/cases.json)에 있습니다.
 - 아이폰 Safari에서 보는 조회 전용 사이트를 ChatGPT Sites의 개인 비공개 사이트로 운영합니다. 사이트 제작과 수정은 Windows(ChatGPT) 채팅이 맡고, 사이트 소스는 Sites에 있으며 이 저장소에는 없습니다. 사이트 주소는 공개 저장소에 적지 않습니다.
 - 사이트는 시간표·공식 상태 판정과 한도 표시 규칙을 TypeScript로 옮겨 쓰며, 화면 하단에 옮긴 기준 커밋을 표시합니다.
-- 다음 파일의 판정·문구를 바꾸는 PR은 본문에 **"모바일 사이트 반영 필요"** 항목과 바뀐 규칙을 적습니다: AgentSchedule.cs, UsFederalHolidays.cs, ProviderStatusClient.cs, XaiStatusFeed.cs, Phase2Models.cs(권고 규칙), StatusPanelModel.cs, QuotaPanelModel.cs, QuotaPacing.cs, DisplayFormatting.cs. Provider를 추가·삭제할 때도 같습니다.
-- 한도 송신 계약([WINDOWS_QUOTA_EXPORT.md](WINDOWS_QUOTA_EXPORT.md))을 바꾸는 변경은 Windows 앱과 사이트를 함께 고칩니다. 하위 호환이 깨지면 schemaVersion을 올립니다.
+- 다음 파일의 판정·문구를 바꾸는 PR은 본문에 **"모바일 사이트 반영 필요"** 항목과 바뀐 규칙을 적습니다: AgentSchedule.cs, UsFederalHolidays.cs, ProviderStatusClient.cs, XaiStatusFeed.cs, Phase2Models.cs(권고 규칙), StatusPanelModel.cs, QuotaPanelModel.cs, QuotaPacing.cs, DisplayFormatting.cs, ApiCreditPanelModel.cs. Provider를 추가·삭제할 때도 같습니다.
+- 한도 송신 계약([WINDOWS_QUOTA_EXPORT.md](WINDOWS_QUOTA_EXPORT.md))이나 크레딧 계약([API_CREDITS_EXPORT.md](API_CREDITS_EXPORT.md))을 바꾸는 변경은 Windows 앱과 사이트를 함께 고칩니다. 하위 호환이 깨지면 schemaVersion을 올립니다.
 - 해당 PR이 병합되면 메인 채팅에서 사이트 담당 채팅에 반영을 지시합니다. 작업 채팅이 사이트를 직접 고치지 않습니다.
 - 공개 저장소 규칙은 사이트에도 적용합니다. 저장소 문서·PR에는 합성 데이터만 쓰고, 사이트에 저장된 실제 한도 값·토큰은 적지 않습니다.
 
@@ -115,7 +116,7 @@ Windows 빌드와 검사는 ChatGPT에서 진행합니다. 코드를 고치는 �
 | 문서만 변경 | 내용 검토 |
 
 - PR 본문에 위 범위 중 어디에 해당하는지와 실제로 실행한 확인 항목을 적습니다.
-- 클라우드처럼 빌드할 수 없는 환경에서 만든 PR은 "빌드·검사 미실행"이라고 명시합니다.
+- 클라우드에서도 .NET SDK를 설치하면 공통 검사와 Windows 컴파일을 실행할 수 있습니다(verify 스킬 4절). 실행하지 못한 검사는 "미실행"과 이유를 명시합니다.
 
 ### 종속 PR 병합 순서 (2026-11-09)
 
