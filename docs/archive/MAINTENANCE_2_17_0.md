@@ -46,7 +46,7 @@
 | `source-candidate.zip` | `33E8BDED0BDAA5C52261DB51318DC86134F84EC629064BE4B2BB51275F16B6E2` |
 | `deployed.exe` | `AE7677E22F66F3450AA8BAA6D138951087D78CDC1214BEC351BF533107886AF4` |
 
-2.16.4로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe`의 해시를 대조하고 [Windows 배포 절차](WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
+2.16.4로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe`의 해시를 대조하고 [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
 
 ## 최종 EXE
 
