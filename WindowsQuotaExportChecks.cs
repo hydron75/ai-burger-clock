@@ -136,6 +136,103 @@ internal static class WindowsQuotaExportChecks
             ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl, creditsEnabled);
     }
 
+    private sealed class DelayedSettings(IWindowsQuotaExportSettingsStore inner) : IWindowsQuotaExportSettingsStore
+    {
+        internal readonly TaskCompletionSource Writing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public WindowsQuotaExportSettings Load() => inner.Load();
+        public WindowsQuotaExportSettings ReserveSequence(bool credits = false) => inner.ReserveSequence(credits);
+        public WindowsQuotaExportSettings Update(bool enabled, string siteUrl, bool creditsEnabled = false)
+        {
+            Writing.TrySetResult();
+            Release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            return inner.Update(enabled, siteUrl, creditsEnabled);
+        }
+    }
+
+    private static async Task CheckPendingSaveAsync(Action<bool, string> check)
+    {
+        const string origin = "https://quota.example.test";
+        foreach (bool exiting in new[] { true, false })
+        {
+            using var f = new Fixture();
+            await f.Service.Initialization;
+            if (!exiting) f.Store.Update(true, "https://before.example.test");
+            var delayed = new DelayedSettings(f.Store);
+            using var service = new WindowsQuotaExportService(delayed, f.Vault,
+                new WindowsQuotaExportTransport(f.Vault, f.Http), () => f.States, "0.0.0-synthetic", f.Time);
+            await service.Initialization;
+            var save = service.SaveAsync(false, origin, exiting ? null : Credentials.SyntheticToken);
+            bool saved;
+            try
+            {
+                await delayed.Writing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (exiting)
+                {
+                    var stop = service.StopAsync();
+                    check(!stop.IsCompleted, "shutdown waits for the accepted OFF write");
+                    delayed.Release.TrySetResult();
+                    await stop.WaitAsync(TimeSpan.FromSeconds(5));
+                    check(!new WindowsQuotaExportSettingsStore(f.SettingsPath).Load().Enabled && f.Http.Count == 0,
+                        "restart sees OFF without a network flush");
+                }
+                else
+                {
+                    string displayed = await ReopenAsync(service, delayed, check);
+                    check(await service.TestAsync(), "saved destination is testable");
+                    await service.WaitForIdleAsync();
+                    check(f.Http.Count == 1 && f.Http.Last.Uri == WindowsQuotaExportSettingsStore.Endpoint(displayed),
+                        "reopened address matches the test request");
+                }
+            }
+            finally { delayed.Release.TrySetResult(); saved = await save; }
+            check(saved, "delayed write succeeded");
+        }
+    }
+
+    private static Task<string> ReopenAsync(WindowsQuotaExportService service, DelayedSettings delayed, Action<bool, string> check)
+    {
+        var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                string displayed = "";
+                using var window = new WindowsQuotaExportWindow(service);
+                _ = window.Handle;
+                window.BeginInvoke(async () =>
+                {
+                    try
+                    {
+                        var load = window.LoadSettingsAsync();
+                        check(!load.IsCompleted && !window.TestButton.Enabled && !window.SaveButton.Enabled,
+                            "reopen waits before editing");
+                        delayed.Release.TrySetResult();
+                        await load.WaitAsync(TimeSpan.FromSeconds(5));
+                        check(window.TestButton.Enabled && !window.EnabledCheck.Checked, "reopen reflects the saved OFF setting");
+                        var layout = window.Controls.OfType<TableLayoutPanel>().Single();
+                        var credit = layout.Controls.OfType<CheckBox>().Single(c => c.Text.StartsWith("API 크레딧", StringComparison.Ordinal));
+                        check(credit.Text.Contains("자동") && credit.Text.Contains("수동") &&
+                            credit.Text.Contains("끄기") && credit.Text.Contains("로그아웃"),
+                            "credit consent covers both refresh paths, off and logout");
+                        check(credit.PreferredSize.Width <= window.ClientSize.Width - layout.Padding.Horizontal - credit.Margin.Horizontal,
+                            "credit consent fits the settings client width");
+                        displayed = window.SiteInput.Text;
+                    }
+                    catch (Exception error) { result.TrySetException(error); }
+                    finally { Application.ExitThread(); }
+                });
+                Application.Run();
+                result.TrySetResult(displayed);
+            }
+            catch (Exception error) { result.TrySetException(error); }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return result.Task.WaitAsync(TimeSpan.FromSeconds(8));
+    }
+
     private static async Task CheckSaveFailuresAsync(Action<bool, string> check)
     {
         const string origin = "https://quota.example.test";
@@ -315,6 +412,7 @@ internal static class WindowsQuotaExportChecks
         WindowsQuotaExportFixtureChecks.Run(Check);
         await CheckPendingRefreshAsync(Check);
         await CheckLoginExpiryRestartAsync(Check);
+        await CheckPendingSaveAsync(Check);
         await CheckSaveFailuresAsync(Check);
         var wireSettings = new WindowsQuotaExportSettings(1, true, "https://quota.example.test",
             "00000000-0000-0000-0000-000000000001", 1);
@@ -561,6 +659,20 @@ internal static class WindowsQuotaExportChecks
             Check(f.Http.Last.Header == "Bearer " + rotated, "dispatch reads the newly replaced token rather than a cached token");
             f.Time.Advance(TimeSpan.FromMinutes(30)); f.Service.Tick(); await f.Service.WaitForIdleAsync();
             Check(f.Http.Count == 1 && f.Service.Status.RetryAtUtc is null, "OFF explicit test does not start automatic retries");
+        }
+
+        using (var f = new Fixture())
+        {
+            using var sender = new IgnoringCancellationTransport();
+            using var service = new WindowsQuotaExportService(f.Store, f.Vault, sender, () => f.States, "0.0.0-synthetic", f.Time);
+            await service.Initialization;
+            service.Completed(f.States);
+            await Wait(() => sender.Count == 1);
+            await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Check(sender.Requests[0].Token.IsCancellationRequested && !sender.First.Task.IsCompleted,
+                "shutdown cancels HTTP without waiting for a response");
+            sender.First.SetResult(new(true, false, WindowsQuotaExportFailure.None));
+            await service.WaitForIdleAsync();
         }
 
         foreach (bool oldSuccess in new[] { false, true })

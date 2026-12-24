@@ -51,6 +51,8 @@ internal static class WindowsQuotaExportUiChecks
         layout.AutoScrollPosition = Point.Empty;
         var credits = layout.Controls.OfType<CheckBox>().Single(box => box.Text.StartsWith("API 크레딧", StringComparison.Ordinal));
         Check(!credits.Checked && !credits.Enabled, "credit sharing defaults off and requires mobile export");
+        Check(credits.Width >= credits.PreferredSize.Width && credits.Height >= credits.PreferredSize.Height &&
+            credits.Right <= layout.ClientSize.Width, "credit sharing notice fits at native DPI");
         Check(!window.EnabledCheck.Checked && !fixture.Service.Status.Enabled, "setting defaults OFF");
         Check(window.CredentialLabel.Text.Contains("저장됨") && !window.CredentialLabel.Text.Contains(WindowsQuotaExportChecks.Credentials.SyntheticToken), "vault presence does not reveal value");
         Check(window.TokenInput.UseSystemPasswordChar && window.TokenInput.TextLength == 0, "replacement field is masked and never prefilled");

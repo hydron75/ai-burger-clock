@@ -30,7 +30,10 @@ internal sealed class WindowsQuotaExportService : IDisposable
     private bool? creditSuccess;
     private bool creditOffPending;
     private Task worker = Task.CompletedTask;
-    private bool ready, running, stopped, saving;
+    private bool ready, running, stopped;
+    private Task localSave = Task.CompletedTask;
+    private bool Saving => !localSave.IsCompleted;
+    internal Task LocalSave { get { lock (sync) return localSave; } }
     private long epoch, heartbeatDue, notBefore;
     private bool delayed;
     private int failures;
@@ -72,7 +75,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
             {
                 DateTimeOffset? due = delayed ? clock.GetUtcNow() +
                     TimeSpan.FromSeconds(Math.Max(0, (double)(notBefore - clock.GetTimestamp()) / clock.TimestampFrequency)) : null;
-                return new(ready && settings is not null, settings?.Enabled == true && !saving && !stopped, settings?.SiteUrl ?? "",
+                return new(ready && settings is not null, settings?.Enabled == true && !Saving && !stopped, settings?.SiteUrl ?? "",
                     running, lastSuccess, due, failure, settings?.CreditsEnabled == true, creditSuccess,
                     settings is { SiteUrl.Length: > 0, CredentialBound: false });
             }
@@ -85,7 +88,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
     {
         lock (sync)
         {
-            if (stopped || saving || (ready && settings?.Enabled != true && !manual)) return;
+            if (stopped || Saving || (ready && settings?.Enabled != true && !manual)) return;
             pending = new(states.ToArray(), clock.GetUtcNow(), manual || pending?.Manual == true);
         }
         StartWorker();
@@ -98,7 +101,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
         bool heartbeat;
         lock (sync)
         {
-            heartbeat = !stopped && !saving && ready && settings?.Enabled == true && clock.GetTimestamp() >= heartbeatDue;
+            heartbeat = !stopped && !Saving && ready && settings?.Enabled == true && clock.GetTimestamp() >= heartbeatDue;
             if (heartbeat) heartbeatDue = After(HeartbeatInterval);
         }
         if (heartbeat)
@@ -128,9 +131,10 @@ internal sealed class WindowsQuotaExportService : IDisposable
         try { if (replacementToken is not null) WindowsQuotaExportCredentials.Validate(replacementToken); }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Credential; Notify(); return false; }
         CancellationTokenSource? cancel, cancelCredit;
+        Task<bool> save;
         lock (sync)
         {
-            if (stopped || saving || settings is null) return false;
+            if (stopped || Saving || settings is null) return false;
             if (replacementToken is null && origin.Length > 0 && (!settings.CredentialBound || origin != settings.SiteUrl))
             {
                 failure = WindowsQuotaExportFailure.Credential;
@@ -141,16 +145,21 @@ internal sealed class WindowsQuotaExportService : IDisposable
             if (replacementToken is null && enabled && settings.Enabled && origin == settings.SiteUrl &&
                 creditsEnabled == settings.CreditsEnabled)
                 return true;
-            saving = true; epoch++; cancel = activeRequest; cancelCredit = activeCredit; creditSuccess = null;
+            epoch++; cancel = activeRequest; cancelCredit = activeCredit; creditSuccess = null;
             creditOffPending = false;
             pending = null; retry = null; delayed = false; failures = 0;
+            // Publish the local write before another window or shutdown can observe this save.
+            localSave = save = Task.Run(PersistAsync);
         }
-        try { cancel?.Cancel(); } catch (ObjectDisposedException) { }
-        try { cancelCredit?.Cancel(); } catch (ObjectDisposedException) { }
         Notify();
-        bool saved = false;
-        await Task.Run(async () =>
+        bool saved = await save.ConfigureAwait(false);
+        Notify();
+        return saved;
+
+        async Task<bool> PersistAsync()
         {
+            try { cancel?.Cancel(); } catch (ObjectDisposedException) { }
+            try { cancelCredit?.Cancel(); } catch (ObjectDisposedException) { }
             await settingsGate.WaitAsync().ConfigureAwait(false);
             var failedPhase = WindowsQuotaExportFailure.Settings;
             try
@@ -170,8 +179,9 @@ internal sealed class WindowsQuotaExportService : IDisposable
                 {
                     if (settings?.SiteUrl != updated.SiteUrl) lastSuccess = null;
                     settings = updated; failure = WindowsQuotaExportFailure.None;
-                    heartbeatDue = After(HeartbeatInterval); saved = true;
+                    heartbeatDue = After(HeartbeatInterval);
                 }
+                return true;
             }
             catch
             {
@@ -180,17 +190,17 @@ internal sealed class WindowsQuotaExportService : IDisposable
                     if (settings is not null) settings = settings with { Enabled = false, CreditsEnabled = false };
                     failure = failedPhase;
                 }
+                return false;
             }
-            finally { settingsGate.Release(); lock (sync) saving = false; }
-        }).ConfigureAwait(false);
-        Notify(); return saved;
+            finally { settingsGate.Release(); }
+        }
     }
 
     // Explicit button only. OFF permits this one request, without automatic retries.
     internal async Task<bool> TestAsync()
     {
         await Initialization.ConfigureAwait(false);
-        lock (sync) if (stopped || saving || settings is not { CredentialBound: true, SiteUrl.Length: > 0 }) return false;
+        lock (sync) if (stopped || Saving || settings is not { CredentialBound: true, SiteUrl.Length: > 0 }) return false;
         try { Offer(snapshot(), manual: true); return true; }
         catch { lock (sync) failure = WindowsQuotaExportFailure.Payload; Notify(); return false; }
     }
@@ -200,7 +210,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
     {
         lock (sync)
         {
-            if (stopped || saving || delivery.Revoked || settings is not { Enabled: true, CreditsEnabled: true }) return;
+            if (stopped || Saving || delivery.Revoked || settings is not { Enabled: true, CreditsEnabled: true }) return;
             // A silent account switch only replaces a revoked, still-pending explicit removal.
             if (!delivery.Notify && !creditOffPending) return;
             if (delivery.Clearing) creditOffPending = true;
@@ -225,11 +235,11 @@ internal sealed class WindowsQuotaExportService : IDisposable
             WindowsQuotaExportSettings reserved;
             try
             {
-                lock (sync) if (stopped || saving || delivery.Revoked || version != epoch) return;
+                lock (sync) if (stopped || Saving || delivery.Revoked || version != epoch) return;
                 reserved = ReserveSequence(credits: true);
                 lock (sync)
                 {
-                    if (stopped || saving || delivery.Revoked || version != epoch) return;
+                    if (stopped || Saving || delivery.Revoked || version != epoch) return;
                     activeCredit = request;
                 }
             }
@@ -270,7 +280,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
     {
         lock (sync)
         {
-            if (stopped || saving || !ready || settings is null || running || (pending is null && retry is null) ||
+            if (stopped || Saving || !ready || settings is null || running || (pending is null && retry is null) ||
                 (delayed && clock.GetTimestamp() < notBefore && pending?.Manual != true)) return;
             running = true;
             worker = Task.Run(ProcessAsync);
@@ -286,7 +296,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
                 Draft? draft; Packet? packet; long version;
                 lock (sync)
                 {
-                    if (stopped || saving || settings is null || (delayed && clock.GetTimestamp() < notBefore && pending?.Manual != true)) return;
+                    if (stopped || Saving || settings is null || (delayed && clock.GetTimestamp() < notBefore && pending?.Manual != true)) return;
                     if (!settings.Enabled && pending?.Manual != true && retry?.Manual != true) { pending = null; retry = null; return; }
                     version = epoch; draft = pending; pending = null;
                     packet = draft is null ? retry : null; retry = null; delayed = false;
@@ -299,7 +309,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
                         await settingsGate.WaitAsync(lifetime.Token).ConfigureAwait(false);
                         try
                         {
-                            lock (sync) if (stopped || saving || epoch != version) continue;
+                            lock (sync) if (stopped || Saving || epoch != version) continue;
                             var reserved = ReserveSequence();
                             packet = new(WindowsQuotaExportSettingsStore.Endpoint(reserved.SiteUrl),
                                 WindowsQuotaExportSnapshot.Serialize(draft.States, reserved, draft.AtUtc, appVersion), draft.Manual);
@@ -309,14 +319,14 @@ internal sealed class WindowsQuotaExportService : IDisposable
                     using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                     lock (sync)
                     {
-                        if (stopped || saving || epoch != version) continue;
+                        if (stopped || Saving || epoch != version) continue;
                         activeRequest = request;
                     }
                     Notify();
                     var result = await transport.SendAsync(packet!.Endpoint, packet.Body, request.Token).ConfigureAwait(false);
                     lock (sync)
                     {
-                        if (stopped || saving || epoch != version) continue;
+                        if (stopped || Saving || epoch != version) continue;
                         failure = result.Failure;
                         if (result.Succeeded) { lastSuccess = clock.GetUtcNow(); failures = 0; }
                         else if (result.Retry && settings?.Enabled == true)
@@ -334,7 +344,7 @@ internal sealed class WindowsQuotaExportService : IDisposable
                 {
                     lock (sync)
                     {
-                        if (!stopped && !saving && epoch == version)
+                        if (!stopped && !Saving && epoch == version)
                         {
                             failure = WindowsQuotaExportFailure.Settings;
                             if (settings?.Enabled == true)
@@ -380,15 +390,16 @@ internal sealed class WindowsQuotaExportService : IDisposable
         }
     }
 
-    internal void Stop()
+    internal Task StopAsync()
     {
         lock (sync)
         {
-            if (stopped) return;
+            if (stopped) return localSave;
             stopped = true; epoch++; pending = null; retry = null; delayed = false;
         }
-        lifetime.Cancel(); // No flush, site request or wait on shutdown.
+        lifetime.Cancel(); // Cancel HTTP immediately. Only the local settings write is awaited.
+        return LocalSave;
     }
 
-    public void Dispose() { Stop(); transport.Dispose(); }
+    public void Dispose() { _ = StopAsync(); transport.Dispose(); }
 }

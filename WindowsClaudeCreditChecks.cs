@@ -8,15 +8,63 @@ internal static class WindowsApiCreditChecks
     private sealed class SyntheticReader : IApiCreditPageReader
     {
         internal int Calls { get; private set; }
+        internal bool Fail { get; set; }
 
         public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script, CancellationToken token)
         {
             Calls++;
+            if (Fail) return Task.FromResult(ApiCreditPageLoad.LoadFailed);
             if (provider == ApiCreditProvider.GoogleAi)
                 return Task.FromResult(new ApiCreditPageLoad(url, GoogleEmpty));
             return Task.FromResult(new ApiCreditPageLoad(url, provider == ApiCreditProvider.OpenAI
                 ? "Credit Grants\nUSD\nReceived\tState\tBalance\tExpires\nApr 01, 2035\tAvailable\tUS$8.00 / US$10.00\t-"
                 : "Billing\nCredit balance\n$2.50"));
+        }
+    }
+
+    private static async Task CheckDisabledLoginAsync(string directory, Action<bool, string> check)
+    {
+        foreach (var provider in new[] { ApiCreditProvider.Claude, ApiCreditProvider.OpenAI })
+        foreach (bool cooldown in new[] { false, true })
+        {
+            string label = $"{provider} disabled login (cooldown={cooldown})";
+            var now = new DateTimeOffset(2035, 4, 15, 0, 0, 0, TimeSpan.Zero);
+            var store = new UsageStore(Path.Combine(directory, $"{provider}-{cooldown}.db"));
+            var reader = new SyntheticReader();
+            using (var monitor = new ApiCreditMonitor(reader, store, utcNow: () => now))
+            using (var bridge = new WindowsCreditExportBridge(monitor))
+            {
+                WindowsApiCredits.ActivateAfterLogin(monitor, provider);
+                await monitor.RefreshProviderIfRequestedAsync(provider);
+                bridge.Off(provider, notify: true);
+                check(await store.ReadApiCreditCacheAsync(provider) is not null, label + " starts with a saved success");
+                reader.Fail = true;
+                if (!cooldown) now = now.AddMinutes(2);
+                await WindowsApiCredits.PrepareLoginAsync(monitor, provider, googleAccountChanged: false, default);
+                WindowsApiCredits.ActivateAfterLogin(monitor, provider);
+                await monitor.RefreshProviderIfRequestedAsync(provider);
+                var state = monitor.Snapshot().Single(s => s.Provider == provider);
+                check(state.Reading is null && (cooldown
+                    ? reader.Calls == 1 && state.DailyCountUsed == 1 && state.CooldownUntilUtc == now.AddSeconds(60)
+                    : reader.Calls == 2 && state.DailyCountUsed == 2 && state.Failure is not null),
+                    label + " preserves the count and cooldown even if the new login cannot read");
+                await monitor.StopAsync();
+            }
+
+            var enabled = provider == ApiCreditProvider.Claude ? new ApiCreditSettings(Claude: new(true)) :
+                new ApiCreditSettings(OpenAI: new(true));
+            using var restart = new ApiCreditMonitor(reader, store, enabled, utcNow: () => now);
+            await restart.RestoreCacheAsync(provider);
+            var states = restart.Snapshot();
+            var restored = states.Single(s => s.Provider == provider);
+            check(restored.Reading is null && restored.LastSuccessfulCheckUtc is null &&
+                restored.DailyCountUsed == (cooldown ? 1 : 2) && ApiCreditPanelModel.Section(states, now)!.Rows.Single().Bars.Count == 0,
+                label + " restart cannot display the previous account's balance");
+            var payload = ApiCreditExportContract.Serialize(states, Guid.NewGuid().ToString("D"), 1, now, "0.0.0-synthetic");
+            var exported = ApiCreditExportContract.ParseEnvelope(payload).Providers.Single(p => p.Provider == provider.ToString());
+            check(exported is { State: "none", TotalAvailable: null, Buckets.Length: 0 },
+                label + " restart cannot export the previous account's balance");
+            await restart.StopAsync();
         }
     }
 
@@ -190,6 +238,7 @@ internal static class WindowsApiCreditChecks
         string dir = Directory.CreateTempSubdirectory("abc-credit-checks-").FullName;
         try
         {
+            await CheckDisabledLoginAsync(dir, Check);
             string path = Path.Combine(dir, "settings.json");
             Check(WindowsApiCredits.Load(path) == new ApiCreditProviderSettings(), "default off");
             WindowsApiCredits.Save(path, new(Enabled: true));

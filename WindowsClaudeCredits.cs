@@ -197,17 +197,25 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         var target = await session.Web.LoginAsync(lifetime.Token);
         if (target is null) return;
         lifetime.Token.ThrowIfCancellationRequested();
-        if (provider == ApiCreditProvider.GoogleAi && session.AccountId != target.AccountId)
-        {
-            // A restored reading must never cross billing accounts, even when the first read is rate limited.
-            TurnOff(provider, notify: false);
-            await monitor.WaitReadAsync(provider, lifetime.Token);
-            await monitor.ClearCacheAsync(provider, lifetime.Token);
-        }
+        bool googleAccountChanged = provider == ApiCreditProvider.GoogleAi && session.AccountId != target.AccountId;
+        if (googleAccountChanged) TurnOff(provider, notify: false);
+        await PrepareLoginAsync(monitor, provider, googleAccountChanged, lifetime.Token);
         lifetime.Token.ThrowIfCancellationRequested();
         session.Persist(new(Enabled: true), target.AccountId);
         Export.Forget(provider);
         ActivateAfterLogin(monitor, provider, target.AccountId);
+    }
+
+    internal static async Task PrepareLoginAsync(ApiCreditMonitor monitor, ApiCreditProvider provider,
+        bool googleAccountChanged, CancellationToken token)
+    {
+        // An off Claude or OpenAI session can sign in to a different account without a comparable ID.
+        bool clearBalance = provider == ApiCreditProvider.GoogleAi
+            ? googleAccountChanged
+            : monitor.Snapshot().Single(state => state.Provider == provider).Mode == ApiCreditSourceMode.Off;
+        if (!clearBalance) return;
+        await monitor.WaitReadAsync(provider, token);
+        await monitor.ClearCacheAsync(provider, token);
     }
 
     internal static void ActivateAfterLogin(ApiCreditMonitor monitor, ApiCreditProvider provider, string? accountId = null) =>

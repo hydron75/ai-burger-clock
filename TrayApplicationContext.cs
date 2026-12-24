@@ -288,7 +288,26 @@ namespace AiBurgerClock
         internal async Task SaveQuotaHistoryAsync(string path)
         {
             var cycles = await store.ReadQuotaCyclesAsync(utcNow()).ConfigureAwait(false);
-            await File.WriteAllTextAsync(path, QuotaHistory.CreateCsv(cycles), QuotaHistory.CsvEncoding).ConfigureAwait(false);
+            string csv = QuotaHistory.CreateCsv(cycles);
+            await WriteQuotaHistoryAsync(path, writer => writer.WriteAsync(csv)).ConfigureAwait(false);
+        }
+
+        internal static async Task WriteQuotaHistoryAsync(string path, Func<TextWriter, Task> write)
+        {
+            string destination = Path.GetFullPath(path);
+            string temporary = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
+            var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+            try
+            {
+                await using (var writer = new StreamWriter(stream, QuotaHistory.CsvEncoding))
+                    await write(writer).ConfigureAwait(false);
+                File.Move(temporary, destination, overwrite: true);
+            }
+            catch
+            {
+                File.Delete(temporary);
+                throw;
+            }
         }
 
         private void ShowMobileExport()
@@ -1002,7 +1021,7 @@ namespace AiBurgerClock
             exiting = true;
             geminiWebLifetime.Cancel();
             mobileExportBridge?.Dispose();
-            mobileExport?.Stop();
+            Task localExportSave = mobileExport?.StopAsync() ?? Task.CompletedTask;
             mobileExportWindow?.Close();
             pendingQuotaAlerts.Clear();
             pendingProviderAlerts.Clear();
@@ -1013,6 +1032,7 @@ namespace AiBurgerClock
             statisticsWindow?.Close();
             try
             {
+                await localExportSave;
                 try { await initialization; }
                 catch { /* A startup failure must not block exit or surface from async void. */ }
                 if (credits is not null) await credits.StopAsync();
