@@ -334,18 +334,21 @@ internal static class XaiStatusTests
         await CheckMissingIncidentStorageAsync(Check);
         await CheckStartupReadFailureAsync(open, false, Check);
         await CheckStartupReadFailureAsync(open, true, Check);
+        await CheckStartupReadFailureAsync(healthy, true, Check);
         await CheckNoticeStorageAsync(Check);
         return count;
     }
 
-    private static async Task CheckStartupReadFailureAsync(ProviderStatus open, bool outage, Action<bool, string> check)
+    private static async Task CheckStartupReadFailureAsync(ProviderStatus initial, bool outage, Action<bool, string> check)
     {
         string directory = Directory.CreateTempSubdirectory("AiBurgerClock-xai-load-").FullName;
         try
         {
             string database = Path.Combine(directory, "synthetic.db");
             var store = new UsageStore(database);
-            await store.SaveProviderAsync(open, AgentSchedule.GetSnapshot(Now), Recommendation.Stop);
+            var now = Now;
+            var schedule = AgentSchedule.GetSnapshot(now);
+            await store.SaveProviderAsync(initial, schedule, RecommendationPolicy.Calculate(schedule.State, initial.Status));
             // Make startup fail, then restore the database before the first HTTP response can be saved.
             File.Move(database, database + ".saved");
             Directory.CreateDirectory(database);
@@ -361,18 +364,57 @@ internal static class XaiStatusTests
                 return Task.CompletedTask;
             };
             using var http = new HttpClient(handler);
-            using var monitor = new StatusMonitor(new ProviderStatusClient(http, () => Now), store, () => Now);
+            using var monitor = new StatusMonitor(new ProviderStatusClient(http, () => now), store, () => now);
+            ProviderStatus Live() => monitor.Snapshot().Single(s => s.Provider == ProviderKind.Xai);
             monitor.Start();
             await MonitorTests.WaitUntilAsync(() => monitor.NextRefreshUtc.HasValue);
-            check(monitor.Snapshot().Single(s => s.Provider == ProviderKind.Xai).Status ==
+            check(Live().Status ==
                 (outage ? OfficialStatus.MajorOutage : OfficialStatus.Unknown), "unread tracking cannot hide a confirmed outage or give GO");
             var cached = (await store.ReadLatestStatusesAsync()).Single(s => s.Provider == ProviderKind.Xai);
+            if (initial.Status == OfficialStatus.Operational)
+            {
+                check(cached.Status == OfficialStatus.Operational && monitor.StorageError.Length > 0,
+                    "startup failure leaves the old healthy cache in place during a live outage");
+                var ticker = new StatusTicker(strictInput: true);
+                ticker.Tick(schedule, [initial], TickReason.Initial);
+                check(ticker.Tick(schedule, [Live()], TickReason.ProviderChanged).ProviderAlerts.Count == 1,
+                    "the live outage has raised its initial alert");
+                int recoveries = 0;
+                monitor.Changed += () =>
+                {
+                    lock (ticker)
+                        recoveries += ticker.Tick(schedule, [Live()], TickReason.ProviderChanged).ProviderAlerts.Count(a => a.Recovered);
+                };
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                handler.BeforeResponseAsync = (_, token) => { started.TrySetResult(); return release.Task.WaitAsync(token); };
+                var retry = monitor.RefreshOnceAsync();
+                try
+                {
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    check(monitor.StorageError.Length == 0 && Live().Status == OfficialStatus.MajorOutage && recoveries == 0,
+                        "restoring a healthy cache cannot announce recovery while HTTP is pending");
+                }
+                finally { release.TrySetResult(); await retry; }
+                check(Live().Status == OfficialStatus.MajorOutage && recoveries == 0,
+                    "the same outage after retry produces no recovery alert");
+                await monitor.StopAsync();
+                return;
+            }
             check(cached.PendingXaiIncidentIds == "synthetic-incident", "failed startup read cannot erase pending tracking");
             handler.XaiRss = Rss(Item("grok-bot", "another", state: "resolved"));
             await monitor.RefreshOnceAsync();
-            check(monitor.StorageError.Length == 0 && monitor.Snapshot().Single(s => s.Provider == ProviderKind.Xai) is
+            check(monitor.StorageError.Length == 0 && Live() is
                 { Status: OfficialStatus.Unknown, PendingXaiIncidentIds: "synthetic-incident", XaiMissingIncidents.Count: 1 },
                 "retry restores tracking before processing a missing incident");
+            now = Now.AddHours(24).AddTicks(-1);
+            await monitor.RefreshOnceAsync();
+            check(Live().Status == OfficialStatus.Unknown && Live().XaiMissingIncidents.Single().MissingSinceUtc == Now,
+                "restored incident stays pending until 24 hours after its disappearance");
+            now = Now.AddHours(24);
+            await monitor.RefreshOnceAsync();
+            check(Live() is { Status: OfficialStatus.Operational, XaiRecoveryUnconfirmed: true, PendingXaiIncidentIds: "" },
+                "restored incident expires at 24 hours without a confirmed recovery");
             await monitor.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }

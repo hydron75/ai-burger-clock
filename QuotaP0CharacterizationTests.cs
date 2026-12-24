@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using static AiBurgerClock.QuotaP0Harness;
 using static AiBurgerClock.QuotaProvider;
 
@@ -20,10 +21,13 @@ internal static class QuotaP0CharacterizationTests
         // carries observations across more than one clause.
         await EventsAsync(directory, Check);
         await CliScheduleAsync(directory, Check);
+        await RefreshFreshnessAsync(Check);
         await WebScheduleAsync(Check);
         await RefreshAndShutdownAsync(Check);
         await ClaudeAuthAsync(Check);
         await DisplayAndCacheAsync(directory, Check);
+        await LoginRequiredCacheAsync(directory, Check);
+        await LoginRequiredDeleteAsync(directory, Check);
         return count;
     }
 
@@ -146,6 +150,28 @@ internal static class QuotaP0CharacterizationTests
             check(h.State(Xai).NextCheck == h.Now.AddMinutes(30) && h.LastPollingReason(Xai) == "FailureRetry",
                 "3.1-4 repeated xAI failures retry in thirty minutes");
             h.Now = h.Now.AddMinutes(30);
+        }
+    }
+
+    private static async Task RefreshFreshnessAsync(Action<bool, string> check)
+    {
+        using var h = new QuotaP0Harness();
+        await h.ReadCliAsync(Codex);
+        var grace = TimeSpan.FromMinutes(5);
+        foreach (var (offset, previous) in new[] { (-grace, false), (grace, false), (grace + TimeSpan.FromTicks(1), true) })
+        {
+            h.Now = h.State(Codex).NextCheck!.Value + offset;
+            var response = Signal<QuotaReading>();
+            h.CliRead = (_, token) => response.Task.WaitAsync(token);
+            check(h.State(Codex).Previous == previous, "3.1-3 freshness before refresh");
+            var read = h.ReadCliAsync(Codex);
+            var pending = h.State(Codex);
+            response.SetResult(Reading(Codex));
+            await read.WaitAsync(Limit);
+            check(pending is { ReadingNow: true, NextCheck: null, Rows.Count: 1 } && pending.Previous == previous,
+                "3.1-3 manual and exactly five minutes stay current; over five minutes stays previous during refresh");
+            check(h.State(Codex) is { ReadingNow: false, Previous: false } && h.State(Codex).LastSuccess == h.Now,
+                "3.1-3 a new success replaces the pending value");
         }
     }
 
@@ -442,6 +468,96 @@ internal static class QuotaP0CharacterizationTests
         }
         check(ParseAuth(0, """{"loggedIn":true,"authMethod":"SYNTHETIC-PRIVATE"}""") == Unknown,
             "3.2-5 unrecognized authentication method is discarded");
+    }
+
+    private static async Task LoginRequiredCacheAsync(string directory, Action<bool, string> check)
+    {
+        string path = Database(directory, "login-required");
+        using (var h = new QuotaP0Harness(path, hasWeb: true, enabled: true))
+        {
+            h.CliRead = (_, _) => Task.FromResult(AntigravityUsageTests.Reading(Epoch));
+            await h.ReadCliAsync(Antigravity);
+            await h.ReadWebAsync();
+            check(h.CacheJson(WebGeminiKey) is not null && h.CacheJson(QuotaCacheAdapter.AntigravityKey) is not null,
+                "3.3-3 both successful readings were persisted");
+            h.Now = Epoch.AddMinutes(30);
+            h.WebRead = _ => Task.FromResult(WebSignedOut);
+            h.CliRead = (_, _) => throw new QuotaReadException(QuotaFailureKind.LoginRequired, "synthetic.login");
+            await h.ReadWebAsync();
+            check(h.CacheJson(WebGeminiKey) is null && h.CacheJson(QuotaCacheAdapter.AntigravityKey) is not null,
+                "3.3-3 Gemini login expiry deletes only the web cache");
+            await h.ReadCliAsync(Antigravity);
+            check(h.CacheJson(QuotaCacheAdapter.AntigravityKey) is null && h.State(Antigravity).LastSuccess is null,
+                "3.3-3 Antigravity login expiry also deletes the saved success");
+        }
+
+        using var restart = new QuotaP0Harness(path, hasWeb: true, enabled: true);
+        restart.Now = Epoch.AddHours(1);
+        restart.WebRead = _ => Task.FromResult(GeminiUsagePageLoad.LoadFailed);
+        restart.CliRead = (_, _) => throw new IOException("Synthetic offline");
+        restart.Start();
+        try
+        {
+            foreach (var provider in new[] { Gemini, Antigravity })
+            {
+                await WaitAsync(() => restart.State(provider) is { Attempted: not null, ReadingNow: false });
+                check(restart.State(provider) is { Rows.Count: 0, LastSuccess: null, CacheError: "" } &&
+                    restart.Panel(provider).Rows.All(row => row.UsedPercent is null),
+                    $"3.3-3 {provider} cannot display a signed-out cache after restart and an ordinary failure");
+            }
+        }
+        finally { await restart.StopAsync(); }
+    }
+
+    private static async Task LoginRequiredDeleteAsync(string directory, Action<bool, string> check)
+    {
+        string path = Database(directory, "login-delete");
+        using var h = new QuotaP0Harness(path, hasWeb: true, enabled: true);
+        await h.ReadWebAsync();
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;";
+            command.ExecuteNonQuery();
+            h.WebRead = _ => Task.FromResult(WebSignedOut);
+            h.RequestWeb();
+            await h.ReadWebAsync();
+            check(h.State(Gemini) is { Rows.Count: 0, LastSuccess: null, CacheError.Length: > 0 } &&
+                h.CacheJson(WebGeminiKey) is not null, "3.3-3 failed deletion reports CacheError without restoring the value");
+            command.CommandText = "DROP TRIGGER reject_delete";
+            command.ExecuteNonQuery();
+        }
+
+        using (var held = await h.PauseCacheAsync())
+        {
+            h.RequestWeb();
+            var retry = h.ReadWebAsync();
+            check(!retry.IsCompleted && h.State(Gemini).WebOutcome == "LoginRequired",
+                "3.3-3 another login failure retries deletion even without an in-memory success");
+            h.EnableWeb(false);
+            held.Dispose();
+            await retry.WaitAsync(Limit);
+            check(h.CacheJson(WebGeminiKey) is null && h.State(Gemini) is { WebEnabled: false, CacheError: "" },
+                "3.3-5 off cannot cancel an accepted invalidation or receive its completion");
+        }
+        h.EnableWeb(true);
+        h.WebRead = _ => Task.FromResult(WebOk);
+        await h.ReadWebAsync();
+        using (var held = await h.PauseCacheAsync())
+        {
+            h.RequestWeb();
+            h.WebRead = _ => Task.FromResult(WebSignedOut);
+            var expired = h.ReadWebAsync();
+            var logout = h.LogoutCacheAsync();
+            h.EnableWeb(true);
+            h.WebRead = _ => Task.FromResult(WebOk);
+            held.Dispose();
+            await expired.WaitAsync(Limit);
+            await Task.WhenAll(logout, h.ReadWebAsync()).WaitAsync(Limit);
+            check(h.CacheJson(WebGeminiKey) is not null && h.State(Gemini) is { WebOutcome: "Ok", CacheError: "" },
+                "3.3-5 queued login expiry and logout cannot erase the next generation's successful save");
+        }
     }
 
     private static async Task DisplayAndCacheAsync(string directory, Action<bool, string> check)

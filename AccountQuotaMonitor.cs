@@ -100,6 +100,9 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             earlyResetLog?.TryUpdate(attemptId, outcome, reason);
     }
 
+    private static bool PreviousOrOverdue(QuotaState state, DateTimeOffset now) =>
+        state.IsPrevious || (state.NextCheckUtc is { } next && now > next.AddMinutes(5));
+
     public IReadOnlyList<QuotaState> Snapshot()
     {
         lock (sync)
@@ -111,7 +114,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                 var state = entry.State;
                 return state with
                 {
-                    IsPrevious = state.IsPrevious || (state.NextCheckUtc is { } next && now > next.AddMinutes(5)) ||
+                    IsPrevious = PreviousOrOverdue(state, now) ||
                         (state.LastSuccessfulCheckUtc is { } success && now < success.AddMinutes(-5)),
                     Auth = entry.Auth?.Latest ?? state.Auth
                 };
@@ -301,15 +304,15 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                     return;
                 }
                 entry.DeferredUntilUtc = null;
-                if (traits.EmitsObservations)
-                {
-                    attemptId = Guid.NewGuid().ToString("N");
-                    attempted = utcNow().ToUniversalTime();
-                }
+                attempted = utcNow().ToUniversalTime();
+                if (traits.EmitsObservations) attemptId = Guid.NewGuid().ToString("N");
                 generation = entry.Generation;
                 entry.ActiveRead = linked;
                 entry.ManualRequested = false;
-                entry.State = entry.State with { IsRefreshing = true, NextCheckUtc = null };
+                entry.State = entry.State with
+                {
+                    IsRefreshing = true, IsPrevious = PreviousOrOverdue(entry.State, attempted), NextCheckUtc = null
+                };
                 started = true;
             }
             RaiseChanged();
@@ -319,7 +322,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             var result = await ReadAsync(entry.Source, () => sourceTime ??= utcNow().ToUniversalTime(),
                 linked.Token).ConfigureAwait(false);
             var now = sourceTime ?? utcNow().ToUniversalTime();
-            Task<string>? cacheWrite = null;
+            Task<string>? cacheUpdate = null;
             lock (sync)
             {
                 if (generation != entry.Generation) return;
@@ -344,13 +347,14 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                 if (traits.EmitsObservations && plan is not null)
                     diagnostic = new(provider.ToString(), attempted, now, plan.NextCheckUtc, plan.Reason.ToString(),
                         plan.SelectedResetUtc, reading is not null, entry.Failures, entry.Anchors.Length);
-                if (reading is not null)
+                // Queue accepted cache changes on the same store as logout before releasing the state lock.
+                if (clear)
+                    cacheUpdate = DeleteExpiredCacheAsync(entry);
+                else if (reading is not null)
                 {
                     if (historyRecorder is not null && QuotaHistory.Providers.Contains(provider))
                         history = new(reading, now, traits.Presentation.ApproximateReset, result.ResetPrecisionMinutes);
-                    // Queue the write on the store before allowing a concurrent off/delete.
-                    // The SQLite work and the wait both run outside this lock.
-                    cacheWrite = WriteCacheAsync(entry, reading, now, linked.Token);
+                    cacheUpdate = WriteCacheAsync(entry, reading, now, linked.Token);
                     if (traits.EmitsObservations)
                     {
                         QuotaPreviousSuccess? previous = old.Reading is not null && old.LastSuccessfulCheckUtc is { } previousAt
@@ -360,9 +364,9 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
                     }
                 }
             }
-            if (cacheWrite is not null)
+            if (cacheUpdate is not null)
             {
-                string cacheError = await cacheWrite.ConfigureAwait(false);
+                string cacheError = await cacheUpdate.ConfigureAwait(false);
                 lock (sync)
                     if (generation == entry.Generation) entry.State = entry.State with { CacheError = cacheError };
             }
@@ -446,6 +450,17 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
             return snapshot;
         }
         catch (InvalidDataException) { throw new QuotaReadException(QuotaFailureKind.FormatChanged, "validate.reading"); }
+    }
+
+    private static async Task<string> DeleteExpiredCacheAsync(SourceRun entry)
+    {
+        try
+        {
+            // Once login expiry is accepted, switching off must not cancel invalidation.
+            await entry.Source.Cache.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
+            return "";
+        }
+        catch { return "한도 캐시 삭제 실패"; }
     }
 
     private static async Task<string> WriteCacheAsync(SourceRun entry, QuotaReading reading, DateTimeOffset now, CancellationToken token)
