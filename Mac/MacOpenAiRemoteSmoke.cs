@@ -540,10 +540,11 @@ internal static class MacOpenAiRemoteSmoke
         await VerifyOriginTokenPairingAsync();
         await VerifyUnknownPreviousOriginAsync();
         await VerifyRefreshBeforeRestoreAsync();
+        await VerifyDailyLimitBeforeRestoreAsync();
         await VerifyAutoResumeAfterLoginRequiredAsync();
         await VerifyLoginRequiredDeleteFailureAsync();
 
-        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, stored token never sent to another or unknown site, cache restore before first refresh, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
+        return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, stored token never sent to another or unknown site, cache restore before first refresh, daily limit kept by a refresh right after a restart, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
     }
 
     // Verifies that replacing origin/token never pairs a new token with the old origin when settings persistence fails.
@@ -944,6 +945,56 @@ internal static class MacOpenAiRemoteSmoke
             }
             finally { Directory.Delete(directory, recursive: true); }
         }
+    }
+
+    // A manual refresh right after a restart, before the saved daily count was read, must still stop at the daily limit.
+    private static async Task VerifyDailyLimitBeforeRestoreAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-limit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            DateTimeOffset clock = new(2035, 5, 3, 3, 0, 0, TimeSpan.Zero);
+            const int limit = ApiCreditMonitor.DailyRefreshLimit;
+            var spent = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, ApiCreditMonitor.KstDateKey(clock), limit);
+            await store.WriteApiCreditDailyCountAsync(ApiCreditProvider.OpenAI, spent);
+            MacOpenAiRemoteSettings.Save(Path.Combine(directory, MacOpenAiRemoteSettings.FileName),
+                new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false));
+            var secrets = new FakeSecretStore();
+            secrets.Values[MacOpenAiRemoteCredits.KeychainAccount(directory)] = SyntheticToken;
+            var http = new HttpRecorder();
+            var notes = new List<(string Text, bool Error, bool Open)>();
+            var releaseRestore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var controller = new MacOpenAiRemoteCredits(
+                store, secrets, new FakeSetupPrompt(),
+                (text, error, open) => notes.Add((text, error, open)),
+                () => { },
+                new FakeHttpHandler(http, (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))),
+                () => clock,
+                beforeBackgroundRestore: () => releaseRestore.Task);
+
+            controller.Start();
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(http.Requests == 0 && !controller.State.IsRefreshing &&
+                  await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) == spent &&
+                  notes is [(var blocked, false, true)] && blocked == ApiCreditPanelModel.RefreshBlockMessage(
+                      new(false, ApiCreditRefreshBlockReason.DailyLimitReached, 0, limit, limit)),
+                "a refresh right after a restart went over the daily limit or was not explained.");
+
+            // The next KST day reads again.
+            releaseRestore.TrySetResult();
+            await controller.RestoreTask;
+            clock = clock.AddDays(1);
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(http.Requests == 1 && await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) is { Count: 1 } next &&
+                  next.DateKst == ApiCreditMonitor.KstDateKey(clock), "the next KST day did not read again.");
+            await controller.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     // The automatic loop stops on LoginRequired. A later manual read that succeeds must start it again.

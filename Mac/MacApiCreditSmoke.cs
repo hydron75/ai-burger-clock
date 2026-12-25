@@ -1,6 +1,7 @@
 using AppKit;
 using CoreGraphics;
 using Foundation;
+using Microsoft.Data.Sqlite;
 using WebKit;
 
 namespace AiBurgerClock;
@@ -256,6 +257,8 @@ internal static class MacApiCreditSmoke
         internal string BillingAccount = Account;
         // Set: page loads wait for it (holds a read back so a check sees the state before it).
         internal Task? LoadGate;
+        // Set: the page shows this text instead of the billing page.
+        internal string? PageText;
         // Null: the sign-in window stays open until CloseLogin or cancellation.
         internal Func<MacApiCreditLogin?>? Login;
         private TaskCompletionSource<MacApiCreditLogin?>? open;
@@ -280,7 +283,7 @@ internal static class MacApiCreditSmoke
             Check(provider == site.Provider && url == read.PageUrl, "a provider was asked for another page.");
             Interlocked.Increment(ref Loads);
             if (LoadGate is { } gate) await gate.WaitAsync(cancellationToken);
-            return new ApiCreditPageLoad(url, Billing(read));
+            return new ApiCreditPageLoad(url, PageText ?? Billing(read));
         }
 
         public Task DeleteStoreAsync()
@@ -336,8 +339,11 @@ internal static class MacApiCreditSmoke
         await VerifyIndependenceAsync();
         await VerifyAccountChangeAsync();
         await VerifyClaudeSignInFromOffAsync();
+        foreach (MacApiCreditSite site in MacApiCreditSite.All) await VerifyFailedCacheDeleteAsync(site);
+        await VerifyClaudeSignInRequiredAsync();
         return "credit menus off/sign-in/one read/60 s notice/restart without a read/off/pending logout/quit with the window open " +
-               "(both providers), and one provider's logout leaving the other alone";
+               "(both providers), one provider's logout leaving the other alone, a sign-in that cannot drop the previous reading staying off, " +
+               "and a Claude sign-in after sign-in required reading at once";
     }
 
     private static async Task<ApiCreditRowText> ReadingAsync(MacApiCredits credits)
@@ -479,6 +485,26 @@ internal static class MacApiCreditSmoke
             await broken.Action;
             Check(logins == 1 && Saved().Enabled, "sign-in after the clean-up logout did not work.");
             await broken.StopAsync();
+
+            // A setting file that cannot be opened for a moment is unreadable too, not a first start: this one holds an
+            // unfinished logout.
+            MacApiCredits.Save(site, settingsPath, new(LogoutPending: true), null);
+            string unfinished = File.ReadAllText(settingsPath);
+            MacApiCredits locked;
+            using (new FileStream(settingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) locked = Create();
+            Check(locked.SettingsUnreadable && !locked.Settings.Enabled, "a setting file that could not be opened was taken as a first start.");
+            locked.Start();
+            locked.Login();
+            await locked.Action;
+            locked.UpdateMenu();
+            Check(!locked.Items.Login && logins == 1 && File.ReadAllText(settingsPath) == unfinished,
+                "a setting file that could not be opened did not block sign-in or was overwritten.");
+            locked.Logout();
+            await locked.Action;
+            locked.UpdateMenu();
+            Check(locked.Items.Login && Saved() == new ApiCreditProviderSettings(),
+                "a completed logout did not allow sign-in again after an unopened setting file.");
+            await locked.StopAsync();
             Check(Directory.GetFiles(directory, "*.tmp").Length == 0, "the setting save left a temporary file.");
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -565,6 +591,98 @@ internal static class MacApiCreditSmoke
             await Task.Delay(200);
             Check(restarted.Settings.Enabled && !ShowsAmount(restarted), "a restart brought the previous Claude reading back.");
             await restarted.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // A sign-in to another account whose previous reading cannot be deleted must stay off, on disk too: otherwise a restart
+    // would show the previous account's balance as the new one's.
+    private static async Task VerifyFailedCacheDeleteAsync(MacApiCreditSite site)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "api-credit-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            const string other = "02AAAA-BBBBBB-CCCCCC";
+            string databasePath = Path.Combine(directory, "burgerclock.db");
+            string settingsPath = Path.Combine(directory, MacApiCredits.SettingsFile(site));
+            var store = new UsageStore(databasePath);
+            await store.InitializeAsync();
+            void Execute(string sql)
+            {
+                using var connection = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
+                connection.Open();
+                using SqliteCommand command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            var web = new FakeWeb(site) { Login = () => SignedIn(site) };
+            var notes = new List<(string Text, bool Error, bool Open)>();
+            MacApiCredits Create() => new(site, store, web, (text, error, open) => notes.Add((text, error, open)), () => { });
+            MacApiCredits credits = Create();
+            credits.Start();
+            credits.Login();
+            await credits.Action;
+            await ReadingAsync(credits);
+            credits.Off();
+            await credits.Action;
+            notes.Clear();
+
+            Execute("CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+            web.BillingAccount = other;
+            web.Login = () => SignedIn(site, other);
+            credits.Login();
+            await credits.Action;
+            Check(await store.ReadApiCreditCacheAsync(site.Provider) is not null, "the failed delete fixture deleted the reading.");
+            var saved = MacApiCredits.Load(site, settingsPath);
+            Check(!saved.Settings.Enabled && saved.AccountId == (site.PicksAccount ? Account : null) && web.Loads == 1 &&
+                  notes is [(var failed, true, true)] && failed == MacApiCredits.FailedText(site) &&
+                  MacApiCredits.Section([credits], DateTimeOffset.UtcNow) is null,
+                $"a {site.Name} sign-in went on although the previous reading could not be deleted.");
+            await credits.StopAsync();
+
+            MacApiCredits restarted = Create();
+            restarted.Start();
+            Check(!restarted.Settings.Enabled && MacApiCredits.Section([restarted], DateTimeOffset.UtcNow) is null && web.Loads == 1,
+                $"a restart after the failed delete brought the previous {site.Name} reading back.");
+            Execute("DROP TRIGGER reject_delete;");
+            restarted.Login();
+            await restarted.Action;
+            await ReadingAsync(restarted);
+            Check(web.Loads == 2 && MacApiCredits.Load(site, settingsPath) is var next && next.Settings.Enabled &&
+                  next.AccountId == (site.PicksAccount ? other : null), "the repeated sign-in did not finish.");
+            await restarted.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Claude on, but its page asked for a sign-in: the sign-in that follows reads at once, inside the 60 s wait that the
+    // failed read started.
+    private static async Task VerifyClaudeSignInRequiredAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "api-credit-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new UsageStore(Path.Combine(directory, "burgerclock.db"));
+            await store.InitializeAsync();
+            var web = new FakeWeb(Claude) { Login = () => SignedIn(Claude), PageText = "Verify you are human" };
+            var claude = new MacApiCredits(Claude, store, web, (_, _, _) => { }, () => { });
+            claude.Start();
+            claude.Login();
+            await claude.Action;
+            for (int turn = 0; turn < 250 && claude.State is not { IsRefreshing: false, Failure: not null }; turn++) await Task.Delay(20);
+            claude.UpdateMenu();
+            Check(claude.State is { Mode: ApiCreditSourceMode.Active, Failure.Kind: ApiCreditFailureKind.LoginRequired } && web.Loads == 1 &&
+                  claude.State.CooldownUntilUtc > DateTimeOffset.UtcNow && claude.Items.Login,
+                "the sign-in required fixture is not active, waiting and open to a sign-in.");
+            web.PageText = null;
+            claude.Login();
+            await claude.Action;
+            await ReadingAsync(claude);
+            Check(web.Loads == 2 && claude.State.Failure is null, "a Claude sign-in after sign-in required did not read once at once.");
+            await claude.StopAsync();
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

@@ -574,9 +574,10 @@ internal sealed partial class MacApplication
                     throw new InvalidOperationException("A smoke run that never reached its checks would report exit code 0.");
             }
             string verdict = skippedScreenChecks.Count == 0 ? "PASS" : $"PASS with {skippedScreenChecks.Count} screen checks SKIPPED (not verified)";
-            Console.WriteLine($"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {aiStudioReaderResult}, {aiStudioPanelResult}, {creditPanelResult}, {creditScriptResult}, {creditLoopResult}, {creditMenuResult}, {openAiRemoteResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), record picked during start-up (tracked for shutdown, saved at the moment it was picked), injected quota countdown; no account/network/settings changes.");
+            string summary = $"{verdict}: bundle version, menu-tracking countdown timer, 20pt menu icon white/dark disc + color glyph light/dark 1x-2x pixels (glyph contrast min {iconContrast:0.0}:1), left/right/control-click routing, right-click menu, popover open/close/reopen, shared panel text/record menu/quota lines, {activationResult}, tone contrast >= 4.5:1 light+dark (min {weakest:0.0}:1), card text x = quota box text x ({layout.BoxTextX:0}pt; titles {layout.TitleX:0}pt), whole-card click/quota boxes read-only, shared quota title, usage bars (0% empty/100% full, provider colors >= 3:1 light+dark min {barWeakest:0.0}:1, muted when previous/elapsed, none without a value), time layer (tint-track/tint-used >= 1.5:1 min {tintWeakest:0.0}:1, marker >= 3:1 min {markerWeakest:0.0}:1 light+dark, dark tint-used >= 2.0:1 min {darkSeparationWeakest:0.0}:1, marker position/end points, hidden states, spoken row = shared reading text once), one shared Provider detail per quota box, four provider cards incl. xAI (same heading width, card size and spacing: {cardGeometry}; whole-card click only, detail without the usage link), five quota boxes in the shared order (Gemini fixed notice only while no reader is registered, Antigravity waiting row, xAI weekly credits; every line reachable on both screen sizes), popover {layout.Size.Width:0}x{layout.Size.Height:0}pt (this screen usable {layout.UsableHeight:0}pt; 1280x800 {standard.Height:0}pt not cut off, quota area {standardQuota:0}pt scrolling, every control reachable; 1024x640 {small.Height:0}pt not cut off, quota area {smallQuota:0}pt, whole panel {smallScroll.Document:0}pt scrolling, every control reachable), 1,000-char note limit, temporary SQLite, four events/notes via shared factory, {displayResult}, {permissionResult}, {layoutKeyResult}, {notificationImageResult}, {recoveryResult}, {earlyResetResult}, {earlyResetControllerResult}, {decisionLogResult}, {lateCallbackResult}, {earlyResetUiResult}, {geminiOffResult}, {geminiWebReadingResult}, {geminiWebMenuResult}, {geminiWebBackendResult}, {geminiWebPanelResult}, {antigravityCliResult}, {antigravityPanelResult}, {claudeAuthPanelResult}, {loginSectionResult}, {claudeAuthWarningResult}, {xaiQuotaResult}, {detailTipResult}, {aiStudioReaderResult}, {aiStudioPanelResult}, {creditPanelResult}, {creditScriptResult}, {creditLoopResult}, {creditMenuResult}, {openAiRemoteResult}, {quotaRowResult}, {diagnosticResult}, statistics (shared text, explanation fits, Mac empty-state hint), record picked during start-up (tracked for shutdown, saved at the moment it was picked), a record still being saved when quit starts (shutdown waits for it), injected quota countdown; no account/network/settings changes.";
             smokeAnchorWindow?.Close();
-            ExitCode = 0;
+            // The last check runs during the quit below, and only it reports the pass and sets exit code 0.
+            pendingWrites.Add(VerifyShutdownWaitsAsync(summary));
         }
         catch (Exception error)
         {
@@ -586,5 +587,33 @@ internal sealed partial class MacApplication
         }
         // Queue instead of calling during initialization: shutdown must await initialization, not itself.
         BeginInvokeOnMainThread(() => NSApplication.SharedApplication.Terminate(null));
+    }
+
+    // Quit while a record is still being saved: shutdown must wait for it. If it does not, the process ends before this
+    // finishes, without the pass line and with exit code 1.
+    private async Task VerifyShutdownWaitsAsync(string summary)
+    {
+        try
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            DateTimeOffset pickedAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3 * 60);
+            Task record = BeginRecord(ProviderKind.Claude, UsageEventType.Slow, false, release.Task, pickedAt);
+            for (int turn = 0; turn < 500 && !stopping; turn++) await Task.Delay(20);
+            await Task.Delay(500);
+            if (!stopping || stopped || record.IsCompleted)
+                throw new InvalidOperationException("The shutdown check did not run while the app was quitting.");
+            release.SetResult();
+            await record;
+            var (saved, _) = await store.ReadUsageWithSkippedAsync(null, CancellationToken.None);
+            if (saved.Count != 6 || saved.Count(item => item.TimestampUtc == pickedAt) != 1)
+                throw new InvalidOperationException("A record still being saved when quit started was lost.");
+            Console.WriteLine(summary);
+            ExitCode = 0;
+        }
+        catch (Exception error)
+        {
+            ExitCode = 1;
+            Console.Error.WriteLine("FAIL: " + error.Message);
+        }
     }
 }
