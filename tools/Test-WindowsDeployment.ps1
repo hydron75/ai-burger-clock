@@ -8,6 +8,7 @@ if (-not $IsWindows) { throw 'Windows filesystem semantics are required.' }
 $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'WindowsDeployment.ps1')
 $sourceArchiveImplementation = (Get-Command Invoke-WDSourceArchive).ScriptBlock
+$dryRunBody = (Get-Command Invoke-WDDryRun).Definition
 $fixedRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.ai-burger-clock-tests'
 $slotRoot = Join-Path $fixedRoot "deployment-fixtures/$Slot"
 Assert-WDNoReparse $slotRoot
@@ -67,7 +68,8 @@ function Invoke-Fixture([string]$Mode = 'Success') {
     $new = [pscustomobject]@{ Path = $candidate; FileVersion = '1.0.1.0'; ProductVersion = '1.0.1+' + $newCommit; SourceCommit = $newCommit; SHA256 = Get-WDHash $candidate; Bytes = (Get-Item -LiteralPath $candidate).Length }
     $receiptPath = Join-Path $artifacts 'deployment-receipt.json'
     $receipt = [ordered]@{ Schema = 'aiburgerclock.windows-deployment'; SchemaVersion = 1; Repository = $repo; Candidate = $new; Previous = $old }
-    $state = [pscustomobject]@{ RegistrationReads = 0; DryRuns = 0; Launches = 0; Archives = 0; Lock = $null; Calls = [Collections.Generic.List[string]]::new() }
+    $state = [pscustomobject]@{ RegistrationReads = 0; DryRuns = 0; Launches = 0; Archives = 0; Lock = $null; Calls = [Collections.Generic.List[string]]::new()
+        ChangedHash = $null; RunRequests = 0; NoForceStop = $false; Kills = 0 }
     $dbHash = Get-WDHash $db
 
     if ($Mode -eq 'Wal') { [IO.File]::WriteAllText(($db + '-wal'), 'never delete') }
@@ -107,11 +109,21 @@ function Invoke-Fixture([string]$Mode = 'Success') {
             }
         } else { [pscustomobject]@{ FileVersion = '0.0.0.0'; ProductVersion = 'corrupt' } }
     }
+    function Change-FixtureByte([string]$Path) {
+        $null = Assert-WDChildPath $Path $root
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        $bytes[0] = $bytes[0] -bxor 1
+        [IO.File]::WriteAllBytes($Path, $bytes)
+        $state.ChangedHash = Get-WDHash $Path
+    }
     function Copy-Item {
         param([string]$LiteralPath, [string]$Destination)
         $null = Assert-WDChildPath $LiteralPath $root
         $null = Assert-WDChildPath $Destination $root
         Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+        if ($Mode -eq 'BackupDbSameLengthCorrupt' -and $Destination -like '*backups*burgerclock.db') {
+            Change-FixtureByte $Destination
+        }
         if (($Mode -eq 'BackupExeCorrupt' -and [IO.Path]::GetFileName($Destination) -eq 'previous.exe') -or
             ($Mode -eq 'BackupDbCorrupt' -and $Destination -like '*backups*burgerclock.db') -or
             ($Mode -eq 'SavedNewCorrupt' -and [IO.Path]::GetFileName($Destination) -eq 'deployed.exe')) {
@@ -142,10 +154,24 @@ function Invoke-Fixture([string]$Mode = 'Success') {
             [IO.File]::WriteAllText((Join-Path $data 'logs/nested/synthetic.txt'), 'changed while stopped')
         }
     }
-    function Invoke-WDDryRun([string]$Exe) {
+    function Invoke-WDDryRun([string]$Exe, [switch]$NoForceStop) {
         $null = Assert-WDChildPath $Exe $root
         $state.DryRuns++
         $state.Calls.Add('DryRun')
+        $state.NoForceStop = $NoForceStop.IsPresent
+        if ($Mode -eq 'TaskTimeout') {
+            # Run the actual timeout branch with an in-memory process. Never start the EXE.
+            $fakeProcess = [pscustomobject]@{ StartInfo = $null; StandardOutput = [IO.StringReader]::new(''); StandardError = [IO.StringReader]::new('') }
+            $fakeProcess | Add-Member ScriptMethod Start { $true }
+            $fakeProcess | Add-Member ScriptMethod WaitForExit { $false }
+            $fakeProcess | Add-Member ScriptMethod Kill { $state.Kills++ }
+            $fakeProcess | Add-Member ScriptMethod Dispose { $this.StandardOutput.Dispose(); $this.StandardError.Dispose() }
+            $body = $dryRunBody.Replace('[Diagnostics.Process]::new()', '$fakeProcess')
+            if ($body -eq $dryRunBody) { throw 'Missing dry-run process substitution' }
+            return & ([scriptblock]::Create($body)) $Exe -NoForceStop:$NoForceStop
+        }
+        if ($Mode -eq 'DryRunDatabaseSameLength') { Change-FixtureByte $db }
+        if ($Mode -eq 'DryRunLogSameLength') { Change-FixtureByte (Join-Path $data 'logs/nested/synthetic.txt') }
         if ($Mode -eq 'DryRunExit') { return 7 }
         if ($Mode -eq 'DryRunDatabase') { [IO.File]::WriteAllText($db, 'changed by a synthetic misbehaving dry-run') }
         if ($Mode -eq 'DryRunWal') { [IO.File]::WriteAllText(($db + '-wal'), 'preserve unexpected sidecar') }
@@ -155,6 +181,10 @@ function Invoke-Fixture([string]$Mode = 'Success') {
         }
         if ($Mode -eq 'SensitiveError') { throw 'TOKEN fixture-secret https://private.invalid/site account@example.invalid' }
         0
+    }
+    function Start-WDRuntimeTask([string]$Exe) {
+        Assert-Test ($Exe -eq $dist) 'Run only targets the fixture executable'
+        $state.RunRequests++
     }
     function Start-WDApp([string]$Exe) {
         $null = Assert-WDChildPath $Exe $root
@@ -170,13 +200,34 @@ function Invoke-Fixture([string]$Mode = 'Success') {
     $outside = Join-Path $root 'outside repository 한글'
     [IO.Directory]::CreateDirectory($outside) | Out-Null
     Push-Location -LiteralPath $outside
-    try { $result = Invoke-WindowsDeployment -Repository $repo -ReceiptPath $receiptPath }
+    try { $result = Invoke-WindowsDeployment -Repository $repo -ReceiptPath $receiptPath -ThroughRuntimeTask:($Mode -in 'TaskSuccess','TaskTimeout') }
     finally { Pop-Location; if ($state.Lock) { $state.Lock.Dispose() } }
     [pscustomobject]@{
         Mode = $Mode; Result = $result; State = $state; Dist = $dist; OldHash = $old.SHA256; NewHash = $new.SHA256
         CurrentHash = Get-WDHash $dist; DbHash = Get-WDHash $db; OriginalDbHash = $dbHash
         Db = $db; ReceiptPath = $receiptPath; Root = $root; Repository = $repo; InvocationDirectory = $outside
     }
+}
+
+$task = Invoke-Fixture 'TaskSuccess'
+Assert-Test ($task.Result.Succeeded -and $task.State.NoForceStop -and $task.State.RunRequests -eq 1 -and $task.State.Launches -eq 0) 'task requests Run once without direct launch'
+$timeout = Invoke-Fixture 'TaskTimeout'
+Assert-Test ($timeout.Result.Failure -eq 'DryRunTimeout' -and $timeout.State.NoForceStop -and $timeout.State.Kills -eq 0) 'task timeout never kills the dry-run process'
+Assert-Test ($timeout.State.RunRequests -eq 0 -and $timeout.State.Launches -eq 0 -and $timeout.CurrentHash -eq $timeout.OldHash) 'task timeout restores the original without launch'
+
+$backupCorrupt = Invoke-Fixture 'BackupDbSameLengthCorrupt'
+Assert-Test ($backupCorrupt.Result.Failure -eq 'DatabaseOrLogsChanged' -and
+    ($backupCorrupt.Result.Stages | Where-Object Stage -eq 'Backup').Result -eq 'Failed' -and
+    ($backupCorrupt.Result.Stages | Where-Object Stage -eq 'Replace').Result -eq 'NotRun') 'same-length backup DB corruption blocks replacement'
+Assert-Test ($backupCorrupt.DbHash -eq $backupCorrupt.OriginalDbHash -and $backupCorrupt.CurrentHash -eq $backupCorrupt.OldHash -and
+    !$backupCorrupt.State.DryRuns -and !$backupCorrupt.State.Launches) 'backup corruption preserves the original DB and executable'
+foreach ($mode in 'DryRunDatabaseSameLength','DryRunLogSameLength') {
+    $case = Invoke-Fixture $mode
+    $changed = if ($mode -eq 'DryRunDatabaseSameLength') { $case.Db } else { Join-Path (Split-Path $case.Db) 'logs/nested/synthetic.txt' }
+    Assert-Test ($case.Result.Failure -eq 'DatabaseOrLogsChanged' -and
+        ($case.Result.Stages | Where-Object Stage -eq 'Inspect').Result -eq 'Failed') "$mode fails inspection"
+    Assert-Test ($case.Result.Rollback -eq 'RestoredPreviousExe' -and $case.CurrentHash -eq $case.OldHash -and !$case.State.Launches -and
+        (Get-WDHash $changed) -eq $case.State.ChangedHash) "$mode restores only the executable and preserves changed data"
 }
 
 $success = Invoke-Fixture

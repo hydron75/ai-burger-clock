@@ -126,5 +126,36 @@ internal static class WindowsQuotaExportUiChecks
         Check(fixture.Http.Count == 3, "disabled UI setting stops automatic completion and heartbeat sends");
         Check(fixture.Vault.Writes == 1 && fixture.Http.Requests.All(r => r.Uri.Host == "quota.example.test"), "only fake vault and HTTP used; zero operating registration/site calls");
         window.Close();
+        await CheckExitDuringSaveAsync(Check);
+    }
+
+    private static async Task CheckExitDuringSaveAsync(Action<bool, string> check)
+    {
+        using var fixture = new WindowsQuotaExportChecks.Fixture();
+        await fixture.Service.Initialization;
+        var delayed = new WindowsQuotaExportChecks.DelayedSettings(fixture.Store);
+        using var service = new WindowsQuotaExportService(delayed, fixture.Vault,
+            new WindowsQuotaExportTransport(fixture.Vault, fixture.Http), () => fixture.States, "0.0.0-synthetic", fixture.Time);
+        await service.Initialization;
+        using var tray = new TrayApplicationContext(true, fixture.Time.GetUtcNow, enableServices: false,
+            usageStore: new UsageStore(Path.Combine(fixture.DirectoryPath, "exit.db")), mobileExportService: service,
+            notificationSink: _ => throw new InvalidOperationException("Unexpected notification"));
+        tray.StopTimerForTest();
+        await tray.Initialization;
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int exits = 0;
+        tray.ThreadExit += (_, _) => { exits++; exited.TrySetResult(); };
+        var save = service.SaveAsync(false, "https://quota.example.test", null);
+        try
+        {
+            await delayed.Writing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            tray.ExitApplication();
+            await Task.Yield();
+            check(exits == 0 && !save.IsCompleted, "tray exit waits for the pending OFF save");
+        }
+        finally { delayed.Release.TrySetResult(); }
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        check(exits == 1 && await save && !new WindowsQuotaExportSettingsStore(fixture.SettingsPath).Load().Enabled &&
+            fixture.Http.Count == 0, "tray exits once after persisting OFF without a network request");
     }
 }
