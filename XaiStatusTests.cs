@@ -336,6 +336,7 @@ internal static class XaiStatusTests
         await CheckStartupReadFailureAsync(open, true, Check);
         await CheckStartupReadFailureAsync(healthy, true, Check);
         CheckLateRestoreMerge(open, Check);
+        CheckLateRestoreAfterLiveEvidence(healthy, Check);
         foreach (string pending in new[] { "synthetic-incident", "?", "" })
         {
             var saved = healthy with
@@ -383,6 +384,59 @@ internal static class XaiStatusTests
             resolved.XaiMissingIncidents.Single() == new XaiMissingIncident(other, Now.AddHours(-2)) &&
             RecommendationPolicy.Calculate(AgentState.FullThrottle, resolved.Status) == Recommendation.Check,
             "resolving the live incident keeps another incident restored from the late cache");
+    }
+
+    // The database could not be read at startup, so live responses arrive before the cached tracking.
+    private static void CheckLateRestoreAfterLiveEvidence(ProviderStatus healthy, Action<bool, string> check)
+    {
+        ProviderStatus Read(XaiStatusFeed feed, int minutes, string rss) =>
+            feed.Parse(rss, SummaryJson, IncidentsJson, Now.AddMinutes(minutes));
+        ProviderStatus Cached(string id) => healthy with
+        {
+            Status = OfficialStatus.Unknown, CheckedAtUtc = Now.AddMinutes(-10), PendingXaiIncidentIds = id,
+            XaiMissingIncidents = [new(id, Now.AddHours(-24).AddMinutes(2))]
+        };
+
+        foreach (string id in new[] { "synthetic-incident", "?" })
+        {
+            var reappeared = new XaiStatusFeed();
+            Read(reappeared, 0, Rss(Item(state: "future-state")));
+            reappeared.Restore(Cached(id));
+            var absent = Read(reappeared, 5, EmptyRss);
+            check(absent.Status == OfficialStatus.Unknown && absent.PendingXaiIncidentIds == id &&
+                absent.XaiMissingIncidents.Single().MissingSinceUtc == Now.AddMinutes(5),
+                "an incident seen live restarts its 24-hour absence despite the older cached clock: " + id);
+        }
+
+        var resolved = new XaiStatusFeed();
+        Read(resolved, 0, Rss(Item(state: "resolved")));
+        resolved.Restore(Cached("synthetic-incident"));
+        var released = Read(resolved, 5, EmptyRss);
+        check(released is { Status: OfficialStatus.Operational, PendingXaiIncidentIds: "", XaiRecoveryUnconfirmed: false },
+            "a live resolution is not undone by an older cached incident");
+
+        // One source says resolved while another still lists it: not a resolution.
+        var conflicting = new XaiStatusFeed();
+        conflicting.Parse(Rss(Item("future-product")), SummaryJson, History(Incident(state: "resolved", components: ["grok-bot"])), Now);
+        conflicting.Restore(Cached("synthetic-incident"));
+        check(Read(conflicting, 5, EmptyRss) is { Status: OfficialStatus.Unknown, PendingXaiIncidentIds: "synthetic-incident" },
+            "a disputed live resolution keeps the cached incident");
+
+        var unseen = new XaiStatusFeed();
+        Read(unseen, 0, EmptyRss);
+        unseen.Restore(Cached("synthetic-incident"));
+        check(unseen.WithTracking(healthy) is { PendingXaiIncidentIds: "synthetic-incident", XaiMissingIncidents.Count: 1 },
+            "an incident never seen live is still restored with its cached clock");
+
+        foreach (bool outage in new[] { true, false })
+        {
+            var recovering = new XaiStatusFeed();
+            Read(recovering, 0, outage ? Rss(Item()) : EmptyRss);
+            recovering.Restore(healthy with { XaiRecoveryUnconfirmed = true });
+            var recovered = Read(recovering, 5, outage ? Rss(Item(state: "resolved")) : EmptyRss);
+            check(recovered.Status == OfficialStatus.Operational && recovered.XaiRecoveryUnconfirmed == !outage,
+                "only a new live outage replaces the cached unconfirmed recovery, outage=" + outage);
+        }
     }
 
     private static async Task CheckStartupReadFailureAsync(ProviderStatus initial, bool outage, Action<bool, string> check,

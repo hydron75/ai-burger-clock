@@ -23,6 +23,9 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
     private const int MaximumTrackedIncidents = 256;
     private readonly Dictionary<string, string> unresolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> missingSince = new(StringComparer.Ordinal);
+    // What live responses showed before a late restore (true = still open, false = resolved).
+    private readonly Dictionary<string, bool> seenOpen = new(StringComparer.Ordinal);
+    private bool problemSeen;
     private bool incompleteTracking;
     private string expiryNote = "";
     private bool recoveryUnconfirmed;
@@ -32,12 +35,13 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
     {
         if (cached.Provider != ProviderKind.Xai) return;
         if (expiryNote.Length == 0) expiryNote = cached.XaiIncidentExpiryNote;
-        recoveryUnconfirmed |= cached.XaiRecoveryUnconfirmed;
+        // A problem confirmed live starts a new recovery; the older unconfirmed one no longer applies.
+        if (!problemSeen) recoveryUnconfirmed |= cached.XaiRecoveryUnconfirmed;
         if (cached.PendingXaiIncidentIds == LostTrackingId)
         {
             if (incompleteTracking) return;
             incompleteTracking = true;
-            if (unresolved.Count > 0) return;
+            if (unresolved.Count > 0 || problemSeen || seenOpen.ContainsValue(true)) return;
             foreach (var missing in cached.XaiMissingIncidents)
                 if (missing.Id == LostTrackingId && missing.MissingSinceUtc <= cached.CheckedAtUtc)
                     missingSince[LostTrackingId] = missing.MissingSinceUtc;
@@ -53,8 +57,9 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             cached.UncertainIncidentTitle.Length > 0 ? cached.UncertainIncidentTitle : "이전 xAI 미해결 사건";
         foreach (string id in ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(MaximumTrackedIncidents))
         {
-            // No clock on a live incident means it was seen again. Never restore its old absence.
-            if (!unresolved.TryAdd(id, title)) continue;
+            // Live evidence is newer: keep a resolution, and never restore the old absence of an incident seen again.
+            bool seen = seenOpen.TryGetValue(id, out bool open);
+            if (seen && !open || !unresolved.TryAdd(id, title) || seen) continue;
             var missing = cached.XaiMissingIncidents.FirstOrDefault(item => item.Id == id);
             if (missing is not null && missing.MissingSinceUtc <= cached.CheckedAtUtc)
                 missingSince[id] = missing.MissingSinceUtc;
@@ -135,7 +140,11 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             missingSince.Remove(id);
         }
         // Seeing the same identity, even with an uncertain shape, cancels absence.
-        foreach (string id in reading.Seen) missingSince.Remove(id);
+        foreach (string id in reading.Seen)
+        {
+            missingSince.Remove(id);
+            seenOpen[id] = !reading.Resolved.Contains(id) || reading.Active.ContainsKey(id) || reading.Uncertain.ContainsKey(id);
+        }
         bool absenceConfirmed = reading.Issues.Count == 0;
         bool openIncident = reading.Uncertain.Count > 0;
         var expired = new List<string>();
@@ -170,7 +179,11 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         }
         var problems = reading.Findings.Where(item => item.Status != OfficialStatus.Operational)
             .Distinct().OrderByDescending(item => item.Status).ThenBy(item => item.Service, StringComparer.Ordinal).ToArray();
-        if (problems.Length > 0) recoveryUnconfirmed = false;
+        if (problems.Length > 0)
+        {
+            problemSeen = true;
+            recoveryUnconfirmed = false;
+        }
         if (incompleteTracking)
         {
             // The lost identities cannot be matched again. Release them like a missing incident: after

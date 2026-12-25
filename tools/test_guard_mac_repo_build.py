@@ -125,6 +125,12 @@ def main():
             ("deny", main_repo, "env FOO=1 dotnet build Mac/AiBurgerClock.Mac.csproj", "env wrapper"),
             ("deny", main_repo, "command dotnet build Mac/AiBurgerClock.Mac.csproj", "command wrapper"),
             ("deny", main_repo, "cd Mac # comment\ndotnet build -c Release", "multiline with shell comment"),
+            # A line break next to another operator, blank lines and line continuations.
+            ("deny", main_repo, "cd Mac &&\ndotnet build -c Release", "line break after &&"),
+            ("deny", main_repo, "cd Mac;\ndotnet build -c Release", "line break after ;"),
+            ("deny", main_repo, "cd Mac\n\ndotnet build -c Release", "blank line before dotnet"),
+            ("deny", main_repo, "(cd Mac;\n\ndotnet build)\nls", "blank line inside a subshell"),
+            ("deny", main_repo, "dotnet \\\n  build Mac/AiBurgerClock.Mac.csproj", "backslash line continuation"),
             # Paths written with shell variables resolve the way the shell would expand them.
             ("deny", main_repo, 'dotnet build "$PWD/Mac/AiBurgerClock.Mac.csproj"', "$PWD in project path"),
             ("deny", main_repo, "dotnet build ${PWD}/Mac -c Release", "${PWD} in project directory"),
@@ -142,6 +148,7 @@ def main():
             ("allow", main_mac, "dotnet build ../AiBurgerClock.csproj -c Release", "explicit Windows csproj from Mac"),
             ("allow", main_repo, "pushd Mac && popd && dotnet build -c Release", "popd back to root before build"),
             ("allow", main_repo, "(cd Mac && echo hi) && dotnet build -c Release", "subshell cd Mac does not leak to parent"),
+            ("allow", main_repo, "(cd Mac;\necho hi)\n\ndotnet build -c Release", "multiline subshell cd Mac does not leak to parent"),
             ("allow", main_repo, "command -v dotnet", "command -v lookup does not execute dotnet"),
             ("allow", main_repo, 'echo "cd Mac && dotnet build Mac/AiBurgerClock.Mac.csproj"', "quoted text inside echo"),
             ("allow", main_mac, "dotnet --version", "non-build dotnet query in Mac"),

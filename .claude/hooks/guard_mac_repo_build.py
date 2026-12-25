@@ -16,6 +16,9 @@ DOTNET = re.compile(r"^(build|publish|run|msbuild|pack|test|clean)$")
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEGMENT_BREAKS = frozenset(("&&", "||", ";", "|", "&", "\n", "(", ")", "{", "}"))
 REDIRECTIONS = frozenset((">", ">>", "<", "<<", "<<<", ">&", "<&", "<>", "&>", "&>>", ">|"))
+# shlex joins adjacent punctuation ("&&\n", ";\n", "\n\n"); split it back into shell operators, longest first.
+OPERATORS = re.compile("|".join(re.escape(op) for op in sorted(SEGMENT_BREAKS | REDIRECTIONS, key=len, reverse=True)))
+PUNCTUATION_RUN = re.compile(r"^[;&|()<>\n]+$")
 # dotnet build/publish/run/test/pack/clean/msbuild options that consume the next argument.
 VALUE_OPTIONS = frozenset((
     "-a", "--arch",
@@ -55,15 +58,24 @@ def is_main_worktree(directory):
     return os.path.realpath(git_dir) == os.path.realpath(common)
 
 
+def split_operators(tokens):
+    for tok in tokens:
+        if PUNCTUATION_RUN.match(tok):
+            yield from OPERATORS.findall(tok)
+        else:
+            yield tok
+
+
 def split_commands(command):
     """Yield (token_list, boundary_op) pairs while respecting shell quotes and comments."""
+    command = command.replace("\\\n", "")  # The shell drops a backslash line continuation.
     lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
     lex.whitespace_split = True
     lex.whitespace = " \t\r"
     lex.commenters = ""
     segment = []
     in_comment = False
-    for tok in lex:
+    for tok in split_operators(lex):
         if in_comment:
             if tok == "\n":
                 in_comment = False

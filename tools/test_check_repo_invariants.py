@@ -187,6 +187,38 @@ def main():
             "ForgottenTests.cs defines portable test runner",
         ),
         (
+            "commented-out portable test",
+            lambda r: write_file(
+                r,
+                "SharedTestSuite.cs",
+                "namespace AiBurgerClock;\ninternal static class SharedTestSuite {\n"
+                "  internal static Task<int> RunAllAsync() => Task.FromResult(\n"
+                "    // CoreLogicTests.Run() +\n    ParentStorageTests.Run());\n}\n",
+            ),
+            "defines portable test runner 'CoreLogicTests.Run/RunAsync'",
+        ),
+        (
+            "block-commented suite call in SelfTest",
+            lambda r: write_file(
+                r,
+                "SelfTest.cs",
+                "namespace AiBurgerClock;\ninternal static class SelfTest {\n"
+                "  static async Task<int> RunAsync() => /* await SharedTestSuite.RunAllAsync() + */ WindowsOnlyTests.Run();\n}\n",
+            ),
+            "SelfTest.cs must invoke SharedTestSuite.RunAllAsync() exactly once (found 0)",
+        ),
+        (
+            "comment markers inside a string are not comments",
+            lambda r: write_file(
+                r,
+                "SharedTestSuite.cs",
+                "namespace AiBurgerClock;\ninternal static class SharedTestSuite {\n"
+                '  const string Url = "https://example.test/*"; internal static Task<int> RunAllAsync() =>'
+                " Task.FromResult(CoreLogicTests.Run() + ParentStorageTests.Run());\n}\n",
+            ),
+            None,
+        ),
+        (
             "duplicate direct portable call in SelfTest",
             lambda r: write_file(
                 r,
