@@ -173,6 +173,18 @@ internal static class QuotaP0CharacterizationTests
             check(h.State(Codex) is { ReadingNow: false, Previous: false } && h.State(Codex).LastSuccess == h.Now,
                 "3.1-3 a new success replaces the pending value");
         }
+
+        using var web = new QuotaP0Harness(hasWeb: true, enabled: true);
+        await web.ReadWebAsync();
+        web.Now = web.State(Gemini).NextCheck!.Value + grace + TimeSpan.FromTicks(1);
+        var page = Signal<GeminiUsagePageLoad>();
+        web.WebRead = token => page.Task.WaitAsync(token);
+        var webRead = web.ReadWebAsync();
+        var webPending = web.State(Gemini);
+        page.SetResult(WebOk);
+        await webRead.WaitAsync(Limit);
+        check(webPending is { ReadingNow: true, Previous: true } && !web.State(Gemini).Previous,
+            "3.1-3 an overdue web value also stays previous until its refresh succeeds");
     }
 
     private static async Task WebScheduleAsync(Action<bool, string> check)

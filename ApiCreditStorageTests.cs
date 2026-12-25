@@ -64,6 +64,11 @@ internal static class ApiCreditStorageTests
                 ],
                 googleExpiry));
 
+        // Installed apps already store these keys, so changing one loses the saved balance or today's count.
+        Check(UsageStore.ApiCreditCacheKey(ApiCreditProvider.Claude) == "ApiCreditCache.v1.Claude" &&
+              UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.Claude) == "ApiCreditDailyCount.v1.Claude",
+            "stored API credit keys stay compatible with installed versions");
+
         await store.WriteApiCreditCacheAsync(claudeCache);
         await store.WriteApiCreditCacheAsync(openAiCache);
         await store.WriteApiCreditCacheAsync(googleCache);

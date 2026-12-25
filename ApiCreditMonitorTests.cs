@@ -46,16 +46,23 @@ internal static class ApiCreditMonitorTests
     {
         public string DatabasePath => inner.DatabasePath;
         public bool FailCacheDelete;
+        public bool FailCacheWrite;
+        public Func<Task>? AfterCacheRead;
         public Action? BeforeDelete;
         public volatile bool FailDailyCountRead;
         public int ReadDailyCountCalls;
         public int WriteDailyCountCalls;
         public Action<ApiCreditProvider>? OnReadDailyCountAttempt;
 
-        public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken) =>
-            inner.ReadApiCreditCacheAsync(provider, cancellationToken);
-        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) =>
-            inner.WriteApiCreditCacheAsync(cache, cancellationToken);
+        public async Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
+        {
+            var cache = await inner.ReadApiCreditCacheAsync(provider, cancellationToken).ConfigureAwait(false);
+            if (AfterCacheRead is { } afterRead) await afterRead().ConfigureAwait(false);
+            return cache;
+        }
+        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken cancellationToken) => FailCacheWrite
+            ? Task.FromException(new IOException("Simulated cache write failure."))
+            : inner.WriteApiCreditCacheAsync(cache, cancellationToken);
         public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken cancellationToken)
         {
             BeforeDelete?.Invoke();
@@ -264,6 +271,11 @@ internal static class ApiCreditMonitorTests
 
         await CheckLoginRequiredAsync(directory, Check);
         await CheckLoginDuringRetryAsync(Check);
+        await CheckLoginAfterLoginRequiredAsync(Check);
+        await CheckCacheFailuresAsync(directory, Check);
+        await CheckAccountSwitchDuringRestoreAsync(directory, Check);
+        await CheckAccountSwitchAtDailyLimitAsync(directory, Check);
+        await CheckInvalidDailyCountAsync(directory, Check);
 
         // 5. Daily cap (20/day), start-time increment on cancellation, post-login 1st read included, logout does not reset, KST midnight resets
         now = new DateTimeOffset(2035, 4, 20, 14, 0, 0, TimeSpan.Zero); // 2035-04-20 23:00 KST (1h before KST midnight)
@@ -814,6 +826,164 @@ internal static class ApiCreditMonitorTests
                 "only login recovery can run the initial read immediately after cancelling a manual retry");
             check(state.DailyCountUsed == calls && state.CooldownUntilUtc == now.AddSeconds(60),
                 "failed and cancelled reads count, and the latest read starts the normal cooldown");
+        }
+    }
+
+    private static async Task CheckLoginAfterLoginRequiredAsync(Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        string text = "Verify you are human";
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, text)));
+        using var monitor = new ApiCreditMonitor(reader, utcNow: () => now, timeZone: Kst);
+        monitor.SetProviderActive(provider);
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(monitor.Snapshot().Single(s => s.Provider == provider) is
+            { Failure.Kind: ApiCreditFailureKind.LoginRequired, CooldownUntilUtc: not null },
+            "the login-required read has ended and started its cooldown");
+
+        text = ClaudeOkText;
+        now = now.AddSeconds(1);
+        var completed = new List<ApiCreditRefreshKind>();
+        monitor.ReadCompleted += (_, kind) => completed.Add(kind);
+        monitor.SetProviderActive(provider);
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(completed is [ApiCreditRefreshKind.LoginInitial] && reader.Calls == 2 &&
+              monitor.Snapshot().Single(s => s.Provider == provider).Reading is not null,
+            "a login one second after a finished login-required read is checked immediately");
+    }
+
+    private static async Task CheckCacheFailuresAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.OpenAI;
+        var settings = new ApiCreditSettings(OpenAI: new(Enabled: true));
+        var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-cache-failures.db"));
+        await db.InitializeAsync();
+        var store = new FaultyApiCreditStore(db);
+        string text = OpenAiOkText;
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, text)));
+        async Task Refresh(ApiCreditMonitor monitor)
+        {
+            now = now.AddMinutes(2);
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "synthetic read accepted");
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+        }
+
+        using (var monitor = new ApiCreditMonitor(reader, store, settings, () => now, Kst))
+        {
+            await Refresh(monitor);
+            store.FailCacheDelete = true;
+            text = "Verify you are human";
+            await Refresh(monitor);
+            store.FailCacheWrite = true;
+            text = OpenAiOkText;
+            await Refresh(monitor);
+            var unsaved = monitor.Snapshot().Single(s => s.Provider == provider);
+            check(unsaved.Reading is not null && unsaved.CacheError.Length > 0 && await db.ReadApiCreditCacheAsync(provider) is not null,
+                "a successful read that cannot be saved leaves the invalidated SQLite row in place");
+        }
+        store.FailCacheWrite = false;
+        using (var restarted = new ApiCreditMonitor(reader, store, settings, () => now, Kst))
+        {
+            await restarted.RestoreCacheAsync(provider);
+            check(restarted.Snapshot().Single(s => s.Provider == provider) is
+                { Reading: null, Failure.Kind: ApiCreditFailureKind.LoginRequired },
+                "a failed save keeps the invalidated balance blocked after restart");
+        }
+
+        using var logout = new ApiCreditMonitor(reader, store, settings, () => now, Kst);
+        logout.SetProviderOff(provider);
+        bool failed = false;
+        try { await logout.ClearCacheAsync(provider); }
+        catch (IOException) { failed = true; }
+        check(failed && await db.ReadApiCreditCacheAsync(provider) is not null,
+            "an explicit logout or account change reports a failed cache deletion");
+        store.FailCacheDelete = false;
+        await logout.ClearCacheAsync(provider);
+        check(await db.ReadApiCreditCacheAsync(provider) is null, "the failed cache deletion can be retried");
+    }
+
+    private static async Task CheckAccountSwitchDuringRestoreAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.GoogleAi;
+        var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-switch-restore.db"));
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, GoogleOkText)));
+        using (var first = new ApiCreditMonitor(reader, db, utcNow: () => now, timeZone: Kst))
+        {
+            first.SetProviderActive(provider, SyntheticGoogleId);
+            await first.RefreshProviderIfRequestedAsync(provider);
+        }
+        var cacheRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new FaultyApiCreditStore(db) { AfterCacheRead = () => { cacheRead.TrySetResult(); return release.Task; } };
+        using var monitor = new ApiCreditMonitor(reader, store,
+            new ApiCreditSettings(GoogleAi: new(Enabled: true), GoogleBillingAccountId: SyntheticGoogleId), () => now, Kst);
+        var restore = monitor.RestoreCacheAsync(provider);
+        try
+        {
+            await cacheRead.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            monitor.SetProviderOff(provider);
+            await monitor.ClearCacheAsync(provider);
+            monitor.SetProviderActive(provider, "0F0F0F-ABCDEF-654321");
+        }
+        finally { release.TrySetResult(); }
+        await restore.WaitAsync(TimeSpan.FromSeconds(5));
+        check(monitor.Snapshot().Single(s => s.Provider == provider) is
+            { Mode: ApiCreditSourceMode.Active, Reading: null, LastSuccessfulCheckUtc: null },
+            "a late cache read cannot show the previous billing account's balance under the new account");
+    }
+
+    private static async Task CheckAccountSwitchAtDailyLimitAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.GoogleAi;
+        var now = new DateTimeOffset(2035, 4, 15, 14, 0, 0, TimeSpan.Zero); // 23:00 KST
+        var store = new UsageStore(Path.Combine(directory, "api-credit-switch-limit.db"));
+        await store.WriteApiCreditDailyCountAsync(provider,
+            new(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", ApiCreditMonitor.DailyRefreshLimit - 1));
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, GoogleOkText)));
+        using var monitor = new ApiCreditMonitor(reader, store, utcNow: () => now, timeZone: Kst);
+        monitor.SetProviderActive(provider, SyntheticGoogleId);
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(reader.Calls == 1 && monitor.Snapshot().Single(s => s.Provider == provider).DailyCountUsed ==
+              ApiCreditMonitor.DailyRefreshLimit, "the last allowed read of the KST day runs");
+        monitor.SetProviderOff(provider);
+        await monitor.ClearCacheAsync(provider);
+        monitor.SetProviderActive(provider, "0F0F0F-ABCDEF-654321");
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(reader.Calls == 1 && monitor.GetRefreshAvailability(provider).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
+            "changing the billing account cannot exceed the daily limit");
+        now = now.AddHours(1);
+        check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "KST midnight lifts the limit");
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(reader.Calls == 2 && monitor.Snapshot().Single(s => s.Provider == provider).DailyCountUsed == 1,
+            "the new billing account is read on the next KST day");
+    }
+
+    private static async Task CheckInvalidDailyCountAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        foreach (var (version, stored) in new[] { (UsageStore.ApiCreditDailyCountVersion + 1, 3), (UsageStore.ApiCreditDailyCountVersion, -1) })
+        {
+            string label = $"stored daily count version {version}, count {stored}";
+            var now = new DateTimeOffset(2035, 4, 26, 14, 30, 0, TimeSpan.Zero); // 23:30 KST
+            var db = new UsageStore(Path.Combine(directory, $"api-credit-invalid-count-{version}.db"));
+            await db.InitializeAsync();
+            await WriteRawMetadataAsync(db.DatabasePath, UsageStore.ApiCreditDailyCountKey(provider),
+                $$"""{"version":{{version}},"dateKst":"2035-04-26","count":{{stored}}}""");
+            var store = new FaultyApiCreditStore(db);
+            var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
+            using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+            monitor.RequestProviderRefresh(provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            check(reader.Calls == 0 && store.WriteDailyCountCalls == 0 &&
+                  monitor.GetRefreshAvailability(provider).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
+                label + " blocks reads for the rest of the KST day");
+            now = now.AddMinutes(30);
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, label + " unblocks on the next KST day");
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            check(reader.Calls == 1 && (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 1, label + " is replaced by a valid count");
         }
     }
 

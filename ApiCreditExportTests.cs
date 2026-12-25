@@ -402,6 +402,15 @@ internal static class ApiCreditExportTests
                 "sender handles LoginRequired strip, transient failure keep, Off strip, provider reorder, and UTC conversion");
         }
 
+        // A failure long after the last success must not make the kept balance look newly checked.
+        var failedAt = new DateTimeOffset(2035, 4, 16, 1, 50, 0, TimeSpan.Zero);
+        var staleStates = mixedStates.Select(state => state.Provider == ApiCreditProvider.OpenAI
+            ? state with { CheckedAtUtc = failedAt } : state).ToArray();
+        var stale = ApiCreditExportContract.ParseEnvelope(ApiCreditExportContract.Serialize(
+            staleStates, SyntheticSourceId, 4, failedAt, SyntheticAppVersion)).Providers.Single(p => p.Provider == "OpenAI");
+        Check(stale.State == "ok" && stale.CheckedAtUtc == kstCheck && failedAt - stale.CheckedAtUtc == TimeSpan.FromHours(25),
+            "checkedAtUtc stays at the last success when a later read fails");
+
         // Active with no successful check yet serializes as "none".
         var noneStates = new ApiCreditState[]
         {
@@ -459,6 +468,9 @@ internal static class ApiCreditExportTests
         Uri endpoint = ApiCreditExportContract.Endpoint(SyntheticSiteOrigin);
         Check(endpoint.AbsoluteUri == SyntheticSiteOrigin + "/api/api-credits", "Endpoint appends /api/api-credits");
         Check(ApiCreditExportContract.NormalizeSiteOrigin("  https://quota.example.test  ") == SyntheticSiteOrigin, "NormalizeSiteOrigin trims");
+        Check(ApiCreditExportContract.NormalizeSiteOrigin(SyntheticSiteOrigin + ":8443/") == SyntheticSiteOrigin + ":8443" &&
+              ApiCreditExportContract.NormalizeSiteOrigin(SyntheticSiteOrigin + ":443") == SyntheticSiteOrigin,
+            "NormalizeSiteOrigin keeps a non-default port and drops the default one");
         Check(ApiCreditExportContract.IsValidEndpoint(endpoint), "IsValidEndpoint accepts canonical endpoint");
         Check(!ApiCreditExportContract.IsValidEndpoint(new Uri("https://quota.example.test/api/quota")), "IsValidEndpoint rejects wrong path");
         ExpectThrows<ArgumentException>(() => _ = ApiCreditExportContract.Endpoint("http://quota.example.test"), "HTTP origin rejected");

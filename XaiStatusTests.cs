@@ -368,6 +368,21 @@ internal static class XaiStatusTests
                 missing.XaiMissingIncidents.Single().MissingSinceUtc == Now.AddMinutes(alreadyMissing ? 1 : 2),
                 "late cache cannot replace a live title or restart an old disappearance clock");
         }
+
+        // The first cached incident is already live; the ones after it must still be restored.
+        const string other = "synthetic-other";
+        var merged = new XaiStatusFeed();
+        merged.Parse(Rss(Item()), SummaryJson, IncidentsJson, Now);
+        merged.Restore(open with
+        {
+            CheckedAtUtc = Now.AddHours(-1), PendingXaiIncidentIds = open.IncidentId + "," + other,
+            XaiMissingIncidents = [new(other, Now.AddHours(-2))]
+        });
+        var resolved = merged.Parse(Rss(Item(state: "resolved")), SummaryJson, IncidentsJson, Now.AddMinutes(1));
+        check(resolved.Status == OfficialStatus.Unknown && resolved.PendingXaiIncidentIds == other &&
+            resolved.XaiMissingIncidents.Single() == new XaiMissingIncident(other, Now.AddHours(-2)) &&
+            RecommendationPolicy.Calculate(AgentState.FullThrottle, resolved.Status) == Recommendation.Check,
+            "resolving the live incident keeps another incident restored from the late cache");
     }
 
     private static async Task CheckStartupReadFailureAsync(ProviderStatus initial, bool outage, Action<bool, string> check,

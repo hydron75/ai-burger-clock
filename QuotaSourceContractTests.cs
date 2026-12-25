@@ -32,6 +32,10 @@ internal static class QuotaSourceContractTests
         Check(rejected && await cache.ReadAsync(default) is not null, "an active source cannot delete a cache");
 
         monitor.SetMode(provider, QuotaSourceMode.Off);
+        bool canceled = false;
+        try { await monitor.ClearCacheAsync(provider, new CancellationToken(canceled: true)); }
+        catch (OperationCanceledException) { canceled = true; }
+        Check(canceled && await cache.ReadAsync(default) is not null, "a canceled clear leaves the cache in place");
         await monitor.ClearCacheAsync(provider);
         Check(await cache.ReadAsync(default) is null && monitor.Snapshot().Single().Mode == QuotaSourceMode.Off,
             "an explicit off generation clears only its adapter without starting the monitor");
