@@ -5,6 +5,57 @@ namespace AiBurgerClock;
 
 internal static class WindowsGeminiWebUiChecks
 {
+    private static async Task CheckPendingLogoutStartupAsync(Action<bool, string> check)
+    {
+        var directory = Directory.CreateTempSubdirectory("abc-gemini-startup-");
+        try
+        {
+            var now = GeminiUsagePageTests.Now;
+            var store = new UsageStore(Path.Combine(directory.FullName, "synthetic.db"));
+            await store.InitializeAsync();
+            var page = WindowsGeminiWebChecks.ValidPage(now, TimeZoneInfo.Utc);
+            await store.SaveGeminiWebQuotaAsync(new(1, GeminiUsagePage.Parse(page, now, TimeZoneInfo.Utc).Reading!, now, []));
+            var settings = new WindowsGeminiWebSettingsStore(Path.Combine(directory.FullName, WindowsGeminiWebSettingsStore.FileName));
+            settings.Save(new(LogoutPending: true));
+            var deleting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var session = new WindowsGeminiWebChecks.FakeSession
+            {
+                HasProfile = true,
+                BeforeDelete = token => { deleting.TrySetResult(); return release.Task.WaitAsync(token); }
+            };
+            using var http = new HttpClient(new TestStatusHttpHandler());
+            using var tray = new TrayApplicationContext(true, () => now, usageStore: store, statusHttpClient: http,
+                accountQuotaClient: new TestAccountQuotaClient(() => now), geminiSession: session,
+                notificationSink: _ => throw new InvalidOperationException("Unexpected notification"));
+            tray.StopTimerForTest();
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tray.ThreadExit += (_, _) => exited.TrySetResult();
+            try
+            {
+                var root = tray.TrayIcon.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == GeminiWebText.MenuTitle);
+                root.DropDown.Opening += (_, e) => e.Cancel = true;
+                await deleting.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                root.ShowDropDown();
+                check(!tray.Initialization.IsCompleted && root.DropDownItems.Cast<ToolStripItem>().All(i => !i.Enabled),
+                    "pending Gemini logout blocks the menu during startup cleanup");
+                release.TrySetResult();
+                await tray.Initialization.WaitAsync(TimeSpan.FromSeconds(8));
+                root.ShowDropDown();
+                check(await store.ReadGeminiWebQuotaAsync() is null && session.ProfileDeletes == 1 && !session.HasProfile &&
+                    !settings.Load().LogoutPending && root.DropDownItems[0].Enabled && session.Reads == 0,
+                    "startup clears Gemini cache and profile once before enabling login without a web read");
+            }
+            finally
+            {
+                release.TrySetResult();
+                tray.ExitApplication();
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     internal static async Task RunAsync(TrayApplicationContext context, WindowsGeminiWebChecks.FakeSession session,
         Func<DateTimeOffset> clock, string? reportDirectory, Action<bool, string> check)
     {
@@ -67,6 +118,7 @@ internal static class WindowsGeminiWebUiChecks
             bitmap.Save(Path.Combine(reportDirectory, file), ImageFormat.Png);
         }
 
+        await CheckPendingLogoutStartupAsync(check);
         context.ShowWindow();
         string originalTitle = window.Text;
         window.Text += " (합성 데이터)";

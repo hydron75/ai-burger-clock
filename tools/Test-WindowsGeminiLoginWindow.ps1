@@ -37,14 +37,16 @@ internal static class Program
             StartPosition = FormStartPosition.Manual,
             Location = new Point(-10000, -10000)
         };
+        bool? showSucceeded = null;
         if (args[0] == "fixed")
-            WindowsGeminiLoginWindow.Show(form);
+            showSucceeded = WindowsGeminiLoginWindow.Show(form);
         else
             form.Show();
         var result = new
         {
             UseShowWindow = (startup.Flags & 1) != 0,
             startup.ShowCommand,
+            ShowSucceeded = showSucceeded,
             Visible = WindowsGeminiLoginWindow.IsWindowVisible(form.Handle)
         };
         File.WriteAllText(args[1], JsonSerializer.Serialize(result));
@@ -86,9 +88,11 @@ function Invoke-WindowFixture([string]$Style, [string]$Mode, [string]$Output) {
 
 $normal = Invoke-WindowFixture Normal plain normal.json
 $hidden = Invoke-WindowFixture Hidden plain hidden.json
+$normalFixed = Invoke-WindowFixture Normal fixed normal-fixed.json
 $fixed = Invoke-WindowFixture Hidden fixed fixed.json
 $passed = $normal.Visible -and $hidden.UseShowWindow -and $hidden.ShowCommand -eq 0 -and -not $hidden.Visible -and
-    $fixed.UseShowWindow -and $fixed.ShowCommand -eq 0 -and $fixed.Visible
-[pscustomobject]@{ Passed = $passed; Normal = $normal; Hidden = $hidden; Fixed = $fixed; Report = $report } |
+    $normalFixed.Visible -and $normalFixed.ShowSucceeded -and
+    $fixed.UseShowWindow -and $fixed.ShowCommand -eq 0 -and $fixed.Visible -and $fixed.ShowSucceeded
+[pscustomobject]@{ Passed = $passed; Normal = $normal; Hidden = $hidden; NormalFixed = $normalFixed; Fixed = $fixed; Report = $report } |
     ConvertTo-Json -Depth 3
 if (-not $passed) { throw 'Login visibility regression did not match the expected Win32 states.' }

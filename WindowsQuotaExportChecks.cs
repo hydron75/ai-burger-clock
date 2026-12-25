@@ -136,7 +136,7 @@ internal static class WindowsQuotaExportChecks
             ? throw new IOException("Synthetic final settings write failure") : inner.Update(enabled, siteUrl, creditsEnabled);
     }
 
-    private sealed class DelayedSettings(IWindowsQuotaExportSettingsStore inner) : IWindowsQuotaExportSettingsStore
+    internal sealed class DelayedSettings(IWindowsQuotaExportSettingsStore inner) : IWindowsQuotaExportSettingsStore
     {
         internal readonly TaskCompletionSource Writing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);

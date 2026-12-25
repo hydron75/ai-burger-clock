@@ -9,10 +9,12 @@ internal static class WindowsApiCreditChecks
     {
         internal int Calls { get; private set; }
         internal bool Fail { get; set; }
+        internal bool LoginRequired { get; init; }
 
         public Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script, CancellationToken token)
         {
             Calls++;
+            if (LoginRequired) return Task.FromResult(new ApiCreditPageLoad(url, "Verify you are human"));
             if (Fail) return Task.FromResult(ApiCreditPageLoad.LoadFailed);
             if (provider == ApiCreditProvider.GoogleAi)
                 return Task.FromResult(new ApiCreditPageLoad(url, GoogleEmpty));
@@ -25,6 +27,7 @@ internal static class WindowsApiCreditChecks
     private static async Task CheckUnreadableSettingsAsync(Control dispatcher, Action<bool, string> check)
     {
         foreach (var site in CreditSite.Supported)
+        foreach (bool locked in new[] { false, true })
         {
             string dir = Directory.CreateTempSubdirectory("abc-credit-settings-").FullName;
             try
@@ -34,18 +37,23 @@ internal static class WindowsApiCreditChecks
                 var reader = new SyntheticReader();
                 var warnings = new List<string>();
                 string settings = Path.Combine(dir, site.SettingsFile);
-                File.WriteAllText(settings, "{");
+                if (!locked) File.WriteAllText(settings, "{");
+                else if (site == CreditSite.Google) WindowsApiCredits.SaveGoogle(settings, new(LogoutPending: true), null);
+                else WindowsApiCredits.Save(settings, new(LogoutPending: true));
+                byte[] original = File.ReadAllBytes(settings);
                 string profile = Directory.CreateDirectory(Path.Combine(dir, site.Profile)).FullName;
                 string marker = Path.Combine(profile, "synthetic");
                 File.WriteAllText(marker, "");
-                var host = new WindowsApiCredits(dispatcher, store, () => { }, reader, warnings.Add);
+                WindowsApiCredits host;
+                using (locked ? File.Open(settings, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+                    host = new WindowsApiCredits(dispatcher, store, () => { }, reader, warnings.Add);
                 try
                 {
                     host.Start();
                     check(host.LoginBlocked(site.Provider) && CreditSite.Supported.Where(other => other != site)
                         .All(other => !host.LoginBlocked(other.Provider)), "only unreadable settings block login, missing files allow login");
                     check(warnings.Single().Contains("로그아웃한 뒤 다시 로그인해 주세요.") && File.Exists(marker) &&
-                        File.ReadAllText(settings) == "{", "warn without automatically deleting an unreadable session");
+                        File.ReadAllBytes(settings).SequenceEqual(original), "warn without automatically deleting an unreadable session");
                     using (File.OpenRead(settings))
                     {
                         try { await host.LogoutAsync(site.Provider); throw new InvalidOperationException("Expected locked settings."); }
@@ -67,6 +75,43 @@ internal static class WindowsApiCreditChecks
                 finally { await host.StopAsync(); }
             }
             finally { Directory.Delete(dir, true); }
+        }
+    }
+
+    private static async Task CheckProfileJunctionAsync(Control dispatcher, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("abc-credit-junction-");
+        string alias = Path.Combine(root.FullName, "alias");
+        try
+        {
+            var target = root.CreateSubdirectory("target");
+            string marker = Path.Combine(target.CreateSubdirectory(CreditSite.Claude.Profile).FullName, "synthetic");
+            File.WriteAllText(marker, "keep");
+            // Only fixed names inside a new temporary directory, no user paths in the command.
+            using var link = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c mklink /J alias target")
+            {
+                WorkingDirectory = root.FullName, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            })!;
+            await link.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            check(link.ExitCode == 0 && new DirectoryInfo(alias).ResolveLinkTarget(true)?.FullName == target.FullName,
+                "profile junction resolves inside the synthetic directory");
+            var store = new UsageStore(Path.Combine(alias, "synthetic.db"));
+            await store.InitializeAsync();
+            var host = new WindowsApiCredits(dispatcher, store, () => { }, new SyntheticReader());
+            try
+            {
+                try { await host.LogoutAsync(ApiCreditProvider.Claude); throw new InvalidOperationException("Profile junction accepted"); }
+                catch (IOException) { }
+                check(File.ReadAllText(marker) == "keep" && WindowsApiCredits.Load(Path.Combine(target.FullName,
+                    CreditSite.Claude.SettingsFile)).LogoutPending, "logout refuses an ancestor junction and preserves its target");
+            }
+            finally { await host.StopAsync(); }
+        }
+        finally
+        {
+            if (Directory.Exists(alias)) Directory.Delete(alias);
+            root.Delete(recursive: true);
         }
     }
 
@@ -120,7 +165,7 @@ internal static class WindowsApiCreditChecks
     {
         const string origin = "https://quota.example.test";
         const ApiCreditProvider provider = ApiCreditProvider.Claude;
-        foreach (string scenario in new[] { "late callback", "credential read", "queued balance", "unchanged save", "account change" })
+        foreach (string scenario in new[] { "late callback", "credential read", "queued balance", "unchanged save", "account change", "origin change" })
         {
             using var f = new WindowsQuotaExportChecks.Fixture();
             using var monitor = new ApiCreditMonitor(new SyntheticReader(), utcNow: f.Time.GetUtcNow);
@@ -150,6 +195,33 @@ internal static class WindowsApiCreditChecks
                 bridge.Off(provider, notify: true);
             };
             bridge.Completed += f.Service.CreditsCompleted;
+            if (scenario == "origin change")
+            {
+                var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                f.Vault.BeforeRead = () =>
+                {
+                    f.Vault.BeforeRead = null;
+                    reading.TrySetResult();
+                    release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                };
+                try
+                {
+                    await Read();
+                    await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    check(await f.Service.SaveAsync(true, origin + ":8443", "SYNTHETIC-ROTATED-TOKEN", creditsEnabled: true),
+                        "rotate credit destination during credential read");
+                }
+                finally { release.TrySetResult(); }
+                await f.Service.WaitForIdleAsync();
+                check(f.Http.Count == 0 && f.Service.Status.CreditSuccess is null,
+                    "old credit destination receives nothing and cannot set the new delivery result");
+                await Read();
+                await f.Service.WaitForIdleAsync();
+                check(f.Http.Count == 1 && f.Http.Last.Uri == ApiCreditExportContract.Endpoint(origin + ":8443") &&
+                    f.Service.Status.CreditSuccess == true, "only the next credit request uses the replacement destination");
+                continue;
+            }
             bool beforeDispatch = scenario is "late callback" or "credential read";
             if (beforeDispatch)
             {
@@ -407,6 +479,8 @@ internal static class WindowsApiCreditChecks
             {
                 using var dispatcher = new Control();
                 Task.Run(() => CheckUnreadableSettingsAsync(dispatcher, Check)).GetAwaiter().GetResult();
+                Task.Run(() => CheckProfileJunctionAsync(dispatcher, Check)).GetAwaiter().GetResult();
+                CheckLoginMenu(dispatcher, Check);
                 CheckCreditBars(Check);
             }
             catch (Exception ex) { error = ex; }
@@ -416,6 +490,47 @@ internal static class WindowsApiCreditChecks
         thread.Join();
         if (error is not null) throw new InvalidOperationException("Credit settings or bars", error);
         return count;
+    }
+
+    private static void CheckLoginMenu(Control dispatcher, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        var dir = Directory.CreateTempSubdirectory("abc-credit-menu-");
+        try
+        {
+            var store = new UsageStore(Path.Combine(dir.FullName, "synthetic.db"));
+            WindowsApiCredits.Save(Path.Combine(dir.FullName, CreditSite.Claude.SettingsFile), new(Enabled: true));
+            File.WriteAllText(Path.Combine(dir.FullName, CreditSite.OpenAI.SettingsFile), "{");
+            var host = new WindowsApiCredits(dispatcher, store, () => { }, new SyntheticReader { LoginRequired = true }, _ => { });
+            try
+            {
+                host.Start();
+                bool LoginEnabled(ApiCreditProvider source)
+                {
+                    using var menu = host.CreateMenu(dispatcher, source);
+                    // Exercise DropDownOpening, cancelling display before a native popup appears.
+                    menu.DropDown.Opening += (_, e) => e.Cancel = true;
+                    menu.ShowDropDown();
+                    return menu.DropDownItems.Cast<ToolStripItem>().Single(item => item.Text == ApiCreditMenuText.LoginLabel).Enabled;
+                }
+                check(!LoginEnabled(provider), "active credit login menu stays disabled");
+                check(!LoginEnabled(ApiCreditProvider.OpenAI), "unreadable settings disable the login menu");
+                check(host.Refresh(provider) == "" && SpinWait.SpinUntil(() =>
+                    host.Section?.Rows.Single().ValueText.StartsWith(ApiCreditPanelModel.LoginRequiredValue) == true,
+                    TimeSpan.FromSeconds(5)), "synthetic credit read requires login");
+                check(LoginEnabled(provider) && host.Section?.Rows.Single().Refresh.CooldownRemainingSeconds > 0,
+                    "login required enables the actual credit login menu during cooldown");
+                string marker = Path.Combine(dir.CreateSubdirectory(CreditSite.Claude.Profile).FullName, "synthetic");
+                using (File.Create(marker))
+                {
+                    try { Task.Run(() => host.LogoutAsync(provider)).GetAwaiter().GetResult(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    check(host.LoginBlocked(provider) && !LoginEnabled(provider), "unfinished logout disables the login menu");
+                }
+            }
+            finally { Task.Run(host.StopAsync).GetAwaiter().GetResult(); }
+        }
+        finally { dir.Delete(recursive: true); }
     }
 
     private static void CheckCreditBars(Action<bool, string> check)
