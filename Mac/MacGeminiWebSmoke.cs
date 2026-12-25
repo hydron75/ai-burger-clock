@@ -118,6 +118,8 @@ internal static class MacGeminiWebSmoke
     {
         internal readonly List<string> Calls = [];
         internal Action? Succeeded;
+        // Set: the data store removal does not finish before this does.
+        internal TaskCompletionSource<bool>? RemoveGate;
         internal bool RemoveResult = true;
         internal bool ThrowOnRemove;
         public bool LoginOpen { get; set; }
@@ -130,7 +132,7 @@ internal static class MacGeminiWebSmoke
         {
             Calls.Add("remove-store");
             if (ThrowOnRemove) throw new InvalidOperationException("synthetic");
-            return Task.FromResult(RemoveResult);
+            return RemoveGate?.Task ?? Task.FromResult(RemoveResult);
         }
     }
 
@@ -278,15 +280,51 @@ internal static class MacGeminiWebSmoke
             await earlier.LogoutAsync();
             Check(Kept("enabled=0\nsession=0\n"), "logout changed the saved Antigravity line.");
 
-            // Shutdown closes an open sign-in window.
+            // Shutdown closes an open sign-in window, does not wait without a logout, and nothing starts after it.
             controller.Login();
-            controller.Shutdown();
+            Task stop = controller.StopAsync(TimeSpan.FromSeconds(30));
             Check(!backend.LoginOpen, "shutdown left the sign-in window open.");
+            Check(stop.IsCompletedSuccessfully, "shutdown waited although no logout was running.");
+            backend.Calls.Clear();
+            controller.Login();
+            await controller.LogoutAsync();
+            Check(backend.Calls.Count == 0, "a sign-in or logout started after shutdown.");
+
+            // Shutdown while a logout still removes the data store: it waits for the removal, but not past its limit.
+            foreach (bool finishes in new[] { true, false })
+            {
+                var quitting = new MacGeminiWebController(MacGeminiWebSettings.Load(directory), backend, (_, _) => { });
+                quitting.Login();
+                backend.LoginOpen = false;
+                backend.Succeeded!();
+                backend.Calls.Clear();
+                backend.RemoveGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task logout = quitting.LogoutAsync();
+                stop = quitting.StopAsync(finishes ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(100));
+                if (finishes)
+                {
+                    await Task.Delay(100);
+                    Check(!stop.IsCompleted && backend.Calls[^1] == "remove-store", "shutdown did not wait for the running logout.");
+                    backend.RemoveGate.SetResult(true);
+                    await stop;
+                    Check(logout.IsCompletedSuccessfully && MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: false },
+                        "shutdown went on before the logout had finished.");
+                }
+                else
+                {
+                    await stop.WaitAsync(TimeSpan.FromSeconds(10));
+                    Check(!logout.IsCompleted && MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: true },
+                        "a logout cut off by the shutdown limit was not left open for another logout.");
+                    backend.RemoveGate.SetResult(true);
+                    await logout;
+                }
+                backend.RemoveGate = null;
+            }
         }
         finally { Directory.Delete(directory, recursive: true); }
 
         return "Gemini menu (right-click 'Gemini 사용량' with exactly 로그인… / 끄기 / 로그아웃; saved Antigravity line of earlier versions kept unchanged; 6 usable-item states (로그아웃 always usable unless busy); settings missing/garbage/on-without-session = off, round trip; " +
-               "sign-in window closed without login = no change; login = on + saved; 끄기 keeps login; logout = off -> cache -> web views -> data store, failure and exception keep retry, repeat finishes; shutdown closes sign-in)";
+               "sign-in window closed without login = no change; login = on + saved; 끄기 keeps login; logout = off -> cache -> web views -> data store, failure and exception keep retry, repeat finishes; shutdown closes sign-in, waits for a running logout up to a limit and starts nothing new)";
     }
 
     private sealed class NoClient : IAccountQuotaClient
@@ -323,7 +361,7 @@ internal static class MacGeminiWebSmoke
 
             using (var monitor = new AccountQuotaMonitor(new NoClient(), store, geminiWebReader: reader, geminiWebEnabled: true))
             {
-                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login, cancellationToken);
+                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login);
                 await Save();
                 Check(Mode(monitor) == QuotaSourceMode.Active && await Saved(), "the backend fixture did not start on with a saved reading.");
                 backend.SetEnabled(false);
@@ -337,7 +375,7 @@ internal static class MacGeminiWebSmoke
             // Started with the setting off: logout switches it off again first, which is what allows the delete.
             using (var monitor = new AccountQuotaMonitor(new NoClient(), store, geminiWebReader: reader, geminiWebEnabled: false))
             {
-                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login, cancellationToken);
+                var backend = new MacGeminiWebBackend(() => monitor, store, reader, login);
                 await Save();
                 backend.SetEnabled(false);
                 await backend.DeleteCacheAsync();
@@ -345,7 +383,7 @@ internal static class MacGeminiWebSmoke
             }
 
             // No monitor yet (start-up not finished): the saved reading is still deleted.
-            var early = new MacGeminiWebBackend(() => null, store, reader, login, cancellationToken);
+            var early = new MacGeminiWebBackend(() => null, store, reader, login);
             await Save();
             early.SetEnabled(false);
             await early.DeleteCacheAsync();
