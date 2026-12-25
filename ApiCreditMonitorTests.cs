@@ -44,7 +44,8 @@ internal static class ApiCreditMonitorTests
 
     private sealed class FaultyApiCreditStore(UsageStore inner) : IApiCreditStore
     {
-        public string DatabasePath => inner.DatabasePath;
+        public string? DatabasePathOverride;
+        public string DatabasePath => DatabasePathOverride ?? inner.DatabasePath;
         public bool FailCacheDelete;
         public bool FailCacheWrite;
         public Func<Task>? AfterCacheRead;
@@ -276,6 +277,7 @@ internal static class ApiCreditMonitorTests
         await CheckLoginAfterLoginRequiredAsync(Check);
         await CheckCacheFailuresAsync(directory, Check);
         await CheckDailyCountWriteFailureAsync(directory, Check);
+        await CheckMissedInvalidationAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
         await CheckAccountSwitchAtDailyLimitAsync(directory, Check);
         await CheckInvalidDailyCountAsync(directory, Check);
@@ -1025,6 +1027,52 @@ internal static class ApiCreditMonitorTests
         await Refresh();
         check(State() is { DailyCountUsed: 4, CacheError: "" } &&
               (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 4, "a saved count clears the error");
+    }
+
+    private static async Task CheckMissedInvalidationAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.OpenAI;
+        var settings = new ApiCreditSettings(OpenAI: new(Enabled: true));
+        foreach (bool balanceReturns in new[] { false, true })
+        {
+            var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+            var db = new UsageStore(Path.Combine(directory, $"api-credit-missed-{balanceReturns}.db"));
+            await db.InitializeAsync();
+            string marker = db.DatabasePath + ".api-credit-OpenAI.delete-pending";
+            var store = new FaultyApiCreditStore(db);
+            string text = OpenAiOkText;
+            var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, text)));
+            async Task Refresh(ApiCreditMonitor monitor)
+            {
+                now = now.AddMinutes(2);
+                check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "missed invalidation read accepted");
+                await monitor.RefreshProviderIfRequestedAsync(provider);
+            }
+
+            using (var monitor = new ApiCreditMonitor(reader, store, settings, () => now, Kst))
+            {
+                await Refresh(monitor);
+                text = "Verify you are human";
+                store.FailCacheDelete = true;
+                store.DatabasePathOverride = Path.Combine(directory, "missing-directory", "test.db");
+                await Refresh(monitor);
+                check(!File.Exists(marker) && await db.ReadApiCreditCacheAsync(provider) is not null &&
+                      monitor.Snapshot().Single(s => s.Provider == provider).CacheError == ApiCreditRemotePolicy.CacheDeleteErrorText,
+                    "neither the marker nor the deletion was saved");
+                store.DatabasePathOverride = null;
+                if (balanceReturns)
+                {
+                    text = OpenAiOkText;
+                    await Refresh(monitor);
+                }
+                await monitor.StopAsync();
+                check(File.Exists(marker) != balanceReturns, "a normal exit saves only an invalidation that is still needed");
+            }
+            using var restarted = new ApiCreditMonitor(reader, new UsageStore(db.DatabasePath), settings, () => now, Kst);
+            await restarted.RestoreCacheAsync(provider);
+            check(restarted.Snapshot().Single(s => s.Provider == provider).Reading is not null == balanceReturns,
+                "a signed-out balance stays away after a restart and a newer balance stays");
+        }
     }
 
     private static async Task CheckLoginRequiredAsync(string directory, Action<bool, string> check)

@@ -117,6 +117,8 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal string? DailyCountDateKst;
         internal int DailyCountUsed;
         internal string DailyCountWriteError = "";
+        // Neither the marker nor the SQLite deletion of a signed-out balance succeeded.
+        internal volatile bool InvalidationUnsaved;
         internal DateTimeOffset? CooldownUntilUtc;
         internal CancellationTokenSource? ActiveRead;
         internal Task? ReadCancellation;
@@ -467,7 +469,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         bool pendingDelete = false;
         try
         {
-            pendingDelete = HasPendingDelete(provider);
+            pendingDelete = DeletePendingMarker.Exists(PendingDeletePath(provider));
             if (pendingDelete)
                 error = await DeleteCacheOnLoginRequiredAsync(provider).ConfigureAwait(false);
             else
@@ -861,7 +863,8 @@ internal sealed class ApiCreditMonitor : IDisposable
         {
             await store!.WriteCacheAsync(
                 new ApiCreditCache(UsageStore.ApiCreditCacheVersion, successfulAtUtc, reading), token).ConfigureAwait(false);
-            File.Delete(PendingDeletePath(reading.Provider));
+            runs[reading.Provider].InvalidationUnsaved = false;
+            DeletePendingMarker.Clear(PendingDeletePath(reading.Provider));
             return "";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -872,34 +875,36 @@ internal sealed class ApiCreditMonitor : IDisposable
     private string PendingDeletePath(ApiCreditProvider provider) =>
         $"{store!.DatabasePath}.api-credit-{provider}.delete-pending";
 
-    private bool HasPendingDelete(ApiCreditProvider provider)
-    {
-        // Access errors must not be mistaken for a missing marker.
-        try { File.GetAttributes(PendingDeletePath(provider)); return true; }
-        catch (FileNotFoundException) { return false; }
-    }
-
     private async Task DeleteCachedReadingAsync(ApiCreditProvider provider, CancellationToken token)
     {
         await store!.DeleteCacheAsync(provider, token).ConfigureAwait(false);
-        File.Delete(PendingDeletePath(provider));
+        runs[provider].InvalidationUnsaved = false;
+        DeletePendingMarker.Clear(PendingDeletePath(provider));
     }
 
     private async Task<string> DeleteCacheOnLoginRequiredAsync(ApiCreditProvider provider)
     {
         // Invalidate before waiting for SQLite. A successful delete alone does not prove a new login.
-        try
-        {
-            using var marker = new FileStream(PendingDeletePath(provider), FileMode.CreateNew, FileAccess.Write);
-        }
-        catch (IOException) { } // Already marked, or the directory is unavailable. Still attempt the delete.
-        catch (UnauthorizedAccessException) { }
+        bool marked = DeletePendingMarker.TryCreate(PendingDeletePath(provider));
         try
         {
             await store!.DeleteCacheAsync(provider, CancellationToken.None).ConfigureAwait(false);
+            runs[provider].InvalidationUnsaved = false;
             return "";
         }
-        catch { return "저장된 API 크레딧 정보 삭제 실패"; }
+        catch
+        {
+            runs[provider].InvalidationUnsaved = !marked;
+            return "저장된 API 크레딧 정보 삭제 실패";
+        }
+    }
+
+    // Last chance before the old balance could be restored at the next start. SQLite is not tried again.
+    private void SaveMissedInvalidations()
+    {
+        foreach (var entry in runs.Values)
+            if (entry.InvalidationUnsaved && DeletePendingMarker.TryCreate(PendingDeletePath(entry.Provider)))
+                entry.InvalidationUnsaved = false;
     }
 
     private void RaiseChanged()
@@ -947,6 +952,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                 try { await run.ConfigureAwait(false); }
                 catch { }
             }
+            SaveMissedInvalidations();
         }
         finally
         {
