@@ -18,15 +18,15 @@ function Test-LaunchLogFailure([string]$Root) {
     $lock = [IO.File]::Open($log, 'CreateNew', 'Write', 'None')
     $expected = Join-Path $Root 'dist\win-x64\AI Burger Clock.exe'
     function Resolve-InteractiveArtifact { 'synthetic' }
-    function Read-WDReceipt { @{ Candidate = @{ FileVersion = '1.0.0.0'; SHA256 = 'a' * 64 } } }
     function Invoke-WindowsDeployment {
         param($Repository, $ReceiptPath, [switch]$ThroughRuntimeTask)
         Assert-Test $ThroughRuntimeTask.IsPresent 'Deploy requests the registered Run task'
-        @{ Succeeded = $true; AppLaunchRequested = $true }
+        @{ Succeeded = $true; AppLaunchRequested = $true; FileVersion = '1.0.0.0'; SHA256 = 'a' * 64
+            ProductVersion = '1.0.0+' + ('b' * 40); SourceCommit = 'b' * 40 }
     }
     function Get-WDAppProcesses { @{ Id = 12345; Path = $expected; SessionId = (Get-Process -Id $PID).SessionId } }
     function Assert-WDExe {
-        Assert-Test ($args[0] -eq $expected) 'runtime verification still runs'
+        Assert-Test ($args[0] -eq $expected -and $args[1].ProductVersion -eq ('1.0.0+' + ('b' * 40))) 'runtime verification still runs with the verified identity'
         if ($mismatch) { throw 'DEPLOY:ExeIdentityMismatch' }
     }
     try {

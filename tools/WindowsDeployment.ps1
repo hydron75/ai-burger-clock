@@ -333,7 +333,7 @@ function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath, [sw
     }
     $result = [ordered]@{
         Succeeded = $false; Stages = $steps; Failure = $null
-        BackupRoot = $null; FileVersion = $null; SourceCommit = $null; SHA256 = $null
+        BackupRoot = $null; FileVersion = $null; ProductVersion = $null; SourceCommit = $null; SHA256 = $null
         Rollback = 'NotNeeded'; DatabaseRestored = $false; RegistrationPerformed = $false
         AppLaunchRequested = $false; AppProcessId = $null; UserScreenCheckRequired = $true
         Checks = [ordered]@{
@@ -349,12 +349,18 @@ function Invoke-WindowsDeployment([string]$Repository, [string]$ReceiptPath, [sw
     try {
         Assert-WDExternalContext
         $repo = Get-WDFullPath $Repository
-        $receipt = Read-WDReceipt $repo $ReceiptPath
+        try { $receipt = Read-WDReceipt $repo $ReceiptPath }
+        catch {
+            # The task wrapper previously handled receipt parsing errors before deployment.
+            if ($ThroughRuntimeTask -and $_.Exception.Message -cnotmatch '^DEPLOY:[A-Za-z]+$') { Stop-WD 'TaskFailed' }
+            throw
+        }
         $candidate = $receipt.Candidate.Path
         $dist = Join-Path $repo 'dist/win-x64/AI Burger Clock.exe'
         $data = Get-WDFullPath (Get-WDDataRoot)
         $db = Join-Path $data 'burgerclock.db'
         $result.FileVersion = $receipt.Candidate.FileVersion
+        $result.ProductVersion = $receipt.Candidate.ProductVersion
         $result.SourceCommit = $receipt.Candidate.SourceCommit
         $result.SHA256 = $receipt.Candidate.SHA256
         # One receipt can only start one attempt. Keep its evidence even on failure.

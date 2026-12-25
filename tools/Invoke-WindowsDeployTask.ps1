@@ -6,7 +6,6 @@ if (!(Test-Path Function:\Assert-InteractiveRepository)) { throw 'DEPLOY:TaskReg
 exit (Invoke-InteractiveTaskRequest 'deploy' @('ReceiptPath') {
     param($request, $repository, $artifacts, $log)
     $receiptPath = Resolve-InteractiveArtifact $artifacts $request.ReceiptPath
-    $receipt = Read-WDReceipt $repository $receiptPath
     $deployment = Invoke-WindowsDeployment -Repository $repository -ReceiptPath $receiptPath -ThroughRuntimeTask
     # Run may already be in flight. A locked log must not skip verification or lose the receipt outcome.
     $logFailure = $null
@@ -22,8 +21,12 @@ exit (Invoke-InteractiveTaskRequest 'deploy' @('ReceiptPath') {
             do {
                 $processes = @(Get-WDAppProcesses)
                 if ($processes.Count -eq 1 -and $processes[0].SessionId -eq $session -and $processes[0].Path -eq $exe) {
-                    Assert-WDExe $exe $receipt.Candidate
-                    $runtime = [ordered]@{ ProcessId = $processes[0].Id; SessionId = $session; FileVersion = $receipt.Candidate.FileVersion; SHA256 = $receipt.Candidate.SHA256 }
+                    Assert-WDExe $exe $deployment
+                    $runtime = [ordered]@{
+                        ProcessId = $processes[0].Id; SessionId = $session
+                        FileVersion = $deployment.FileVersion; ProductVersion = $deployment.ProductVersion
+                        SourceCommit = $deployment.SourceCommit; SHA256 = $deployment.SHA256
+                    }
                     break
                 }
                 Start-Sleep -Milliseconds 200
