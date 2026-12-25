@@ -471,6 +471,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 |---|---|
 | [QuotaSources.cs](QuotaSources.cs) | CLI·Gemini 웹·미등록 조회원과 조회원별 주기·표시 정책 |
 | [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs) | 조회원별 캐시 키·검증·복원·저장·삭제 |
+| [DeletePendingMarker.cs](DeletePendingMarker.cs) | 저장값 삭제가 끝나지 않았음을 알리는 빈 표시 파일의 확인·생성·삭제 |
 | [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs) | 조회 예약부터 검증·상태 갱신·저장·성공 관측까지 공통 루프 |
 | [QuotaSourceContractTests.cs](QuotaSourceContractTests.cs), [QuotaCacheFixtureTests.cs](QuotaCacheFixtureTests.cs) | 조회원 등록과 캐시 삭제 조건, P0 검사용 캐시 fixture |
 
