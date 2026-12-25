@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([ValidateSet('before', 'after')][string]$Slot = 'after')
+param([ValidateSet('before', 'after')][string]$Slot = 'after', [switch]$TemporaryRoot)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -9,8 +9,14 @@ $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'WindowsDeployment.ps1')
 $sourceArchiveImplementation = (Get-Command Invoke-WDSourceArchive).ScriptBlock
 $dryRunBody = (Get-Command Invoke-WDDryRun).Definition
+$receiptReader = (Get-Command Read-WDReceipt).ScriptBlock
+$taskAst = (Get-Command (Join-Path $PSScriptRoot 'Invoke-WindowsDeployTask.ps1')).ScriptBlock.Ast
+$taskCall = $taskAst.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and
+    $n.GetCommandName() -eq 'Invoke-InteractiveTaskRequest'}, $true)
+$deployWork = $taskCall.CommandElements[-1].ScriptBlock.GetScriptBlock()
 $fixedRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.ai-burger-clock-tests'
-$slotRoot = Join-Path $fixedRoot "deployment-fixtures/$Slot"
+$slotRoot = if ($TemporaryRoot) { Join-Path ([IO.Path]::GetTempPath()) "abc-deployment-fixtures/$Slot" }
+    else { Join-Path $fixedRoot "deployment-fixtures/$Slot" }
 Assert-WDNoReparse $slotRoot
 $fixtureRoot = Join-Path $slotRoot ([guid]::NewGuid().ToString('N'))
 $null = Assert-WDChildPath $fixtureRoot $slotRoot
@@ -37,7 +43,7 @@ function Invoke-FixtureGit([string]$Repository, [string[]]$Arguments) {
     ($output -join "`n").Trim()
 }
 
-function Invoke-Fixture([string]$Mode = 'Success') {
+function Invoke-Fixture([string]$Mode = 'Success', [switch]$AsTask) {
     $script:cases++
     $root = Join-Path $fixtureRoot ("$script:cases-$Mode")
     $repo = Join-Path $root 'repository'
@@ -69,7 +75,7 @@ function Invoke-Fixture([string]$Mode = 'Success') {
     $receiptPath = Join-Path $artifacts 'deployment-receipt.json'
     $receipt = [ordered]@{ Schema = 'aiburgerclock.windows-deployment'; SchemaVersion = 1; Repository = $repo; Candidate = $new; Previous = $old }
     $state = [pscustomobject]@{ RegistrationReads = 0; DryRuns = 0; Launches = 0; Archives = 0; Lock = $null; Calls = [Collections.Generic.List[string]]::new()
-        ChangedHash = $null; RunRequests = 0; NoForceStop = $false; Kills = 0 }
+        ChangedHash = $null; RunRequests = 0; NoForceStop = $false; Kills = 0; ReceiptReads = 0 }
     $dbHash = Get-WDHash $db
 
     if ($Mode -eq 'Wal') { [IO.File]::WriteAllText(($db + '-wal'), 'never delete') }
@@ -92,20 +98,66 @@ function Invoke-Fixture([string]$Mode = 'Success') {
     if ($Mode -ne 'MissingReceipt') {
         $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receiptPath -Encoding utf8
     }
+    if ($Mode -eq 'MalformedReceipt') { [IO.File]::WriteAllText($receiptPath, '{') }
+    $taskResult = $null
+    if ($AsTask) {
+        # The request handler derives its repository from its own script directory.
+        $tools = Join-Path $repo 'tools'
+        [void][IO.Directory]::CreateDirectory($tools)
+        foreach ($file in 'WindowsDeployment.ps1','WindowsInteractiveTask.ps1') {
+            [IO.File]::Copy((Join-Path $PSScriptRoot $file), (Join-Path $tools $file))
+        }
+        . (Join-Path $tools 'WindowsInteractiveTask.ps1')
+        function Assert-InteractiveRepository([string]$Repository) {
+            if ($Repository -ne $repo) { throw 'Unexpected fixture repository' }
+        }
+        function Get-Process([int]$Id) { [pscustomobject]@{ SessionId = 2 } }
+        $taskDir = Join-Path $repo 'artifacts/windows-interactive/deploy'
+        [void][IO.Directory]::CreateDirectory($taskDir)
+        $request = @{ RequestId = [guid]::NewGuid().ToString('N'); ReceiptPath = 'release-synthetic/deployment-receipt.json' }
+        $request | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $taskDir 'request.json')
+        if ($Mode -eq 'OperationInProgress') {
+            $state.Lock = [IO.File]::Open((Join-Path (Split-Path $taskDir) 'operation.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+    }
+    if ($Mode -eq 'ReceiptSwap') {
+        $other = Join-Path $artifacts 'candidate-b/AI Burger Clock.exe'
+        [void][IO.Directory]::CreateDirectory((Split-Path $other))
+        [IO.File]::WriteAllText($other, 'synthetic-B')
+        function Read-WDReceipt([string]$Repository, [string]$Path) {
+            $state.ReceiptReads++
+            $verified = & $receiptReader $Repository $Path
+            if ($state.ReceiptReads -eq 1) {
+                $second = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+                $second.Candidate = @{ Path = $other; FileVersion = '1.0.2.0'; ProductVersion = '1.0.2+' + $oldCommit
+                    SourceCommit = $oldCommit; SHA256 = Get-WDHash $other; Bytes = (Get-Item -LiteralPath $other).Length }
+                $second | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Path
+            }
+            $verified
+        }
+    }
 
     # Production has no -Test/-Skip checks. Only these test-scope boundary functions
     # are substituted; real backup, hashes, sidecar checks, replace and rollback run.
     function Assert-WDExternalContext { if ($Mode -eq 'Packaged') { Stop-WD 'PackagedProcessRefused' } }
     function Get-WDDataRoot { $data }
-    function Get-WDAppProcesses { if ($Mode -eq 'Running') { [pscustomobject]@{ Id = 99 } } }
+    function Get-WDAppProcesses {
+        if ($Mode -eq 'Running') { [pscustomobject]@{ Id = 99 } }
+        if ($state.RunRequests -and $Mode -ne 'NoProcess') {
+            $sessionId = if ($Mode -eq 'OtherSession') { 3 } else { 2 }
+            [pscustomobject]@{ Id = 12345; Path = $dist; SessionId = $sessionId }
+            if ($Mode -eq 'TwoProcesses') { [pscustomobject]@{ Id = 12346; Path = $dist; SessionId = 2 } }
+        }
+    }
     function Get-WDExeVersion([string]$Path) {
         $null = Assert-WDChildPath $Path $root
         $text = [IO.File]::ReadAllText($Path)
         if ($text -eq 'synthetic-old') { [pscustomobject]@{ FileVersion = $old.FileVersion; ProductVersion = $old.ProductVersion } }
+        elseif ($text -eq 'synthetic-B') { [pscustomobject]@{ FileVersion = '1.0.2.0'; ProductVersion = '1.0.2+' + $oldCommit } }
         elseif ($text -eq 'synthetic-new') {
             [pscustomobject]@{
                 FileVersion = if ($Mode -eq 'AfterReplaceVersion' -and $Path -eq $dist) { '9.9.9.0' } else { '1.0.1.0' }
-                ProductVersion = '1.0.1+' + $newCommit
+                ProductVersion = if ($Mode -eq 'RuntimeProductMismatch' -and $state.RunRequests) { '1.0.9+' + $newCommit } else { '1.0.1+' + $newCommit }
             }
         } else { [pscustomobject]@{ FileVersion = '0.0.0.0'; ProductVersion = 'corrupt' } }
     }
@@ -150,6 +202,9 @@ function Invoke-Fixture([string]$Mode = 'Success') {
         $archiveCommit = if ($Mode -eq 'ArchiveFailure') { '0' * 40 } else { $Commit }
         $script:realArchives++
         & $sourceArchiveImplementation $Repository $archiveCommit $Destination
+        if ($Mode -eq 'ChangedCandidate' -and $state.Archives -eq 2) {
+            Change-FixtureByte $new.Path
+        }
         if ($Mode -eq 'LogsChanged' -and $state.Archives -eq 2) {
             [IO.File]::WriteAllText((Join-Path $data 'logs/nested/synthetic.txt'), 'changed while stopped')
         }
@@ -200,13 +255,63 @@ function Invoke-Fixture([string]$Mode = 'Success') {
     $outside = Join-Path $root 'outside repository 한글'
     [IO.Directory]::CreateDirectory($outside) | Out-Null
     Push-Location -LiteralPath $outside
-    try { $result = Invoke-WindowsDeployment -Repository $repo -ReceiptPath $receiptPath -ThroughRuntimeTask:($Mode -in 'TaskSuccess','TaskTimeout') }
+    try {
+        if ($AsTask) {
+            $code = Invoke-InteractiveTaskRequest 'deploy' @('ReceiptPath') $deployWork
+            $taskResult = Get-Content -LiteralPath (Join-Path $taskDir 'result.json') -Raw | ConvertFrom-Json
+            $expectedId = if ($Mode -ne 'OperationInProgress') { $request.RequestId }
+            Assert-Test ($expectedId -ceq $taskResult.RequestId -and $code -eq $taskResult.ExitCode) "$Mode request and exit code match"
+            $result = if ($taskResult.Details) { $taskResult.Details.Deployment }
+        } else {
+            $result = Invoke-WindowsDeployment -Repository $repo -ReceiptPath $receiptPath -ThroughRuntimeTask:($Mode -in 'TaskSuccess','TaskTimeout')
+        }
+    }
     finally { Pop-Location; if ($state.Lock) { $state.Lock.Dispose() } }
     [pscustomobject]@{
         Mode = $Mode; Result = $result; State = $state; Dist = $dist; OldHash = $old.SHA256; NewHash = $new.SHA256
         CurrentHash = Get-WDHash $dist; DbHash = Get-WDHash $db; OriginalDbHash = $dbHash
         Db = $db; ReceiptPath = $receiptPath; Root = $root; Repository = $repo; InvocationDirectory = $outside
+        TaskResult = $taskResult; Candidate = $new
     }
+}
+
+$swap = Invoke-Fixture ReceiptSwap -AsTask
+Assert-Test ($swap.State.ReceiptReads -eq 1) "one receipt read across deployment and runtime verification (reads=$($swap.State.ReceiptReads), result=$($swap.TaskResult.Failure))"
+Assert-Test ($swap.TaskResult.ExitCode -eq 0 -and $swap.State.RunRequests -eq 1 -and $swap.CurrentHash -eq $swap.NewHash) 'only candidate A is installed and requested once'
+$evidence = Join-Path ([IO.Path]::ChangeExtension($swap.ReceiptPath, '.run')) 'verified-before-launch.json'
+$verified = Get-Content -LiteralPath $evidence -Raw | ConvertFrom-Json
+foreach ($identity in $verified.Candidate, $swap.Result, $swap.TaskResult.Details.Runtime) {
+    foreach ($field in 'FileVersion','ProductVersion','SourceCommit','SHA256') {
+        Assert-Test ($identity.$field -ceq $swap.Candidate.$field) "candidate A $field agrees before launch, in the result and at runtime"
+    }
+}
+
+foreach ($mode in 'MissingReceipt','MalformedReceipt','ReceiptSchema','ReusedReceipt','DeploymentInProgress','OperationInProgress','ChangedCandidate') {
+    $case = Invoke-Fixture $mode -AsTask
+    $reason = switch ($mode) {
+        'MissingReceipt' { 'ReceiptNotFound' }
+        'MalformedReceipt' { 'TaskFailed' }
+        'ReceiptSchema' { 'ReceiptRepositoryOrSchemaMismatch' }
+        'ReusedReceipt' { 'ReceiptAlreadyUsed' }
+        'DeploymentInProgress' { 'UnexpectedFailure' }
+        'OperationInProgress' { 'TaskFailed' }
+        'ChangedCandidate' { 'ExeIdentityMismatch' }
+    }
+    Assert-Test ($case.TaskResult.ExitCode -eq 1 -and $case.TaskResult.Failure -ceq $reason) "$mode task reports $reason"
+    if ($mode -eq 'OperationInProgress') {
+        Assert-Test (!$case.TaskResult.Details) 'held operation lock blocks the work before receipt processing'
+    } else {
+        $stage = if ($mode -eq 'ChangedCandidate') { 'Replace' } else { 'Receipt' }
+        Assert-Test (($case.Result.Stages | Where-Object Result -eq 'Failed').Stage -eq $stage -and
+            $case.Result.Rollback -eq 'NotNeeded') "$mode stops at $stage before replacing the executable"
+    }
+    Assert-Test ($case.CurrentHash -eq $case.OldHash -and !$case.State.RunRequests -and !$case.State.Launches) "$mode preserves the previous executable without launch"
+}
+foreach ($mode in 'RuntimeProductMismatch','NoProcess','OtherSession','TwoProcesses') {
+    $case = Invoke-Fixture $mode -AsTask
+    $reason = if ($mode -eq 'RuntimeProductMismatch') { 'ExeIdentityMismatch' } else { 'RuntimeUnconfirmed' }
+    Assert-Test ($case.TaskResult.ExitCode -eq 1 -and $case.TaskResult.Failure -ceq $reason -and !$case.TaskResult.Details.Runtime) "$mode fails runtime confirmation with $reason"
+    Assert-Test ($case.Result.Succeeded -and $case.Result.AppLaunchRequested -and $case.State.RunRequests -eq 1 -and !$case.State.Launches) "$mode retains the single successful Run request"
 }
 
 $task = Invoke-Fixture 'TaskSuccess'

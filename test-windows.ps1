@@ -22,6 +22,8 @@ $markerName = '.aiburgerclock-test-slot.json'
 # A user-profile directory avoids packaged-desktop AppData virtualization changing the registered EXE path.
 $fixedRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.ai-burger-clock-tests'
 $slotDirectory = Join-Path $fixedRoot $Slot
+$preparing = "$slotDirectory.preparing"
+$previous = "$slotDirectory.previous"
 $slotExe = Join-Path $slotDirectory $exeName
 $sourceDirectoryPath = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $sourceExe = Join-Path $sourceDirectoryPath $exeName
@@ -35,10 +37,14 @@ function Test-Within([string]$Child, [string]$Parent) {
         $childPath.StartsWith($parentPath + '\', [StringComparison]::OrdinalIgnoreCase)
 }
 
-function Get-SlotFile([string]$RelativePath) {
-    if ([IO.Path]::IsPathRooted($RelativePath) -or $RelativePath -eq $markerName) { throw 'Invalid slot manifest path.' }
-    $path = [IO.Path]::GetFullPath((Join-Path $slotDirectory $RelativePath))
-    if ($path -eq $slotDirectory -or -not (Test-Within $path $slotDirectory)) { throw 'Slot manifest escapes its directory.' }
+function Get-SlotFile([string]$Directory, [string]$RelativePath) {
+    if ([IO.Path]::IsPathRooted($RelativePath) -or $RelativePath -eq $markerName -or $RelativePath.Contains(':')) {
+        throw 'Invalid slot manifest path.'
+    }
+    $path = [IO.Path]::GetFullPath((Join-Path $Directory $RelativePath))
+    if (!(Test-Within $path $Directory) -or [IO.Path]::GetRelativePath($Directory, $path) -cne $RelativePath) {
+        throw 'Slot manifest escapes its directory.'
+    }
     Assert-NoReparse $path
     return $path
 }
@@ -78,25 +84,163 @@ function Read-TrayRecords {
     } finally { $root.Dispose() }
 }
 
-function Assert-Payload($Files) {
-    $rootMarker = Join-Path $slotDirectory $markerName
-    $actual = @(Get-ChildItem -LiteralPath $slotDirectory -Force -Recurse -File | Where-Object FullName -ne $rootMarker)
-    if ($actual.Count -ne $Files.Count) { throw 'Staged payload file count differs from the manifest.' }
+function Assert-SlotFile([string]$Path, $File) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or
+        (Get-Item -LiteralPath $Path -Force).Length -ne $File.Length -or
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $File.SHA256) {
+        throw "Staged payload differs from the manifest: $($File.RelativePath)"
+    }
+}
+
+function Assert-Payload($Files, [string]$Directory = $slotDirectory, [switch]$Partial) {
+    Assert-NoReparse $Directory
+    $rootMarker = Join-Path $Directory $markerName
     $expectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $Files) {
         Assert-RuntimePath $file.RelativePath
-        $path = Get-SlotFile $file.RelativePath
+        $path = Get-SlotFile $Directory $file.RelativePath
         if (-not $expectedPaths.Add($path)) { throw 'Duplicate canonical path in the payload manifest.' }
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
-            (Get-Item -LiteralPath $path).Length -ne $file.Length -or
-            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $file.SHA256) {
-            throw "Staged payload differs from the manifest: $($file.RelativePath)"
+        if ($Partial -and !(Test-Path -LiteralPath $path)) { continue }
+        Assert-SlotFile $path $file
+        if ($Partial) { $file } # Only files actually verified may be removed.
+    }
+    foreach ($item in (Get-ChildItem -LiteralPath $Directory -Force -Recurse)) {
+        Assert-NoReparse $item.FullName
+        # Legacy slots can retain empty directories. Still check every descendant and link.
+        if (!$item.PSIsContainer -and $item.FullName -ne $rootMarker -and !$expectedPaths.Contains($item.FullName)) {
+            throw 'Unexpected file in the staged payload.'
         }
     }
-    foreach ($item in $actual) {
-        Assert-NoReparse $item.FullName
-        if (-not $expectedPaths.Contains($item.FullName)) { throw 'Unexpected file in the staged payload.' }
+}
+
+function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate) {
+    Assert-NoReparse $Directory
+    if (!(Test-Path -LiteralPath $Directory)) {
+        if ($Candidate) { throw 'Candidate slot missing.' }
+        return
     }
+    if (!(Test-Path -LiteralPath $Directory -PathType Container)) { throw 'Expected a slot directory.' }
+    $marker = Join-Path $Directory $markerName
+    Assert-NoReparse $marker
+    if (!(Test-Path -LiteralPath $marker -PathType Leaf)) {
+        if (!$Candidate -and !(Get-ChildItem -LiteralPath $Directory -Force)) { return }
+        throw 'Nonempty slot has no ownership manifest; nothing was overwritten.'
+    }
+    $bytes = [IO.File]::ReadAllBytes($marker)
+    $owned = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    # The v1 manifest always names the fixed destination, including while moved aside.
+    if ($owned.Format -isnot [string] -or $owned.Format -ne $ownerFormat -or
+        $owned.Slot -isnot [string] -or $owned.Slot -ne $Slot -or
+        $owned.Directory -isnot [string] -or $owned.Directory -ne $slotDirectory -or
+        $owned.SourceCommit -notmatch '^[a-f0-9]{40}$' -or
+        !$owned.ProductVersion.EndsWith('+' + $owned.SourceCommit, [StringComparison]::OrdinalIgnoreCase) -or
+        $owned.Files -isnot [array] -or $exeName -notin $owned.Files.RelativePath) { throw 'Slot ownership mismatch.' }
+    # Early v1 slots predate the aggregate hash. Always verify the individual files.
+    if ($owned.PSObject.Properties['PayloadSha256']) {
+        if ($owned.PayloadSha256 -isnot [string] -or $owned.PayloadSha256 -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Invalid slot manifest hash format.'
+        }
+        if ($owned.PayloadSha256 -ne (Get-WindowsSmokePayloadHash $owned.Files)) { throw 'Slot manifest hash mismatch.' }
+    }
+    if ($Candidate -and ($owned.SourceCommit -ne $SourceCommit -or $owned.ProductVersion -ne $version -or
+        $owned.PayloadSha256 -ne $payload.PayloadSha256)) { throw 'Candidate slot identity mismatch.' }
+    if ($Partial) {
+        return @{
+            Files = @(Assert-Payload $owned.Files $Directory -Partial)
+            Marker = @{ RelativePath = $markerName; Length = $bytes.Length
+                SHA256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
+        }
+    }
+    Assert-Payload $owned.Files $Directory
+    $owned
+}
+
+function Remove-VerifiedSlotFile([string]$Path, $File) {
+    Assert-NoReparse $Path
+    Assert-SlotFile $Path $File
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    [IO.File]::Delete($Path)
+}
+
+function Clear-Preparation {
+    # Only this directory may contain a verified subset, during either copy or cleanup.
+    $owned = Read-OwnedSlot $preparing -Partial
+    if (!$owned) { return }
+    $marker = Join-Path $preparing $markerName
+    Assert-NoReparse $marker
+    Assert-SlotFile $marker $owned.Marker
+    foreach ($file in $owned.Files) {
+        Remove-VerifiedSlotFile (Get-SlotFile $preparing $file.RelativePath) $file
+    }
+    foreach ($dir in (Get-ChildItem -LiteralPath $preparing -Directory -Force -Recurse | Sort-Object FullName -Descending)) {
+        Assert-NoReparse $dir.FullName
+        [IO.Directory]::Delete($dir.FullName)
+    }
+    if (Get-ChildItem -LiteralPath $preparing -Force | Where-Object Name -ne $markerName) {
+        throw 'Unexpected file in the staged payload.'
+    }
+    Remove-VerifiedSlotFile $marker $owned.Marker
+    [IO.Directory]::Delete($preparing)
+}
+
+function Move-SlotDirectory([string]$From, [string]$To) {
+    Assert-NoReparse $From
+    Assert-NoReparse $To
+    [IO.Directory]::Move($From, $To)
+}
+
+function Restore-PreviousSlot {
+    try {
+        Move-SlotDirectory $previous $slotDirectory
+    } catch { throw "Slot restore failed. Previous slot retained at $previous. $($_.Exception.Message)" }
+}
+
+function Install-Slot($Manifest) {
+    # Resolve interruptions under runner.lock before creating the fixed slot.
+    $current = Read-OwnedSlot $slotDirectory
+    $saved = Read-OwnedSlot $previous
+    if (Test-Path -LiteralPath $previous) {
+        if (!$saved) { throw 'Previous slot has no ownership manifest.' }
+        if (Test-Path -LiteralPath $slotDirectory) {
+            if (!$current -or (Test-Path -LiteralPath $preparing)) { throw 'Ambiguous interrupted slot swap.' }
+            # Both renames completed. Roll back the uncommitted candidate before retrying.
+            Move-SlotDirectory $slotDirectory $preparing
+        }
+        Restore-PreviousSlot
+        $current = $saved
+    }
+    Clear-Preparation
+
+    # Publish only complete files into preparation. A torn write never takes an owned name.
+    $scratch = Join-Path $fixedRoot ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    [void][IO.Directory]::CreateDirectory($preparing)
+    Save-Json $scratch $Manifest
+    [IO.File]::Move($scratch, (Join-Path $preparing $markerName))
+    foreach ($file in $Manifest.Files) {
+        $destination = Get-SlotFile $preparing $file.RelativePath
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+        Copy-Item -LiteralPath (Join-Path $sourceDirectoryPath $file.RelativePath) -Destination $scratch
+        if ((Get-FileHash -LiteralPath $scratch).Hash -ne $file.SHA256) { throw 'Payload changed during copy.' }
+        [IO.File]::Move($scratch, $destination)
+    }
+    $null = Read-OwnedSlot $preparing -Candidate
+    Assert-AppStopped
+    if ($current) { Move-SlotDirectory $slotDirectory $previous }
+    elseif (Test-Path -LiteralPath $slotDirectory) { [IO.Directory]::Delete($slotDirectory) }
+    $installed = $false
+    try {
+        Move-SlotDirectory $preparing $slotDirectory
+        $installed = $true
+        $null = Read-OwnedSlot $slotDirectory -Candidate
+        # Retire the previous slot only after final verification. Cleanup can then be resumed.
+        if ($current) { Move-SlotDirectory $previous $preparing }
+    } catch {
+        if ($installed) { Move-SlotDirectory $slotDirectory $preparing }
+        if ($current) { Restore-PreviousSlot }
+        throw
+    }
+    if ($current) { Clear-Preparation }
 }
 
 Assert-NoReparse $sourceDirectoryPath
@@ -135,32 +279,8 @@ try {
     try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch { throw 'Another fixed-slot test runner holds the lock.' }
     Assert-AppStopped
-    Assert-NoReparse $slotDirectory
-    [IO.Directory]::CreateDirectory($slotDirectory) | Out-Null
-    $markerPath = Join-Path $slotDirectory $markerName
-    $existing = @(Get-ChildItem -LiteralPath $slotDirectory -Force -Recurse -File)
-    if ($existing.Count) {
-        if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) { throw 'Nonempty slot has no ownership manifest; nothing was overwritten.' }
-        Assert-NoReparse $markerPath
-        $old = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
-        if ($old.Format -ne $ownerFormat -or $old.Slot -ne $Slot -or $old.Directory -ne $slotDirectory) { throw 'Slot ownership mismatch.' }
-        foreach ($entry in (Get-ChildItem -LiteralPath $slotDirectory -Force -Recurse)) { Assert-NoReparse $entry.FullName }
-        Assert-Payload @($old.Files)
-        foreach ($file in $old.Files) {
-            if ($file.RelativePath -notin $files.RelativePath) {
-                # Remove only an unchanged, previously owned runtime file, never a directory or report.
-                Remove-Item -LiteralPath (Get-SlotFile $file.RelativePath) -Force
-            }
-        }
-    }
-    foreach ($file in $files) {
-        $destination = Get-SlotFile $file.RelativePath
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $sourceDirectoryPath $file.RelativePath) -Destination $destination -Force
-    }
-    Assert-Payload $files
     $manifest = [pscustomobject]@{ Format = $ownerFormat; Slot = $Slot; Directory = $slotDirectory; SourceCommit = $SourceCommit; ProductVersion = $version; PayloadSha256 = $payload.PayloadSha256; Files = $files }
-    Save-Json $markerPath $manifest
+    Install-Slot $manifest
     Assert-NoReparse $session
     [IO.Directory]::CreateDirectory($session) | Out-Null
     Save-Json (Join-Path $session 'payload-manifest.json') $manifest

@@ -35,12 +35,16 @@ function Get-WindowsSmokePayload([string]$Directory) {
             SHA256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
         }
     })
-    # Windows filenames cannot contain LF. Ordinal sorting avoids locale and enumeration differences.
-    [string[]]$rows = @(foreach ($file in $files) { $file.SHA256 + ' ' + $file.RelativePath })
-    [Array]::Sort($rows, [StringComparer]::Ordinal)
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($rows -join "`n"))
     [pscustomobject]@{
         Files = $files
-        PayloadSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+        PayloadSha256 = Get-WindowsSmokePayloadHash $files
     }
+}
+
+function Get-WindowsSmokePayloadHash($Files) {
+    # Windows filenames cannot contain LF. Ordinal sorting avoids locale and enumeration differences.
+    [string[]]$rows = @(foreach ($file in $Files) { $file.SHA256 + ' ' + $file.RelativePath })
+    [Array]::Sort($rows, [StringComparer]::Ordinal)
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($rows -join "`n"))
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
