@@ -10,6 +10,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
         internal readonly WindowsCreditWeb Web = new(dispatcher, directory, site);
         internal readonly string SettingsPath = Path.Combine(directory, site.SettingsFile);
         internal ApiCreditProviderSettings Settings = new();
+        internal bool SettingsUnreadable;
         internal string? AccountId;
         internal Task Action = Task.CompletedTask;
 
@@ -32,8 +33,10 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     internal WindowsCreditExportBridge Export { get; }
     internal ApiCreditSectionText? Section => ApiCreditPanelModel.Section(monitor.Snapshot(), DateTimeOffset.UtcNow);
 
-    internal WindowsApiCredits(Control dispatcher, UsageStore store, Action changed, IApiCreditPageReader? syntheticReader = null)
+    internal WindowsApiCredits(Control dispatcher, UsageStore store, Action changed, IApiCreditPageReader? syntheticReader = null,
+        Action<string>? settingsWarning = null)
     {
+        settingsWarning ??= message => dispatcher.BeginInvoke(() => Warn(message));
         string directory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
         foreach (var site in CreditSite.Supported)
         {
@@ -49,7 +52,12 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
                 }
                 else session.Settings = Load(session.SettingsPath);
             }
-            catch { dispatcher.BeginInvoke(() => Warn($"{ProviderNames.ApiCredit(site.Provider)} 크레딧 설정을 읽지 못해 조회를 껐습니다.")); }
+            catch
+            {
+                // Only a persisted logout may trigger automatic cleanup at startup.
+                session.SettingsUnreadable = true;
+                settingsWarning($"{ProviderNames.ApiCredit(site.Provider)} 크레딧 설정을 읽지 못해 조회를 껐습니다. 로그아웃한 뒤 다시 로그인해 주세요.");
+            }
         }
         var google = sessions[ApiCreditProvider.GoogleAi];
         monitor = new(syntheticReader ?? this, store, new ApiCreditSettings(
@@ -121,6 +129,9 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             if (session.Settings.LogoutPending) Begin(provider, () => LogoutAsync(provider, notify: false));
     }
 
+    internal bool LoginBlocked(ApiCreditProvider provider) =>
+        sessions[provider].SettingsUnreadable || sessions[provider].Settings.LogoutPending;
+
     internal ToolStripMenuItem CreateMenu(Control dispatcher, ApiCreditProvider provider)
     {
         var session = sessions[provider];
@@ -136,7 +147,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             var state = monitor.Snapshot().Single(s => s.Provider == provider);
             bool active = state.Mode == ApiCreditSourceMode.Active;
             refresh.Enabled = off.Enabled = ready && active;
-            login.Enabled = ready && !session.Settings.LogoutPending &&
+            login.Enabled = ready && !LoginBlocked(provider) &&
                 (!active || state.Failure?.Kind == ApiCreditFailureKind.LoginRequired);
             logout.Enabled = ready;
         };
@@ -193,7 +204,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     private async Task LoginAsync(ApiCreditProvider provider)
     {
         var session = sessions[provider];
-        if (session.Settings.LogoutPending) return;
+        if (LoginBlocked(provider)) return;
         var target = await session.Web.LoginAsync(lifetime.Token);
         if (target is null) return;
         lifetime.Token.ThrowIfCancellationRequested();
@@ -238,6 +249,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             await monitor.ClearCacheAsync(provider, lifetime.Token);
         }, () => session.Web.DeleteProfileAsync(lifetime.Token));
         session.Persist(new());
+        session.SettingsUnreadable = false;
     }
 
     internal async Task StopAsync()

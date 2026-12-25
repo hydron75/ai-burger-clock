@@ -143,8 +143,12 @@ internal sealed class WindowsGeminiWebAccess(
                 monitor.SetMode(Provider, QuotaSourceMode.Off);
                 logoutModeSet = true;
             }
-            await monitor.ClearCacheAsync(Provider, cancellationToken);
-            await session.DeleteProfileAsync(cancellationToken);
+            try { await monitor.ClearCacheAsync(Provider, cancellationToken); }
+            finally
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await session.DeleteProfileAsync(cancellationToken);
+            }
             Save(settings with { LogoutPending = false });
             logoutModeSet = false;
         }

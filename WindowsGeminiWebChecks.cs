@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Web.WebView2.Core;
 
 namespace AiBurgerClock;
@@ -265,6 +266,34 @@ internal static class WindowsGeminiWebChecks
                 "explicit logout completes cleanup before unblocking login");
             await blocked.LoginAsync(default);
             Check(session.SignIns == 3 && settings.Load().Enabled, "login succeeds after explicit cleanup");
+
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = store.DatabasePath, Pooling = false }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;";
+                command.ExecuteNonQuery();
+                try { await blocked.LogoutAsync(default); throw new InvalidOperationException("Expected synthetic cache failure."); }
+                catch (SqliteException error) when (error.SqliteErrorCode == 19) { }
+                Check(session.ProfileDeletes == 4 && !session.HasProfile && await store.ReadGeminiWebQuotaAsync() is not null &&
+                    settings.Load().LogoutPending && blocked.MenuState == new WindowsGeminiWebMenuState(false, false, true),
+                    "failed cache cleanup still deletes the profile and keeps logout pending");
+                command.CommandText = "DROP TRIGGER reject_delete";
+                command.ExecuteNonQuery();
+            }
+            var pending = new WindowsGeminiWebAccess(monitor, session, settings, settings.Load());
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                try { await pending.RetryLogoutAsync(cancelled.Token); throw new InvalidOperationException("Expected cancellation."); }
+                catch (OperationCanceledException) { }
+                Check(session.ProfileDeletes == 4 && settings.Load().LogoutPending, "shutdown cancels cleanup before profile deletion");
+            }
+            await pending.RetryLogoutAsync(default);
+            Check(session.ProfileDeletes == 5 && !settings.Load().LogoutPending && pending.MenuState.Login &&
+                await store.ReadGeminiWebQuotaAsync() is null, "startup retry releases login only after both deletions succeed");
         }
         finally
         {

@@ -22,6 +22,54 @@ internal static class WindowsApiCreditChecks
         }
     }
 
+    private static async Task CheckUnreadableSettingsAsync(Control dispatcher, Action<bool, string> check)
+    {
+        foreach (var site in CreditSite.Supported)
+        {
+            string dir = Directory.CreateTempSubdirectory("abc-credit-settings-").FullName;
+            try
+            {
+                var store = new UsageStore(Path.Combine(dir, "synthetic.db"));
+                await store.InitializeAsync();
+                var reader = new SyntheticReader();
+                var warnings = new List<string>();
+                string settings = Path.Combine(dir, site.SettingsFile);
+                File.WriteAllText(settings, "{");
+                string profile = Directory.CreateDirectory(Path.Combine(dir, site.Profile)).FullName;
+                string marker = Path.Combine(profile, "synthetic");
+                File.WriteAllText(marker, "");
+                var host = new WindowsApiCredits(dispatcher, store, () => { }, reader, warnings.Add);
+                try
+                {
+                    host.Start();
+                    check(host.LoginBlocked(site.Provider) && CreditSite.Supported.Where(other => other != site)
+                        .All(other => !host.LoginBlocked(other.Provider)), "only unreadable settings block login, missing files allow login");
+                    check(warnings.Single().Contains("로그아웃한 뒤 다시 로그인해 주세요.") && File.Exists(marker) &&
+                        File.ReadAllText(settings) == "{", "warn without automatically deleting an unreadable session");
+                    using (File.OpenRead(settings))
+                    {
+                        try { await host.LogoutAsync(site.Provider); throw new InvalidOperationException("Expected locked settings."); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        check(host.LoginBlocked(site.Provider) && File.Exists(marker), "failed pending write keeps login blocked");
+                    }
+                    using (File.OpenRead(marker))
+                    {
+                        try { await host.LogoutAsync(site.Provider); throw new InvalidOperationException("Expected locked profile."); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        check(host.LoginBlocked(site.Provider) && (site == CreditSite.Google
+                            ? WindowsApiCredits.LoadGoogle(settings).GoogleAi?.LogoutPending == true
+                            : WindowsApiCredits.Load(settings).LogoutPending), "failed profile deletion keeps login blocked");
+                    }
+                    await host.LogoutAsync(site.Provider);
+                    check(!host.LoginBlocked(site.Provider) && !Directory.Exists(profile) && reader.Calls == 0,
+                        "explicit logout releases the unreadable session only after both cleanups");
+                }
+                finally { await host.StopAsync(); }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+    }
+
     private static async Task CheckDisabledLoginAsync(string directory, Action<bool, string> check)
     {
         foreach (var provider in new[] { ApiCreditProvider.Claude, ApiCreditProvider.OpenAI })
@@ -355,13 +403,18 @@ internal static class WindowsApiCreditChecks
         Exception? error = null;
         var thread = new Thread(() =>
         {
-            try { CheckCreditBars(Check); }
+            try
+            {
+                using var dispatcher = new Control();
+                Task.Run(() => CheckUnreadableSettingsAsync(dispatcher, Check)).GetAwaiter().GetResult();
+                CheckCreditBars(Check);
+            }
             catch (Exception ex) { error = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
-        if (error is not null) throw new InvalidOperationException("Credit bars", error);
+        if (error is not null) throw new InvalidOperationException("Credit settings or bars", error);
         return count;
     }
 
