@@ -277,14 +277,18 @@ internal sealed class ApiCreditMonitor : IDisposable
         return EvaluateRefreshAvailability(state, now);
     }
 
-    public void Start()
+    internal IReadOnlyList<ApiCreditProvider> StartedProviders { get; private set; } = [];
+
+    public void Start(ApiCreditProvider? only = null)
     {
         lock (sync)
         {
             if (disposed || reader is null || runner is not null) return;
-            var tasks = new List<Task>(runs.Count);
-            foreach (var entry in runs.Values)
+            StartedProviders = only is { } provider ? [provider] : ApiCreditProviders.All;
+            var tasks = new List<Task>(StartedProviders.Count);
+            foreach (var id in StartedProviders)
             {
+                var entry = runs[id];
                 activeHolders++;
                 tasks.Add(Task.Run(() => RunAsync(entry)));
             }

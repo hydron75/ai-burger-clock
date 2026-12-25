@@ -704,6 +704,8 @@ internal static class MacApiCreditSmoke
             foreach (MacApiCredits credits in both)
             {
                 credits.Start();
+                Check(credits.StartedProviders.SequenceEqual([credits.Provider]),
+                    $"the {credits.Site.Name} monitor did not start just its own provider.");
                 credits.Login();
                 await credits.Action;
                 await ReadingAsync(credits);

@@ -138,6 +138,8 @@ internal static class ApiCreditMonitorTests
                    utcNow: Clock, timeZone: Kst))
         {
             enabledNoCache.Start();
+            Check(enabledNoCache.StartedProviders.SequenceEqual(ApiCreditProviders.All),
+                "parameterless startup still runs every provider");
             await Task.Delay(50);
             now = now.AddHours(12);
             await enabledNoCache.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
@@ -279,6 +281,7 @@ internal static class ApiCreditMonitorTests
         await CheckLoginAfterLoginRequiredAsync(Check);
         await CheckCacheFailuresAsync(directory, Check);
         await CheckDailyCountWriteFailureAsync(directory, Check);
+        await CheckProviderStartupAsync(directory, Check);
         await CheckCorruptCountAtMidnightAsync(directory, Check);
         await CheckMissedInvalidationAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
@@ -1064,6 +1067,49 @@ internal static class ApiCreditMonitorTests
         await Refresh();
         check(duringWrite == "" && State() is { DailyCountUsed: 1, CacheError: "" },
             "yesterday's count error does not come back during the first read of a new day");
+    }
+
+    private static async Task CheckProviderStartupAsync(string directory, Action<bool, string> check)
+    {
+        var now = new DateTimeOffset(2035, 4, 15, 14, 59, 59, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-provider-start.db"));
+        await db.InitializeAsync();
+        await WriteRawMetadataAsync(db.DatabasePath, UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.Claude), "{");
+        await db.WriteApiCreditDailyCountAsync(ApiCreditProvider.GoogleAi,
+            new(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", 1));
+        var reader = new FakePageReader((_, _, _) => Task.FromResult(ApiCreditPageLoad.LoadFailed));
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<ApiCreditProvider>();
+        var store = new FaultyApiCreditStore(db) { OnReadDailyCountAttempt = reads.Enqueue };
+
+        async Task RestoreAsync(ApiCreditMonitor monitor, ApiCreditProvider provider)
+        {
+            var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            monitor.Changed += () =>
+            {
+                if (monitor.Snapshot().Any(s => s.Provider == provider && s.DailyCountUsed > 0)) restored.TrySetResult();
+            };
+            monitor.Start(provider);
+            await restored.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Join all scheduled loops before checking read attempts and the non-cancellable repair write.
+            await monitor.StopAsync();
+        }
+
+        using (var google = new ApiCreditMonitor(reader, store, utcNow: () => now))
+        {
+            await RestoreAsync(google, ApiCreditProvider.GoogleAi);
+            check(reads.SequenceEqual([ApiCreditProvider.GoogleAi]) && store.WriteDailyCountCalls == 0,
+                "Google AI startup must not read or repair another provider's count");
+        }
+
+        using var claude = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+        await RestoreAsync(claude, ApiCreditProvider.Claude);
+        var row = ApiCreditPanelModel.Section(claude.Snapshot(), now)!.Rows.Single();
+        check(reads.SequenceEqual([ApiCreditProvider.GoogleAi, ApiCreditProvider.Claude]) &&
+              row.Detail.Contains(ApiCreditMonitor.DailyCountCorruptErrorText, StringComparison.Ordinal) &&
+              row.Refresh is { DailyCountUsed: ApiCreditMonitor.DailyRefreshLimit, Reason: ApiCreditRefreshBlockReason.DailyLimitReached } &&
+              store.WriteDailyCountCalls == 1 && await db.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude) ==
+                  new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", ApiCreditMonitor.DailyRefreshLimit),
+            "only Claude repairs its corrupt count and shows the notice and daily cap");
     }
 
     private static async Task CheckCorruptCountAtMidnightAsync(string directory, Action<bool, string> check)

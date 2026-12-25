@@ -88,6 +88,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
 
     public ApiCreditProvider Provider => site.Provider;
     internal MacApiCreditSite Site => site;
+    internal IReadOnlyList<ApiCreditProvider> StartedProviders => monitor.StartedProviders;
     public ApiCreditState State => monitor.Snapshot().Single(item => item.Provider == site.Provider);
 
     // One popover section for every provider that is on, in the shared provider order.
@@ -100,7 +101,7 @@ internal sealed class MacApiCredits : IMacApiCreditSource
     public void Start()
     {
         if (stopped || started) return;
-        monitor.Start();
+        monitor.Start(site.Provider);
         started = true;
         if (SettingsUnreadable) notify(SettingsUnreadableText(site), true, false);
         if (settings.LogoutPending) action = ExecuteAsync(LogoutCoreAsync, openOnFailure: false);
