@@ -84,29 +84,30 @@ function Read-TrayRecords {
     } finally { $root.Dispose() }
 }
 
+function Assert-SlotFile([string]$Path, $File) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or
+        (Get-Item -LiteralPath $Path -Force).Length -ne $File.Length -or
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $File.SHA256) {
+        throw "Staged payload differs from the manifest: $($File.RelativePath)"
+    }
+}
+
 function Assert-Payload($Files, [string]$Directory = $slotDirectory, [switch]$Partial) {
     Assert-NoReparse $Directory
     $rootMarker = Join-Path $Directory $markerName
     $expectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $expectedDirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $Files) {
         Assert-RuntimePath $file.RelativePath
         $path = Get-SlotFile $Directory $file.RelativePath
         if (-not $expectedPaths.Add($path)) { throw 'Duplicate canonical path in the payload manifest.' }
-        $parent = [IO.Path]::GetDirectoryName($path)
-        while ($parent -ne $Directory -and $expectedDirs.Add($parent)) { $parent = [IO.Path]::GetDirectoryName($parent) }
         if ($Partial -and !(Test-Path -LiteralPath $path)) { continue }
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
-            (Get-Item -LiteralPath $path).Length -ne $file.Length -or
-            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $file.SHA256) {
-            throw "Staged payload differs from the manifest: $($file.RelativePath)"
-        }
+        Assert-SlotFile $path $file
+        if ($Partial) { $file } # Only files actually verified may be removed.
     }
     foreach ($item in (Get-ChildItem -LiteralPath $Directory -Force -Recurse)) {
         Assert-NoReparse $item.FullName
-        if ($item.PSIsContainer) {
-            if (!$expectedDirs.Contains($item.FullName)) { throw 'Unexpected directory in the staged payload.' }
-        } elseif ($item.FullName -ne $rootMarker -and !$expectedPaths.Contains($item.FullName)) {
+        # Legacy slots can retain empty directories. Still check every descendant and link.
+        if (!$item.PSIsContainer -and $item.FullName -ne $rootMarker -and !$expectedPaths.Contains($item.FullName)) {
             throw 'Unexpected file in the staged payload.'
         }
     }
@@ -125,7 +126,8 @@ function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate
         if (!$Candidate -and !(Get-ChildItem -LiteralPath $Directory -Force)) { return }
         throw 'Nonempty slot has no ownership manifest; nothing was overwritten.'
     }
-    $owned = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+    $bytes = [IO.File]::ReadAllBytes($marker)
+    $owned = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
     # The v1 manifest always names the fixed destination, including while moved aside.
     if ($owned.Format -isnot [string] -or $owned.Format -ne $ownerFormat -or
         $owned.Slot -isnot [string] -or $owned.Slot -ne $Slot -or
@@ -134,26 +136,51 @@ function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate
         !$owned.ProductVersion.EndsWith('+' + $owned.SourceCommit, [StringComparison]::OrdinalIgnoreCase) -or
         $owned.Files -isnot [array] -or $exeName -notin $owned.Files.RelativePath) { throw 'Slot ownership mismatch.' }
     # Early v1 slots predate the aggregate hash. Always verify the individual files.
-    $hash = Get-WindowsSmokePayloadHash $owned.Files
-    if ($owned.PSObject.Properties['PayloadSha256'] -and $owned.PayloadSha256 -ne $hash) { throw 'Slot manifest hash mismatch.' }
+    if ($owned.PSObject.Properties['PayloadSha256']) {
+        if ($owned.PayloadSha256 -isnot [string] -or $owned.PayloadSha256 -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Invalid slot manifest hash format.'
+        }
+        if ($owned.PayloadSha256 -ne (Get-WindowsSmokePayloadHash $owned.Files)) { throw 'Slot manifest hash mismatch.' }
+    }
     if ($Candidate -and ($owned.SourceCommit -ne $SourceCommit -or $owned.ProductVersion -ne $version -or
         $owned.PayloadSha256 -ne $payload.PayloadSha256)) { throw 'Candidate slot identity mismatch.' }
-    Assert-Payload $owned.Files $Directory -Partial:$Partial
+    if ($Partial) {
+        return @{
+            Files = @(Assert-Payload $owned.Files $Directory -Partial)
+            Marker = @{ RelativePath = $markerName; Length = $bytes.Length
+                SHA256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
+        }
+    }
+    Assert-Payload $owned.Files $Directory
     $owned
+}
+
+function Remove-VerifiedSlotFile([string]$Path, $File) {
+    Assert-NoReparse $Path
+    Assert-SlotFile $Path $File
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    [IO.File]::Delete($Path)
 }
 
 function Clear-Preparation {
     # Only this directory may contain a verified subset, during either copy or cleanup.
     $owned = Read-OwnedSlot $preparing -Partial
     if (!$owned) { return }
+    $marker = Join-Path $preparing $markerName
+    Assert-NoReparse $marker
+    Assert-SlotFile $marker $owned.Marker
     foreach ($file in $owned.Files) {
-        $path = Get-SlotFile $preparing $file.RelativePath
-        if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::Delete($path) }
+        Remove-VerifiedSlotFile (Get-SlotFile $preparing $file.RelativePath) $file
     }
     foreach ($dir in (Get-ChildItem -LiteralPath $preparing -Directory -Force -Recurse | Sort-Object FullName -Descending)) {
+        Assert-NoReparse $dir.FullName
         [IO.Directory]::Delete($dir.FullName)
     }
-    [IO.File]::Delete((Join-Path $preparing $markerName))
+    if (Get-ChildItem -LiteralPath $preparing -Force | Where-Object Name -ne $markerName) {
+        throw 'Unexpected file in the staged payload.'
+    }
+    Remove-VerifiedSlotFile $marker $owned.Marker
     [IO.Directory]::Delete($preparing)
 }
 

@@ -105,7 +105,16 @@ function New-RunnerFixture([string]$Directory, [switch]$SlotFaults) {
         [IO.File]::WriteAllText($scratch, '{')
         throw 'synthetic manifest failure'
     }
+    if ($Fault -eq 'CandidateArray') { $Manifest.PayloadSha256 = @() }
     Save-Json $scratch $Manifest
+'@)
+        $source = $source.Replace('    if (!$owned) { return }', @'
+    if (!$owned) { return }
+    if ($Fault -in 'LateFile','LateMatching','ReplacedFile','ReplacedMarker') {
+        $target = if ($Fault -eq 'ReplacedMarker') { $markerName } else { 'A.dll' }
+        $text = if ($Fault -eq 'LateMatching') { 'library A' } else { 'library Z' }
+        [IO.File]::WriteAllText((Join-Path $preparing $target), $text)
+    }
 '@)
         $source = $source.Replace('        $null = Read-OwnedSlot $slotDirectory -Candidate', @'
         if ($Fault -eq 'Verify') { throw 'synthetic verification failure' }
@@ -218,7 +227,7 @@ if ($Case -in @('All', 'BUILD-01')) {
     Assert-True ($LASTEXITCODE -eq 0) 'BUILD-01 actual MSBuild profile evaluation succeeds without compiling or publishing'
     Assert-True ($properties.Properties.PublishDir -eq "$candidateDirectory\" -and $properties.Properties.PublishUrl -eq "$candidateDirectory\") 'BUILD-01 MSBuild global paths override the real Portable profile dist defaults'
 }
-function Invoke-SlotAttempt([string]$Source, [string]$Fault = '') {
+function Invoke-SlotAttempt([string]$Source, [string]$Fault = '', [string]$SlotName = 'after') {
     $probe = @{ Starts = 0; Copies = 0; Running = ($Fault -eq 'Running') }
     function Start-Process { $probe.Starts++; throw 'Unexpected process start' }
     function Copy-Item {
@@ -233,7 +242,7 @@ function Invoke-SlotAttempt([string]$Source, [string]$Fault = '') {
     }
     $failure = ''
     try {
-        & $runner -Slot after -SourceDirectory $Source -SourceCommit ('a' * 40) -ReportGroup synthetic -StageOnly:(!$Fault) 6>$null
+        & $runner -Slot $SlotName -SourceDirectory $Source -SourceCommit ('a' * 40) -ReportGroup synthetic -StageOnly:(!$Fault) 6>$null
     } catch { $failure = $_.Exception.Message }
     if ($probe.Starts) { throw 'Slot checks must not start an app.' }
     $failure
@@ -244,6 +253,63 @@ function Get-SlotSnapshot([string]$Path, [switch]$PayloadOnly) {
         if ($PayloadOnly -and $file.Name -eq '.aiburgerclock-test-slot.json') { continue }
         [IO.Path]::GetRelativePath($Path, $file.FullName) + '=' + (Get-FileHash -LiteralPath $file.FullName).Hash
     }) -join '|'
+}
+
+function Test-SlotCleanup([string]$Mode) {
+    $directory = Join-Path $fixture "cleanup-$Mode"
+    $runner = New-RunnerFixture $directory -SlotFaults
+    $name = if ($Mode -eq 'EmptyBefore') { 'before' } else { 'after' }
+    $fixed = Join-Path $directory "synthetic-slots/$name"
+    $pending = "$fixed.preparing"
+    $markerName = '.aiburgerclock-test-slot.json'
+    $marker = Join-Path $fixed $markerName
+    if (Invoke-SlotAttempt $a -SlotName $name) { throw 'Could not stage the cleanup fixture.' }
+    $original = Get-SlotSnapshot $fixed
+    if ($Mode -in 'EmptyBefore','EmptyAfter','ReadOnly') {
+        if ($Mode -eq 'ReadOnly') {
+            (Get-Item -LiteralPath (Join-Path $fixed 'A.dll')).IsReadOnly = $true
+            (Get-Item -LiteralPath $marker).IsReadOnly = $true
+        } else {
+            # Legacy in-place staging removed nested/extra.dll but left nested behind.
+            $empty = Join-Path $fixed 'nested'
+            [void][IO.Directory]::CreateDirectory($empty)
+            $failure = Invoke-SlotAttempt $b Rename $name
+            Assert-True ($failure -eq 'synthetic rename failure' -and (Test-Path -LiteralPath $empty -PathType Container) -and
+                (Get-SlotSnapshot $fixed) -ceq $original) "BUILD-02 $Mode restores the legacy slot after a failed rename"
+        }
+        foreach ($next in $b, $c) {
+            $failure = Invoke-SlotAttempt $next -SlotName $name
+            Assert-True (!$failure -and (Get-SlotSnapshot $fixed -PayloadOnly) -ceq (Get-SlotSnapshot $next) -and
+                !(Test-Path -LiteralPath $pending)) "BUILD-02 $Mode replaces and cleans up for $(Split-Path $next -Leaf)"
+        }
+        return
+    }
+    if ($Mode -in 'LateFile','LateMatching','ReplacedFile','ReplacedMarker') {
+        [void][IO.Directory]::CreateDirectory($pending)
+        [IO.File]::Copy($marker, (Join-Path $pending $markerName))
+        if ($Mode -eq 'ReplacedFile') {
+            [IO.File]::Copy((Join-Path $fixed 'A.dll'), (Join-Path $pending 'A.dll'))
+        }
+        $target = if ($Mode -eq 'ReplacedMarker') { $markerName } else { 'A.dll' }
+        $expected = if ($Mode -eq 'LateMatching') { 'library A' } else { 'library Z' }
+        $failure = Invoke-SlotAttempt $b $Mode
+        $path = Join-Path $pending $target
+        Assert-True ($failure -and (Test-Path -LiteralPath $path -PathType Leaf) -and [IO.File]::ReadAllText($path) -ceq $expected -and
+            (Get-SlotSnapshot $fixed) -ceq $original) "BUILD-02 $Mode refuses cleanup and retains the unverified bytes"
+        return
+    }
+    if ($Mode -ne 'CandidateArray') {
+        $bad = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+        switch ($Mode) {
+            HashArray { $bad.PayloadSha256 = @() }
+            HashNumber { $bad.PayloadSha256 = 123 }
+            HashShort { $bad.PayloadSha256 = 'a' * 63 }
+        }
+        $bad | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $marker
+    }
+    $before = Get-SlotSnapshot $fixed
+    $failure = Invoke-SlotAttempt $b $Mode
+    Assert-True ($failure -eq 'Invalid slot manifest hash format.' -and (Get-SlotSnapshot $fixed) -ceq $before) "BUILD-02 $Mode rejects malformed aggregate hash before comparison"
 }
 
 if ($Case -in @('All', 'BUILD-02')) {
@@ -267,6 +333,10 @@ if ($Case -in @('All', 'BUILD-02')) {
     }
     [void][IO.Directory]::CreateDirectory((Join-Path $b 'nested'))
     [IO.File]::WriteAllText((Join-Path $b 'nested/extra.dll'), 'additional DLL')
+    foreach ($test in 'EmptyBefore','EmptyAfter','ReadOnly','LateFile','LateMatching','ReplacedFile','ReplacedMarker',
+        'HashArray','HashNumber','HashShort','CandidateArray') {
+        Test-SlotCleanup $test
+    }
     Assert-True ((Invoke-SlotAttempt $b SecondCopy) -eq 'synthetic second copy failure' -and
         !(Test-Path -LiteralPath $fixed) -and @(Get-ChildItem -LiteralPath $pending -File -Exclude '*.json').Count -eq 1) 'BUILD-02 empty slot stays absent after one file'
     Assert-True ((Invoke-SlotAttempt $a) -eq '') 'BUILD-02 stages A without launching after interrupted first use'
@@ -317,7 +387,7 @@ if ($Case -in @('All', 'BUILD-02')) {
     } finally { $lock.Dispose() }
     Assert-True ((Invoke-SlotAttempt $a Running) -eq 'synthetic app running' -and (Get-SlotSnapshot $fixed) -ceq $before) 'BUILD-02 running app blocks staging'
 
-    foreach ($fault in 'Unknown','Modified','Owner','Junction','PendingUnknown','PreviousModified') {
+    foreach ($fault in 'Unknown','UnknownNested','Modified','Owner','Junction','PendingUnknown','PreviousModified') {
         $directory = Join-Path $fixture $fault
         $runner = New-RunnerFixture $directory
         $root = Join-Path $directory 'synthetic-slots'
@@ -325,6 +395,13 @@ if ($Case -in @('All', 'BUILD-02')) {
         if (Invoke-SlotAttempt $a) { throw 'Could not stage the isolated refusal fixture.' }
         switch ($fault) {
             Unknown { [IO.File]::WriteAllText((Join-Path $fixed 'other.dll'), 'unowned') }
+            UnknownNested {
+                $nested = Join-Path $fixed 'nested'
+                [void][IO.Directory]::CreateDirectory($nested)
+                $unknown = Join-Path $nested 'other.dll'
+                [IO.File]::WriteAllText($unknown, 'unowned')
+                (Get-Item -LiteralPath $unknown).IsReadOnly = $true
+            }
             Modified { [IO.File]::WriteAllText((Join-Path $fixed 'A.dll'), 'library Z') }
             Owner {
                 $path = Join-Path $fixed '.aiburgerclock-test-slot.json'
@@ -344,8 +421,11 @@ if ($Case -in @('All', 'BUILD-02')) {
         }
         $before = Get-SlotSnapshot $root
         $errorText = Invoke-SlotAttempt $b $fault
-        Assert-True ($errorText -match 'Unexpected file|differs from the manifest|ownership mismatch|Reparse point refused' -and
+        Assert-True ($errorText -match 'Unexpected file|Unexpected directory|differs from the manifest|ownership mismatch|Reparse point refused' -and
             (Get-SlotSnapshot $root) -ceq $before) "BUILD-02 $fault is refused without changing any file"
+        if ($fault -eq 'UnknownNested') {
+            Assert-True ((Get-Item -LiteralPath $unknown).IsReadOnly) 'BUILD-02 unowned file retains its read-only attribute'
+        }
         if ($fault -eq 'Junction') {
             Assert-True ((Get-Item -LiteralPath (Join-Path $fixed 'link')).LinkType -eq 'Junction' -and
                 [IO.File]::ReadAllText((Join-Path $c 'AI Burger Clock.exe')) -eq 'single C') 'BUILD-02 junction and target both untouched'
