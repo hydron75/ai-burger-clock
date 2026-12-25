@@ -12,6 +12,7 @@ internal sealed class ProviderStatusClient(HttpClient client, Func<DateTimeOffse
     private readonly Func<DateTimeOffset> clock = utcNow ?? (() => DateTimeOffset.UtcNow);
     private readonly XaiStatusFeed xai = new(xaiDiagnostic);
     internal void RestoreXai(ProviderStatus cached) => xai.Restore(cached);
+    internal ProviderStatus WithXaiTracking(ProviderStatus live) => xai.WithTracking(live);
 
     internal const string OpenAiSummaryUrl = "https://status.openai.com/api/v2/summary.json";
     internal const string OpenAiComponentsUrl = "https://status.openai.com/api/v2/components.json";

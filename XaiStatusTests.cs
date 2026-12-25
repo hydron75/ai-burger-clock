@@ -335,11 +335,43 @@ internal static class XaiStatusTests
         await CheckStartupReadFailureAsync(open, false, Check);
         await CheckStartupReadFailureAsync(open, true, Check);
         await CheckStartupReadFailureAsync(healthy, true, Check);
+        CheckLateRestoreMerge(open, Check);
+        foreach (string pending in new[] { "synthetic-incident", "?", "" })
+        {
+            var saved = healthy with
+            {
+                PendingXaiIncidentIds = pending,
+                XaiMissingIncidents = pending.Length == 0 ? [] : [new(pending, Now.AddHours(-1))],
+                XaiIncidentExpiryNote = pending.Length == 0 ? XaiStatusFeed.ExpiryNote : "",
+                XaiRecoveryUnconfirmed = pending.Length == 0
+            };
+            await CheckStartupReadFailureAsync(saved, false, Check, failRetry: true);
+        }
         await CheckNoticeStorageAsync(Check);
         return count;
     }
 
-    private static async Task CheckStartupReadFailureAsync(ProviderStatus initial, bool outage, Action<bool, string> check)
+    private static void CheckLateRestoreMerge(ProviderStatus open, Action<bool, string> check)
+    {
+        foreach (bool alreadyMissing in new[] { false, true })
+        {
+            var feed = new XaiStatusFeed();
+            var live = feed.Parse(Rss(Item()), SummaryJson, IncidentsJson, Now);
+            if (alreadyMissing) feed.Parse(EmptyRss, SummaryJson, IncidentsJson, Now.AddMinutes(1));
+            feed.Restore(open with
+            {
+                CheckedAtUtc = Now.AddHours(-1), IncidentTitle = "Synthetic old title",
+                XaiMissingIncidents = [new(open.IncidentId, Now.AddHours(-25))]
+            });
+            var missing = feed.Parse(EmptyRss, SummaryJson, IncidentsJson, Now.AddMinutes(2));
+            check(missing.Status == OfficialStatus.Unknown && missing.UncertainIncidentTitle == live.IncidentTitle &&
+                missing.XaiMissingIncidents.Single().MissingSinceUtc == Now.AddMinutes(alreadyMissing ? 1 : 2),
+                "late cache cannot replace a live title or restart an old disappearance clock");
+        }
+    }
+
+    private static async Task CheckStartupReadFailureAsync(ProviderStatus initial, bool outage, Action<bool, string> check,
+        bool failRetry = false)
     {
         string directory = Directory.CreateTempSubdirectory("AiBurgerClock-xai-load-").FullName;
         try
@@ -371,14 +403,19 @@ internal static class XaiStatusTests
             check(Live().Status ==
                 (outage ? OfficialStatus.MajorOutage : OfficialStatus.Unknown), "unread tracking cannot hide a confirmed outage or give GO");
             var cached = (await store.ReadLatestStatusesAsync()).Single(s => s.Provider == ProviderKind.Xai);
-            if (initial.Status == OfficialStatus.Operational)
+            if (failRetry || initial.Status == OfficialStatus.Operational)
             {
-                check(cached.Status == OfficialStatus.Operational && monitor.StorageError.Length > 0,
-                    "startup failure leaves the old healthy cache in place during a live outage");
                 var ticker = new StatusTicker(strictInput: true);
-                ticker.Tick(schedule, [initial], TickReason.Initial);
-                check(ticker.Tick(schedule, [Live()], TickReason.ProviderChanged).ProviderAlerts.Count == 1,
-                    "the live outage has raised its initial alert");
+                if (failRetry)
+                    ticker.Tick(schedule, [initial with { Status = OfficialStatus.MajorOutage }], TickReason.Initial);
+                else
+                {
+                    check(cached.Status == OfficialStatus.Operational && monitor.StorageError.Length > 0,
+                        "startup failure leaves the old healthy cache in place during a live outage");
+                    ticker.Tick(schedule, [initial], TickReason.Initial);
+                    check(ticker.Tick(schedule, [Live()], TickReason.ProviderChanged).ProviderAlerts.Count == 1,
+                        "the live outage has raised its initial alert");
+                }
                 int recoveries = 0;
                 monitor.Changed += () =>
                 {
@@ -387,17 +424,35 @@ internal static class XaiStatusTests
                 };
                 var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                handler.Offline = failRetry;
                 handler.BeforeResponseAsync = (_, token) => { started.TrySetResult(); return release.Task.WaitAsync(token); };
                 var retry = monitor.RefreshOnceAsync();
                 try
                 {
                     await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                    check(monitor.StorageError.Length == 0 && Live().Status == OfficialStatus.MajorOutage && recoveries == 0,
-                        "restoring a healthy cache cannot announce recovery while HTTP is pending");
+                    var expected = outage ? OfficialStatus.MajorOutage : OfficialStatus.Unknown;
+                    check(monitor.StorageError.Length == 0 && Live().Status == expected && recoveries == 0,
+                        "late tracking restore must not give GO or recovery before the next response");
                 }
                 finally { release.TrySetResult(); await retry; }
-                check(Live().Status == OfficialStatus.MajorOutage && recoveries == 0,
-                    "the same outage after retry produces no recovery alert");
+                if (!failRetry)
+                    check(Live().Status == OfficialStatus.MajorOutage && recoveries == 0,
+                        "the same outage after retry produces no recovery alert");
+                else
+                {
+                    var saved = (await store.ReadLatestStatusesAsync()).Single(s => s.Provider == ProviderKind.Xai);
+                    check(saved.Status == OfficialStatus.Unknown && saved.PendingXaiIncidentIds == initial.PendingXaiIncidentIds &&
+                        saved.XaiMissingIncidents.SequenceEqual(initial.XaiMissingIncidents) &&
+                        saved.XaiIncidentExpiryNote == initial.XaiIncidentExpiryNote &&
+                        saved.XaiRecoveryUnconfirmed == initial.XaiRecoveryUnconfirmed && recoveries == 0,
+                        "total failure after late restore persists pending, missing and unconfirmed recovery evidence");
+                    var restarted = new XaiStatusFeed();
+                    restarted.Restore(saved);
+                    var next = restarted.Parse(EmptyRss, SummaryJson, IncidentsJson, Now.AddHours(23).AddTicks(-1));
+                    check(initial.PendingXaiIncidentIds.Length == 0
+                        ? next.Status == OfficialStatus.Operational && next.XaiRecoveryUnconfirmed
+                        : next.Status == OfficialStatus.Unknown, "restart respects the remaining grace period or silent recovery");
+                }
                 await monitor.StopAsync();
                 return;
             }

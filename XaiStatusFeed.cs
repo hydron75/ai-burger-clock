@@ -31,11 +31,13 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
     internal void Restore(ProviderStatus cached)
     {
         if (cached.Provider != ProviderKind.Xai) return;
-        expiryNote = cached.XaiIncidentExpiryNote;
-        recoveryUnconfirmed = cached.XaiRecoveryUnconfirmed;
+        if (expiryNote.Length == 0) expiryNote = cached.XaiIncidentExpiryNote;
+        recoveryUnconfirmed |= cached.XaiRecoveryUnconfirmed;
         if (cached.PendingXaiIncidentIds == LostTrackingId)
         {
+            if (incompleteTracking) return;
             incompleteTracking = true;
+            if (unresolved.Count > 0) return;
             foreach (var missing in cached.XaiMissingIncidents)
                 if (missing.Id == LostTrackingId && missing.MissingSinceUtc <= cached.CheckedAtUtc)
                     missingSince[LostTrackingId] = missing.MissingSinceUtc;
@@ -47,12 +49,16 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             ids = cached.IncidentId;
             if (cached.AssessmentIssue.Contains("해결 표시 없이 소실", StringComparison.Ordinal)) ids += "," + cached.UncertainIncidentId;
         }
+        string title = cached.IncidentTitle.Length > 0 ? cached.IncidentTitle :
+            cached.UncertainIncidentTitle.Length > 0 ? cached.UncertainIncidentTitle : "이전 xAI 미해결 사건";
         foreach (string id in ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(MaximumTrackedIncidents))
-            unresolved[id] = cached.IncidentTitle.Length > 0 ? cached.IncidentTitle :
-                cached.UncertainIncidentTitle.Length > 0 ? cached.UncertainIncidentTitle : "이전 xAI 미해결 사건";
-        foreach (var missing in cached.XaiMissingIncidents)
-            if (unresolved.ContainsKey(missing.Id) && missing.MissingSinceUtc <= cached.CheckedAtUtc)
-                missingSince[missing.Id] = missing.MissingSinceUtc;
+        {
+            // No clock on a live incident means it was seen again. Never restore its old absence.
+            if (!unresolved.TryAdd(id, title)) continue;
+            var missing = cached.XaiMissingIncidents.FirstOrDefault(item => item.Id == id);
+            if (missing is not null && missing.MissingSinceUtc <= cached.CheckedAtUtc)
+                missingSince[id] = missing.MissingSinceUtc;
+        }
     }
 
     // Public service paths and native summary slugs checked on 2026-11-14.
@@ -184,9 +190,6 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             }
             if (incompleteTracking) reading.Issues.Add("미해결 사건 추적 범위를 확인할 수 없음");
         }
-        string pending = string.Join(",", unresolved.Keys.Order(StringComparer.Ordinal));
-        if (pending.Length > 2048 || incompleteTracking) pending = LostTrackingId;
-
         string issue = Clean(string.Join(" · ", reading.Issues), 1000);
         // Only confirmed statuses enter this severity ordering; Unknown is never a fabricated outage.
         string scope = Clean(string.Join(", ", problems.Select(item => item.Service).Distinct()), 500);
@@ -196,21 +199,15 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         OfficialStatus status = problems.Length > 0 ? problems[0].Status : issue.Length > 0 ? OfficialStatus.Unknown : OfficialStatus.Operational;
         string reason = problems.Length > 0 ? scope + " · " + RecommendationPolicy.OfficialLabel(status)
             : issue.Length > 0 ? issue : notice?.Text ?? HealthyReason;
-        return new(ProviderKind.Xai, status, now, now, Clean(reason, 180), scope, ids, titles,
+        return WithTracking(new(ProviderKind.Xai, status, now, now, Clean(reason, 180), scope, ids, titles,
             string.Join(" + ", new[] { (RssUrl, rss), (SummaryUrl, summary), (IncidentsUrl, incidents) }
                 .Select(item => item.Item1 + (item.Item2 is null ? " [수신 실패]" : " [응답 수신]"))))
         {
-            PendingXaiIncidentIds = pending,
-            // The store accepts only missing IDs that are also pending.
-            XaiMissingIncidents = missingSince.Where(item => !incompleteTracking || item.Key == LostTrackingId).OrderBy(item => item.Key, StringComparer.Ordinal)
-                .Select(item => new XaiMissingIncident(item.Key, item.Value)).ToArray(),
-            XaiIncidentExpiryNote = expiryNote,
-            XaiRecoveryUnconfirmed = recoveryUnconfirmed,
             XaiNotice = notice,
             AssessmentIssue = issue,
             UncertainIncidentId = Clean(string.Join(",", reading.Uncertain.Keys.Order(StringComparer.Ordinal)), 500),
             UncertainIncidentTitle = Clean(string.Join(" | ", reading.Uncertain.Values.Distinct()), 500)
-        };
+        });
 
         bool Read(string? value, string label, Action<string> parse)
         {
@@ -219,6 +216,21 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             catch (Exception error) when (error is JsonException or XmlException or InvalidDataException)
             { reading.Issues.Add(label + " 응답 형식 이상"); return false; }
         }
+    }
+
+    internal ProviderStatus WithTracking(ProviderStatus state)
+    {
+        string pending = string.Join(",", unresolved.Keys.Order(StringComparer.Ordinal));
+        if (pending.Length > 2048 || incompleteTracking) pending = LostTrackingId;
+        return state with
+        {
+            PendingXaiIncidentIds = pending,
+            // The store accepts only missing IDs that are also pending.
+            XaiMissingIncidents = missingSince.Where(item => !incompleteTracking || item.Key == LostTrackingId).OrderBy(item => item.Key, StringComparer.Ordinal)
+                .Select(item => new XaiMissingIncident(item.Key, item.Value)).ToArray(),
+            XaiIncidentExpiryNote = expiryNote,
+            XaiRecoveryUnconfirmed = recoveryUnconfirmed
+        };
     }
 
     private static XaiStatusNotice? BuildNotice(Reading reading, Finding[] problems)
