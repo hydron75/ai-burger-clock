@@ -196,6 +196,15 @@ internal sealed class StatusMonitor : IDisposable
                     // A retry restores incident tracking, but must not replace live readings before the next poll.
                     client.RestoreXai(state);
                     if (cacheLoadError.Length == 0) states[state.Provider] = WithFreshness(state, utcNow());
+                    else if (state.Provider == ProviderKind.Xai)
+                    {
+                        // Publish the merged evidence before Changed or a failed request can consume the live state.
+                        var live = client.WithXaiTracking(states[state.Provider]);
+                        states[state.Provider] = live.Status == OfficialStatus.Operational &&
+                            (live.PendingXaiIncidentIds.Length > 0 || live.XaiRecoveryUnconfirmed)
+                            ? live with { Status = OfficialStatus.Unknown, Reason = "미해결 사건 추적 범위를 확인할 수 없음" }
+                            : live;
+                    }
                 }
                 cacheLoaded = true;
                 cacheLoadError = "";

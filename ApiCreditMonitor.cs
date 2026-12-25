@@ -102,6 +102,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal readonly SemaphoreSlim Wake = new(0, 1);
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal long Generation;
+        internal long CooldownResetGeneration;
         internal ApiCreditRefreshKind? PendingKind;
         internal bool DailyCountLoaded;
         internal string? DailyCountDateKst;
@@ -330,9 +331,12 @@ internal sealed class ApiCreditMonitor : IDisposable
             if (disposed || lifetime.IsCancellationRequested) return;
 
             bool recoveringFromLoginRequired = entry.State.Failure?.Kind == ApiCreditFailureKind.LoginRequired;
-            if (recoveringFromLoginRequired) entry.CooldownUntilUtc = null;
-
             entry.Generation++;
+            if (recoveringFromLoginRequired)
+            {
+                entry.CooldownUntilUtc = null;
+                entry.CooldownResetGeneration = entry.Generation;
+            }
             entry.State = new(
                 provider,
                 Mode: ApiCreditSourceMode.Active,
@@ -806,7 +810,8 @@ internal sealed class ApiCreditMonitor : IDisposable
                             readCancellation = entry.ReadCancellation;
                             entry.ReadCancellation = null;
                         }
-                        entry.CooldownUntilUtc = cooldownUntil;
+                        // A cancelled retry must not undo a newer login recovery's cooldown reset.
+                        if (generation >= entry.CooldownResetGeneration) entry.CooldownUntilUtc = cooldownUntil;
                         if (generation == entry.Generation)
                             entry.State = entry.State with { IsRefreshing = false, CooldownUntilUtc = cooldownUntil };
                     }

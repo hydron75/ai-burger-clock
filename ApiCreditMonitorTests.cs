@@ -263,6 +263,7 @@ internal static class ApiCreditMonitorTests
         }
 
         await CheckLoginRequiredAsync(directory, Check);
+        await CheckLoginDuringRetryAsync(Check);
 
         // 5. Daily cap (20/day), start-time increment on cancellation, post-login 1st read included, logout does not reset, KST midnight resets
         now = new DateTimeOffset(2035, 4, 20, 14, 0, 0, TimeSpan.Zero); // 2035-04-20 23:00 KST (1h before KST midnight)
@@ -772,6 +773,48 @@ internal static class ApiCreditMonitorTests
         }
 
         return count;
+    }
+
+    private static async Task CheckLoginDuringRetryAsync(Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        foreach (bool loginRequired in new[] { false, true })
+        {
+            var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls = 0;
+            var reader = new FakePageReader(async (_, url, token) =>
+            {
+                if (++calls == 2)
+                {
+                    started.SetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+                return new ApiCreditPageLoad(url, calls == 1 && loginRequired ? "Verify you are human" : ClaudeOkText);
+            });
+            using var monitor = new ApiCreditMonitor(reader, utcNow: () => now, timeZone: Kst);
+            monitor.SetProviderActive(provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            var first = monitor.Snapshot().Single(s => s.Provider == provider);
+            check(loginRequired ? first.Failure?.Kind == ApiCreditFailureKind.LoginRequired : first.Reading is not null,
+                "synthetic Claude initial state before an in-flight retry");
+            now = now.AddMinutes(1);
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "manual retry accepted");
+            var retry = monitor.RefreshProviderIfRequestedAsync(provider);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = new List<ApiCreditRefreshKind>();
+            monitor.ReadCompleted += (_, kind) => completed.Add(kind);
+            monitor.SetProviderActive(provider);
+            await retry.WaitAsync(TimeSpan.FromSeconds(5));
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            var state = monitor.Snapshot().Single(s => s.Provider == provider);
+            check(loginRequired
+                ? completed is [ApiCreditRefreshKind.LoginInitial] && state.Reading is not null && calls == 3
+                : completed.Count == 0 && calls == 2,
+                "only login recovery can run the initial read immediately after cancelling a manual retry");
+            check(state.DailyCountUsed == calls && state.CooldownUntilUtc == now.AddSeconds(60),
+                "failed and cancelled reads count, and the latest read starts the normal cooldown");
+        }
     }
 
     private static async Task CheckLoginRequiredAsync(string directory, Action<bool, string> check)
