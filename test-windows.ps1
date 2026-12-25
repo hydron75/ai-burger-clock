@@ -84,12 +84,80 @@ function Read-TrayRecords {
     } finally { $root.Dispose() }
 }
 
-function Assert-SlotFile([string]$Path, $File) {
-    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or
-        (Get-Item -LiteralPath $Path -Force).Length -ne $File.Length -or
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $File.SHA256) {
+# Verify and mark the same file for deletion. Reopening by path would allow a swap.
+if (-not ('WindowsTestSlotFile' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class WindowsTestSlotFile
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInfoByHandle
+    {
+        public FileAttributes Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share,
+        IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoByHandle info);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref uint flags, uint size);
+
+    public static FileStream Open(string path, bool remove)
+    {
+        const uint GenericRead = 0x80000000, DeleteAccess = 0x10000, OpenReparsePoint = 0x200000;
+        path = Path.GetFullPath(path);
+        if (!path.StartsWith(@"\\?\"))
+            path = path.StartsWith(@"\\") ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+        var handle = CreateFile(path, GenericRead | (remove ? DeleteAccess : 0), FileShare.Read,
+            IntPtr.Zero, FileMode.Open, OpenReparsePoint, IntPtr.Zero);
+        try
+        {
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Reparse point refused in slot.");
+            if (info.Links != 1)
+                throw new IOException("Slot hard link refused.");
+            return new FileStream(handle, FileAccess.Read);
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    public static void MarkForDeletion(SafeFileHandle handle)
+    {
+        // Ignore read-only for this disposition without changing file attributes.
+        const int FileDispositionInfoEx = 21;
+        const uint Delete = 1, PosixSemantics = 2, IgnoreReadOnly = 0x10;
+        uint flags = Delete | PosixSemantics | IgnoreReadOnly;
+        if (!SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint)))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+}
+'@
+}
+
+function Assert-SlotFile([string]$Path, $File, [switch]$Remove) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Staged payload differs from the manifest: $($File.RelativePath)"
     }
+    $stream = [WindowsTestSlotFile]::Open($Path, $Remove.IsPresent)
+    try {
+        if ($stream.Length -ne $File.Length -or (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $File.SHA256) {
+            throw "Staged payload differs from the manifest: $($File.RelativePath)"
+        }
+        if ($Remove) { [WindowsTestSlotFile]::MarkForDeletion($stream.SafeFileHandle) }
+    } finally { $stream.Dispose() }
 }
 
 function Assert-Payload($Files, [string]$Directory = $slotDirectory, [switch]$Partial) {
@@ -97,6 +165,9 @@ function Assert-Payload($Files, [string]$Directory = $slotDirectory, [switch]$Pa
     $rootMarker = Join-Path $Directory $markerName
     $expectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $Files) {
+        if (!$file.PSObject.Properties['SHA256'] -or $file.SHA256 -isnot [string] -or $file.SHA256 -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Invalid slot file hash format.'
+        }
         Assert-RuntimePath $file.RelativePath
         $path = Get-SlotFile $Directory $file.RelativePath
         if (-not $expectedPaths.Add($path)) { throw 'Duplicate canonical path in the payload manifest.' }
@@ -126,7 +197,9 @@ function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate
         if (!$Candidate -and !(Get-ChildItem -LiteralPath $Directory -Force)) { return }
         throw 'Nonempty slot has no ownership manifest; nothing was overwritten.'
     }
-    $bytes = [IO.File]::ReadAllBytes($marker)
+    $reader = [IO.BinaryReader]::new([WindowsTestSlotFile]::Open($marker, $false))
+    try { $bytes = $reader.ReadBytes($reader.BaseStream.Length) }
+    finally { $reader.Dispose() }
     $owned = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
     # The v1 manifest always names the fixed destination, including while moved aside.
     if ($owned.Format -isnot [string] -or $owned.Format -ne $ownerFormat -or
@@ -147,6 +220,7 @@ function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate
     if ($Partial) {
         return @{
             Files = @(Assert-Payload $owned.Files $Directory -Partial)
+            MarkerBytes = $bytes
             Marker = @{ RelativePath = $markerName; Length = $bytes.Length
                 SHA256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
         }
@@ -157,10 +231,7 @@ function Read-OwnedSlot([string]$Directory, [switch]$Partial, [switch]$Candidate
 
 function Remove-VerifiedSlotFile([string]$Path, $File) {
     Assert-NoReparse $Path
-    Assert-SlotFile $Path $File
-    $item = Get-Item -LiteralPath $Path -Force
-    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
-    [IO.File]::Delete($Path)
+    Assert-SlotFile $Path $File -Remove
 }
 
 function Clear-Preparation {
@@ -181,7 +252,25 @@ function Clear-Preparation {
         throw 'Unexpected file in the staged payload.'
     }
     Remove-VerifiedSlotFile $marker $owned.Marker
-    [IO.Directory]::Delete($preparing)
+    try {
+        [IO.Directory]::Delete($preparing)
+    } catch {
+        # A late file can prevent removal. Restore the original manifest without
+        # overwriting a new marker, so the next request can verify the subset.
+        Assert-NoReparse $preparing
+        if ((Test-Path -LiteralPath $preparing -PathType Container) -and !(Test-Path -LiteralPath $marker)) {
+            $saved = Join-Path $fixedRoot ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
+            $output = [IO.File]::Open($saved, 'CreateNew', 'Write', 'None')
+            try { $output.Write($owned.MarkerBytes) } finally { $output.Dispose() }
+            try {
+                [IO.File]::Move($saved, $marker)
+            } catch {
+                Remove-VerifiedSlotFile $saved $owned.Marker
+                throw
+            }
+        }
+        throw
+    }
 }
 
 function Move-SlotDirectory([string]$From, [string]$To) {
