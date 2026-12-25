@@ -5,9 +5,15 @@ namespace AiBurgerClock;
 internal static class DeletePendingMarker
 {
     // Other access errors are thrown: they must not be mistaken for a missing marker.
+    // A directory at this path is not a marker that this app wrote, so its state is unknown as well.
     internal static bool Exists(string path)
     {
-        try { File.GetAttributes(path); return true; }
+        try
+        {
+            if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
+                throw new IOException("A directory is in the place of the delete-pending marker.");
+            return true;
+        }
         // The database is in the same directory, so there is no cached value to protect either.
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
     }

@@ -188,6 +188,39 @@ internal static class QuotaSourceContractTests
             "a newer saved reading is restored");
         Execute("DROP TRIGGER reject_delete");
 
+        // The marker exists while SQLite still refuses the deletion.
+        Execute("BEGIN IMMEDIATE");
+        Task locked = QuotaCacheAdapter.ForGeminiWeb(new UsageStore(path) { BusyTimeoutSeconds = 30 }).DeleteAsync(default);
+        for (int i = 0; i < 500 && !File.Exists(marker); i++) await Task.Delay(10);
+        check(File.Exists(marker) && !locked.IsCompleted, "the marker is written before the deletion");
+        Execute("COMMIT");
+        await locked;
+        check(!File.Exists(marker), "a finished deletion clears its marker");
+
+        // Neither the marker nor the deletion can be saved: a normal exit writes the marker.
+        foreach (bool replaced in new[] { false, true })
+        {
+            var store = new UsageStore(path) { BusyTimeoutSeconds = 1 };
+            var source = new GeminiWebQuotaSource(new Reader(), store);
+            await source.Cache.WriteAsync(reading, now, [], default);
+            using var monitor = new AccountQuotaMonitor([(source, QuotaSourceMode.Active)], store, () => now);
+            monitor.SetMode(QuotaProvider.Gemini, QuotaSourceMode.Off);
+            Execute("CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+            Directory.CreateDirectory(marker);
+            check(await FailsAsync(monitor.ClearCacheAsync(QuotaProvider.Gemini)), "a double failure is reported");
+            bool unknown = false;
+            try { await Restarted().ReadAsync(default); }
+            catch (IOException) { unknown = true; }
+            check(unknown && await store.ReadGeminiWebQuotaAsync() is not null, "a directory at the marker path blocks the restore");
+            Directory.Delete(marker);
+            if (replaced) await source.Cache.WriteAsync(reading, now.AddMinutes(1), [], default);
+            await monitor.StopAsync();
+            Execute("DROP TRIGGER reject_delete");
+            check(File.Exists(marker) != replaced &&
+                (await Restarted().ReadAsync(default))?.SuccessfulAtUtc == (replaced ? now.AddMinutes(1) : null),
+                "a normal exit marks only a deletion that is still needed");
+        }
+
         // A write that was accepted first must not undo a later deletion, and the other way round.
         Execute("BEGIN IMMEDIATE");
         Task write = cache.WriteAsync(reading, now, [], default), delete = cache.DeleteAsync(default);

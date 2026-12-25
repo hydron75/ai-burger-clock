@@ -6,6 +6,8 @@ internal interface IQuotaCacheAdapter
     Task WriteAsync(QuotaReading reading, DateTimeOffset at, IReadOnlyList<DateTimeOffset> anchors, CancellationToken cancellationToken);
     Task DeleteAsync(CancellationToken cancellationToken);
     bool RestoreOnStart(QuotaSourceMode mode);
+    // Called once at a normal exit, after reads have ended.
+    void SaveMissedDeletion();
 }
 
 internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProvider provider,
@@ -34,6 +36,9 @@ internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProv
     // Callers queue here under their own state lock, and waiters are released in that order.
     private readonly SemaphoreSlim order = new(1, 1);
 
+    // Neither the marker nor the SQLite deletion succeeded.
+    private volatile bool deletionUnsaved;
+
     private string MarkerPath => $"{store!.DatabasePath}.{key}.delete-pending";
 
     public async Task<QuotaCache?> ReadAsync(CancellationToken cancellationToken)
@@ -57,6 +62,7 @@ internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProv
         try
         {
             await store.WriteQuotaCacheAsync(key, new(1, reading, at, anchors), validate, cancellationToken).ConfigureAwait(false);
+            deletionUnsaved = false;
             // A marker left behind would drop this value at the next start, so that failure is reported.
             DeletePendingMarker.Clear(MarkerPath);
         }
@@ -70,7 +76,7 @@ internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProv
         try
         {
             // The caller can hold its state lock until the first await, so the file is not written on its thread.
-            await Task.Run(() => DeletePendingMarker.TryCreate(MarkerPath), CancellationToken.None).ConfigureAwait(false);
+            deletionUnsaved = !await Task.Run(() => DeletePendingMarker.TryCreate(MarkerPath), CancellationToken.None).ConfigureAwait(false);
             await DeleteMarkedAsync(cancellationToken).ConfigureAwait(false);
         }
         finally { order.Release(); }
@@ -80,8 +86,15 @@ internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProv
     private async Task DeleteMarkedAsync(CancellationToken cancellationToken)
     {
         await store!.DeleteQuotaCacheAsync(key, cancellationToken).ConfigureAwait(false);
+        deletionUnsaved = false;
         try { DeletePendingMarker.Clear(MarkerPath); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { } // Nothing is left to restore.
+    }
+
+    // Only the marker is tried again, so a locked database cannot delay the exit.
+    public void SaveMissedDeletion()
+    {
+        if (deletionUnsaved && DeletePendingMarker.TryCreate(MarkerPath)) deletionUnsaved = false;
     }
 
     internal static void ValidateGeminiWebCache(QuotaCache cache) => ValidateFixedCache(cache, GeminiUsagePage.IsWebReading);
