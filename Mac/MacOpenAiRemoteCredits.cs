@@ -441,7 +441,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     private string? dailyCountDateKst;
     private int dailyCountUsed;
     // Kept apart from state.CacheError, which every remote answer replaces.
-    private string dailyCountWriteError = "";
+    private string dailyCountError = "";
     // A balance that must not come back could neither be deleted nor marked on disk.
     private bool cachePurgeUnmarked;
     private DateTimeOffset? cooldownUntilUtc;
@@ -536,7 +536,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         {
             lock (sync)
                 return ApiCreditRemotePolicy.ProjectSnapshot(state, utcNow(), dailyCountDateKst, dailyCountUsed, cooldownUntilUtc,
-                    dailyCountWriteError);
+                    dailyCountError);
         }
     }
 
@@ -590,7 +590,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             if (stopped) return null;
             DateTimeOffset now = utcNow().ToUniversalTime();
             ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
-                state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc, dailyCountWriteError);
+                state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc, dailyCountError);
             ApiCreditRefreshAvailability availability = ApiCreditMonitor.EvaluateRefreshAvailability(effective, now);
             if (!availability.CanRefresh)
             {
@@ -969,17 +969,18 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {
-            bool updatedCorrupt = false;
+            ApiCreditDailyCount cap;
             lock (sync)
             {
                 if (dailyCountLoaded) return ApiCreditMonitor.DailyCountLoadStatus.Loaded;
                 dailyCountLoaded = true;
-                state = ApiCreditMonitor.ApplyDailyCountCorruptCap(state, utcNow(), out string todayKst);
-                dailyCountDateKst = todayKst;
-                dailyCountUsed = ApiCreditMonitor.DailyRefreshLimit;
-                updatedCorrupt = true;
+                state = ApiCreditMonitor.ApplyDailyCountCorruptCap(state, utcNow(), out cap);
+                dailyCountDateKst = cap.DateKst;
+                dailyCountUsed = cap.Count;
+                dailyCountError = ApiCreditMonitor.DailyCountCorruptErrorText;
             }
-            if (updatedCorrupt) RaiseChanged();
+            RaiseChanged();
+            await WriteDailyCountAsync(cap).ConfigureAwait(false);
             return ApiCreditMonitor.DailyCountLoadStatus.Corrupt;
         }
         catch
@@ -1048,7 +1049,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 DateTimeOffset startNow = utcNow().ToUniversalTime();
                 ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
                     state with { IsRefreshing = false }, startNow, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc,
-                    dailyCountWriteError);
+                    dailyCountError);
                 ApiCreditRefreshAvailability availability = ApiCreditMonitor.EvaluateRefreshAvailability(effective, startNow);
                 if (!availability.CanRefresh)
                 {
@@ -1104,8 +1105,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 if (usedToday == 0)
                 {
                     // A new KST day: yesterday's count errors are over, even while today's count is being saved.
-                    dailyCountWriteError = "";
-                    if (state.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText) state = state with { CacheError = "" };
+                    dailyCountError = "";
                 }
                 usedToday++;
                 dailyCountDateKst = todayKst;
@@ -1118,9 +1118,9 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             string countError = await WriteDailyCountAsync(countToPersist).ConfigureAwait(false);
             lock (sync)
             {
-                dailyCountWriteError = countError;
+                dailyCountError = countError;
                 if (generation == gen && countError.Length == 0 &&
-                    state.CacheError is ApiCreditMonitor.DailyCountReadErrorText or ApiCreditMonitor.DailyCountCorruptErrorText)
+                    state.CacheError == ApiCreditMonitor.DailyCountReadErrorText)
                     state = state with { CacheError = "" };
             }
 

@@ -1048,10 +1048,17 @@ internal static class MacOpenAiRemoteSmoke
                 Task.FromResult(EnvelopeResponse(state, clock, ++seq));
             Task<HttpResponseMessage> Ok() => Envelope(OkOpenAiState(12.00m, clock.AddMinutes(-1), null));
             Func<Task<HttpResponseMessage>> respond = Ok;
-            MacOpenAiRemoteCredits Create() => new(
-                store, secrets, new FakeSetupPrompt(), (_, _, _) => { }, () => { },
-                new FakeHttpHandler(new HttpRecorder(), (_, _) => respond()), () => clock, autoRefreshMinute: null);
-            MacOpenAiRemoteCredits controller = Create();
+            var http = new HttpRecorder();
+            async Task<MacOpenAiRemoteCredits> StartAsync()
+            {
+                var source = new MacOpenAiRemoteCredits(
+                    store, secrets, new FakeSetupPrompt(), (_, _, _) => { }, () => { },
+                    new FakeHttpHandler(http, (_, _) => respond()), () => clock, autoRefreshMinute: null);
+                source.Start();
+                await source.RestoreTask;
+                return source;
+            }
+            MacOpenAiRemoteCredits controller = await StartAsync();
             async Task RefreshAsync(Func<Task<HttpResponseMessage>> answer)
             {
                 clock = clock.AddSeconds(61);
@@ -1084,9 +1091,6 @@ internal static class MacOpenAiRemoteSmoke
                 await controller.RefreshTask;
                 return shown;
             }
-            controller.Start();
-            await controller.RestoreTask;
-
             const string countError = ApiCreditRemotePolicy.DailyCountWriteErrorText;
             foreach (string change in new[] { "INSERT", "UPDATE" })
                 Execute($"CREATE TRIGGER reject_count_{change} BEFORE {change} ON AppMetadata " +
@@ -1128,18 +1132,67 @@ internal static class MacOpenAiRemoteSmoke
             clock = today;
             await controller.StopAsync();
 
-            // A damaged count ends the same way on the next KST day.
-            Execute("DROP TRIGGER reject_count_INSERT; DROP TRIGGER reject_count_UPDATE; " +
+            // A failed repair still caps today. A later restart can repair the count.
+            Execute("DROP TRIGGER reject_count_INSERT; " +
                 "INSERT INTO AppMetadata(Key,Value) VALUES('ApiCreditDailyCount.v1.OpenAI','{') " +
                 "ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;");
             MacOpenAiRemoteSettings.Save(settingsPath, enabled);
-            controller = Create();
-            controller.Start();
-            await controller.RestoreTask;
-            Check(controller.State.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText,
-                "the fixture did not damage the saved daily count.");
+            int before = http.Requests;
+            controller = await StartAsync();
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(controller.State is { CacheError: ApiCreditMonitor.DailyCountCorruptErrorText,
+                      DailyCountUsed: ApiCreditMonitor.DailyRefreshLimit } && http.Requests == before,
+                "a failed repair did not keep the cap and corruption notice.");
             Check(await FirstCountOfNextDayAsync() == "",
                 "yesterday's damaged count was shown again while today's first count was being saved.");
+            await controller.StopAsync();
+
+            Execute("DROP TRIGGER reject_count_UPDATE;");
+            before = http.Requests;
+            string purgePath = Path.Combine(directory, MacOpenAiRemoteCredits.CachePurgeFileName);
+            Directory.CreateDirectory(purgePath);
+            controller = await StartAsync();
+            const string both = ApiCreditRemotePolicy.CacheReadErrorText + "\n" + ApiCreditMonitor.DailyCountCorruptErrorText;
+            Check(controller.State is { Reading: null, CacheError: both } &&
+                  MacApiCredits.Section([controller], clock)!.Rows.Single().Detail.Contains(both, StringComparison.Ordinal),
+                "an unreadable purge mark hid the corrupt count.");
+            Check(await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) ==
+                      new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, ApiCreditMonitor.KstDateKey(clock),
+                          ApiCreditMonitor.DailyRefreshLimit) && http.Requests == before,
+                "a damaged count was not replaced with today's cap.");
+            clock = clock.AddDays(1);
+            Check(controller.State is { CacheError: ApiCreditRemotePolicy.CacheReadErrorText, DailyCountUsed: 0 },
+                "the next day should drop only the count notice.");
+            clock = clock.AddDays(-1);
+            await controller.StopAsync();
+            Directory.Delete(purgePath);
+
+            controller = await StartAsync();
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(controller.State.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit && http.Requests == before,
+                "a same-day restart did not enforce the repaired cap.");
+            await controller.StopAsync();
+
+            clock = clock.AddDays(1);
+            controller = await StartAsync();
+            await RefreshAsync(Ok);
+            Check(http.Requests == before + 1 && controller.State is { DailyCountUsed: 1, CacheError: "" },
+                "the repaired cap blocked a restart on the next KST day.");
+            await controller.StopAsync();
+
+            // A transient read failure must leave the previous count for the retry.
+            Execute("ALTER TABLE AppMetadata RENAME TO unavailable;");
+            controller = await StartAsync();
+            await RefreshAsync(Ok);
+            Execute("ALTER TABLE unavailable RENAME TO AppMetadata;");
+            Check(controller.State is { DailyCountUsed: 0, CacheError: ApiCreditMonitor.DailyCountReadErrorText } &&
+                  http.Requests == before + 1 && await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) is { Count: 1 },
+                "a transient read failure changed the saved count or allowed a lookup.");
+            await RefreshAsync(Ok);
+            Check(controller.State is { DailyCountUsed: 2, CacheError: "" } && http.Requests == before + 2,
+                "a retry did not resume the saved count.");
             await controller.StopAsync();
         }
         finally

@@ -213,6 +213,8 @@ internal static class QuotaSourceContractTests
             catch (IOException) { unknown = true; }
             check(unknown && await store.ReadGeminiWebQuotaAsync() is not null, "a directory at the marker path blocks the restore");
             Directory.Delete(marker);
+            check(await FailsAsync(source.Cache.ReadAsync(default)),
+                "a sign-in before monitor startup cannot restore a cache still awaiting deletion");
             if (replaced) await source.Cache.WriteAsync(reading, now.AddMinutes(1), [], default);
             await monitor.StopAsync();
             Execute("DROP TRIGGER reject_delete");

@@ -138,6 +138,8 @@ internal static class ApiCreditMonitorTests
                    utcNow: Clock, timeZone: Kst))
         {
             enabledNoCache.Start();
+            Check(enabledNoCache.StartedProviders.SequenceEqual(ApiCreditProviders.All),
+                "parameterless startup still runs every provider");
             await Task.Delay(50);
             now = now.AddHours(12);
             await enabledNoCache.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
@@ -279,6 +281,7 @@ internal static class ApiCreditMonitorTests
         await CheckLoginAfterLoginRequiredAsync(Check);
         await CheckCacheFailuresAsync(directory, Check);
         await CheckDailyCountWriteFailureAsync(directory, Check);
+        await CheckProviderStartupAsync(directory, Check);
         await CheckCorruptCountAtMidnightAsync(directory, Check);
         await CheckMissedInvalidationAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
@@ -650,8 +653,9 @@ internal static class ApiCreditMonitorTests
         {
             partialMon.RequestProviderRefresh(ApiCreditProvider.Claude);
             await partialMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
-            Check(partialReader.Calls == 0 && partialFaultyStore.WriteDailyCountCalls == 0,
-                "transient failure blocks lookup before recovery");
+            Check(partialReader.Calls == 0 && partialFaultyStore.WriteDailyCountCalls == 0 &&
+                  (await transientInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude))?.Count == 5,
+                "transient failure blocks lookup without replacing the stored count");
 
             partialFaultyStore.FailDailyCountRead = false;
             Check(partialMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
@@ -674,27 +678,46 @@ internal static class ApiCreditMonitorTests
         var corruptReader = new FakePageReader((_, _, _) =>
             Task.FromResult(new ApiCreditPageLoad(ApiCreditPages.ClaudeUrl, ClaudeOkText)));
 
-        using (var corruptMon = new ApiCreditMonitor(
-                   corruptReader, corruptSpyStore,
-                   initialSettings: new ApiCreditSettings(Claude: new(Enabled: true)),
-                   utcNow: Clock, timeZone: Kst))
+        ApiCreditMonitor Restart() => new(corruptReader, corruptSpyStore,
+            new ApiCreditSettings(Claude: new(Enabled: true)), Clock, Kst);
+        using (var corruptMon = Restart())
         {
+            bool canceled = false;
+            try { await corruptMon.RestoreCacheAsync(ApiCreditProvider.Claude, new CancellationToken(canceled: true)); }
+            catch (OperationCanceledException) { canceled = true; }
+            Check(canceled && corruptSpyStore.WriteDailyCountCalls == 0,
+                "a canceled count read propagates without repairing or capping the count");
             Check(corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
                 "initial manual request triggers corrupt daily-count load");
             await corruptMon.RefreshProviderIfRequestedAsync(ApiCreditProvider.Claude);
 
             var todayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
             var todayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
-            Check(corruptReader.Calls == 0 && corruptSpyStore.WriteDailyCountCalls == 0 &&
+            Check(corruptReader.Calls == 0 && corruptSpyStore.WriteDailyCountCalls == 1 &&
+                  await corruptInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude) ==
+                      new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-26", ApiCreditMonitor.DailyRefreshLimit) &&
                   todayState.DailyCountUsed == ApiCreditMonitor.DailyRefreshLimit &&
                   todayState.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText &&
                   todayState.CooldownUntilUtc is null &&
                   !todayAvail.CanRefresh && todayAvail.Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
                   corruptMon.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.DailyLimitReached,
-                "corrupt persisted daily count blocks today (KST) with 0 LoadAsync and 0 writes");
+                "corrupt count saves today's KST cap once without a lookup");
+            await corruptMon.StopAsync();
+        }
 
-            // Advance past KST midnight (2035-04-26 15:00:00Z = 2035-04-27 00:00:00 KST)
-            now = new DateTimeOffset(2035, 4, 26, 15, 0, 0, TimeSpan.Zero);
+        using (var sameDay = Restart())
+        {
+            await sameDay.RestoreCacheAsync(ApiCreditProvider.Claude);
+            Check(sameDay.RequestProviderRefresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.DailyLimitReached &&
+                  corruptReader.Calls == 0 && corruptSpyStore.WriteDailyCountCalls == 1,
+                "a restart on the same KST day loads the saved cap without rewriting it");
+            await sameDay.StopAsync();
+        }
+
+        now = new DateTimeOffset(2035, 4, 26, 15, 0, 0, TimeSpan.Zero); // Midnight KST
+        using (var corruptMon = Restart())
+        {
+            await corruptMon.RestoreCacheAsync(ApiCreditProvider.Claude);
             var nextDayState = corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude);
             var nextDayAvail = corruptMon.GetRefreshAvailability(ApiCreditProvider.Claude);
             Check(nextDayState.DailyCountUsed == 0 && nextDayState.CacheError.Length == 0 &&
@@ -706,7 +729,7 @@ internal static class ApiCreditMonitorTests
             var healed = await corruptInner.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude);
             Check(corruptReader.Calls == 1 && healed == new ApiCreditDailyCount(1, "2035-04-27", 1) &&
                   corruptMon.Snapshot().Single(s => s.Provider == ApiCreditProvider.Claude).CacheError.Length == 0,
-                "next KST day lookup succeeds and heals persisted counter to 1");
+                "a restart on the next KST day allows the first lookup and saves count 1");
         }
 
         // 11. Hourly clock-aligned auto-refresh scheduling (Windows :11, Mac :32), ReadCompleted kind, and LoginRequired pause
@@ -985,7 +1008,9 @@ internal static class ApiCreditMonitorTests
             using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
             monitor.RequestProviderRefresh(provider);
             await monitor.RefreshProviderIfRequestedAsync(provider);
-            check(reader.Calls == 0 && store.WriteDailyCountCalls == 0 &&
+            check(reader.Calls == 0 && store.WriteDailyCountCalls == 1 &&
+                  await db.ReadApiCreditDailyCountAsync(provider) ==
+                      new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-26", ApiCreditMonitor.DailyRefreshLimit) &&
                   monitor.GetRefreshAvailability(provider).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
                 label + " blocks reads for the rest of the KST day");
             now = now.AddMinutes(30);
@@ -1044,6 +1069,49 @@ internal static class ApiCreditMonitorTests
             "yesterday's count error does not come back during the first read of a new day");
     }
 
+    private static async Task CheckProviderStartupAsync(string directory, Action<bool, string> check)
+    {
+        var now = new DateTimeOffset(2035, 4, 15, 14, 59, 59, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-provider-start.db"));
+        await db.InitializeAsync();
+        await WriteRawMetadataAsync(db.DatabasePath, UsageStore.ApiCreditDailyCountKey(ApiCreditProvider.Claude), "{");
+        await db.WriteApiCreditDailyCountAsync(ApiCreditProvider.GoogleAi,
+            new(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", 1));
+        var reader = new FakePageReader((_, _, _) => Task.FromResult(ApiCreditPageLoad.LoadFailed));
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<ApiCreditProvider>();
+        var store = new FaultyApiCreditStore(db) { OnReadDailyCountAttempt = reads.Enqueue };
+
+        async Task RestoreAsync(ApiCreditMonitor monitor, ApiCreditProvider provider)
+        {
+            var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            monitor.Changed += () =>
+            {
+                if (monitor.Snapshot().Any(s => s.Provider == provider && s.DailyCountUsed > 0)) restored.TrySetResult();
+            };
+            monitor.Start(provider);
+            await restored.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Join all scheduled loops before checking read attempts and the non-cancellable repair write.
+            await monitor.StopAsync();
+        }
+
+        using (var google = new ApiCreditMonitor(reader, store, utcNow: () => now))
+        {
+            await RestoreAsync(google, ApiCreditProvider.GoogleAi);
+            check(reads.SequenceEqual([ApiCreditProvider.GoogleAi]) && store.WriteDailyCountCalls == 0,
+                "Google AI startup must not read or repair another provider's count");
+        }
+
+        using var claude = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+        await RestoreAsync(claude, ApiCreditProvider.Claude);
+        var row = ApiCreditPanelModel.Section(claude.Snapshot(), now)!.Rows.Single();
+        check(reads.SequenceEqual([ApiCreditProvider.GoogleAi, ApiCreditProvider.Claude]) &&
+              row.Detail.Contains(ApiCreditMonitor.DailyCountCorruptErrorText, StringComparison.Ordinal) &&
+              row.Refresh is { DailyCountUsed: ApiCreditMonitor.DailyRefreshLimit, Reason: ApiCreditRefreshBlockReason.DailyLimitReached } &&
+              store.WriteDailyCountCalls == 1 && await db.ReadApiCreditDailyCountAsync(ApiCreditProvider.Claude) ==
+                  new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-15", ApiCreditMonitor.DailyRefreshLimit),
+            "only Claude repairs its corrupt count and shows the notice and daily cap");
+    }
+
     private static async Task CheckCorruptCountAtMidnightAsync(string directory, Action<bool, string> check)
     {
         const ApiCreditProvider provider = ApiCreditProvider.Claude;
@@ -1051,18 +1119,32 @@ internal static class ApiCreditMonitorTests
         var db = new UsageStore(Path.Combine(directory, "api-credit-corrupt-midnight.db"));
         await db.InitializeAsync();
         await WriteRawMetadataAsync(db.DatabasePath, "ApiCreditDailyCount.v1." + provider, "{");
-        var store = new FaultyApiCreditStore(db);
+        var store = new FaultyApiCreditStore(db) { FailDailyCountWrite = true };
         var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
         using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
         ApiCreditState State() => monitor.Snapshot().Single(s => s.Provider == provider);
         await monitor.RestoreCacheAsync(provider);
-        check(State().CacheError == ApiCreditMonitor.DailyCountCorruptErrorText, "a corrupt count is reported on its day");
+        check(store.WriteDailyCountCalls == 1 && reader.Calls == 0 &&
+              State().CacheError == ApiCreditMonitor.DailyCountCorruptErrorText &&
+              monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.DailyLimitReached,
+            "a failed repair keeps the cap and corruption notice for today");
+        string marker = db.DatabasePath + ".api-credit-Claude.delete-pending";
+        Directory.CreateDirectory(marker);
+        await monitor.RestoreCacheAsync(provider);
+        const string both = ApiCreditRemotePolicy.CacheReadErrorText + "\n" + ApiCreditMonitor.DailyCountCorruptErrorText;
+        check(State().CacheError == both && ApiCreditPanelModel.Section([State()], now)!.Rows.Single().Detail.Contains(both),
+            "an unreadable marker does not hide the corrupt count in the detail");
+        Directory.Delete(marker);
+        store.FailDailyCountWrite = false;
         now = now.AddMinutes(20);
+        check(State() is { CacheError: ApiCreditRemotePolicy.CacheReadErrorText, DailyCountUsed: 0 },
+            "only the count notice expires at KST midnight");
         string? duringWrite = null;
         store.BeforeDailyCountWrite = () => duringWrite = State().CacheError;
         monitor.RequestProviderRefresh(provider);
         await monitor.RefreshProviderIfRequestedAsync(provider);
-        check(duringWrite == "" && State().CacheError == "", "yesterday's corrupt count error does not come back at midnight");
+        check(duringWrite == ApiCreditRemotePolicy.CacheReadErrorText && State() is { Reading: not null, CacheError: "" },
+            "yesterday's corrupt count error stays gone and a saved balance clears the cache error");
     }
 
     private static async Task CheckMissedInvalidationAsync(string directory, Action<bool, string> check)

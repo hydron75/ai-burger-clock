@@ -19,7 +19,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     private StatusMonitor? statusMonitor;
     private AccountQuotaMonitor? quotaMonitor;
     // Gemini app usage (0.9.6): hidden WKWebView reader, sign-in window and the menu-bar submenu.
-    private MacGeminiUsageReader? geminiReader;
+    private MacGeminiWebBackend? geminiBackend;
     private MacGeminiWebController? geminiWeb;
     // API credit balances: Claude & Google AI via local WKWebView, OpenAI via read-only remote GET. Manual only, default off.
     private readonly List<IMacApiCreditSource> apiCredits = [];
@@ -139,10 +139,10 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
         string directory = Path.GetDirectoryName(store.DatabasePath)!;
         var settings = MacGeminiWebSettings.Load(directory);
         if (smoke) MacGeminiWebKit.UseSmokeDataStore();
-        geminiReader = new(action => BeginInvokeOnMainThread(action));
+        var reader = new MacGeminiUsageReader(action => BeginInvokeOnMainThread(action));
         var login = new MacGeminiLoginWindow(action => BeginInvokeOnMainThread(action));
-        geminiWeb = new(settings, new MacGeminiWebBackend(() => quotaMonitor, store, geminiReader, login),
-            (text, error) => panel?.SetFeedback(text, error));
+        geminiBackend = new(() => quotaMonitor, store, reader, login);
+        geminiWeb = new(settings, geminiBackend, (text, error) => panel?.SetFeedback(text, error));
     }
 
     // A smoke run keeps its files in the run's temporary folder and never starts a credit monitor, web view, Keychain or HTTP call.
@@ -242,7 +242,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
             statusMonitor = new(new ProviderStatusClient(http, xaiDiagnostic: LogXaiDiagnostic), store, scheduleAt: Schedule,
                 aiStudioReader: aiStudioReader);
             var quotaClient = new AccountQuotaClient();
-            quotaMonitor = new(AccountQuotaMonitor.CreateSources(quotaClient, store, geminiReader, geminiWeb!.Enabled), store);
+            quotaMonitor = new(AccountQuotaMonitor.CreateSourcesWithGemini(quotaClient, store, geminiBackend!.Source, geminiWeb!.Enabled), store);
             statusMonitor.Changed += QueueDisplayRefresh;
             quotaMonitor.Changed += QueueDisplayRefresh;
             // Only verified live responses (Succeeded), never Changed: cache loads, refresh starts and
