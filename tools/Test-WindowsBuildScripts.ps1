@@ -95,6 +95,18 @@ function New-RunnerFixture([string]$Directory, [switch]$SlotFaults) {
     $source = $source.Replace("`$version = (Get-Item -LiteralPath `$sourceExe).VersionInfo.ProductVersion", "`$version = 'synthetic+' + `$SourceCommit")
     if ($SlotFaults) {
         # Interrupt only the fixture copy, leaving real file checks, moves and recovery intact.
+        $source = $source.Replace('    [IO.Directory]::Delete($preparing)', @'
+    if ($Fault -in 'FinalArrival','FinalUnknown','FinalMarker','RestoreMoveDenied') {
+        $late = if ($Fault -eq 'FinalArrival') { 'library A' } else { 'library Z' }
+        [IO.File]::WriteAllText((Join-Path $preparing 'A.dll'), $late)
+    }
+    [IO.Directory]::Delete($preparing)
+'@)
+        $source = $source.Replace('[IO.File]::Move($saved, $marker)', @'
+            if ($Fault -eq 'FinalMarker') { [IO.File]::WriteAllText($marker, 'unowned') }
+            if ($Fault -eq 'RestoreMoveDenied') { throw [UnauthorizedAccessException]::new('synthetic restore move denied') }
+            [IO.File]::Move($saved, $marker)
+'@)
         $source = $source.Replace('    [IO.Directory]::Move($From, $To)', @'
     if ($From -eq $preparing -and $Fault -in 'Rename','Restore') { throw 'synthetic rename failure' }
     if ($From -eq $previous -and $To -eq $slotDirectory -and $Fault -eq 'Restore') { throw 'synthetic restore failure' }
@@ -229,6 +241,24 @@ if ($Case -in @('All', 'BUILD-01')) {
 }
 function Invoke-SlotAttempt([string]$Source, [string]$Fault = '', [string]$SlotName = 'after') {
     $probe = @{ Starts = 0; Copies = 0; Running = ($Fault -eq 'Running') }
+    if ($Fault -eq 'LastHash') {
+        function Get-FileHash {
+            param($LiteralPath, $InputStream, $Algorithm)
+            $hash = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
+            if ((Get-PSCallStack).Command -contains 'Remove-VerifiedSlotFile' -and $File.RelativePath -eq 'A.dll') {
+                $path = Join-Path $pending 'A.dll'
+                # Attempt a same-length write and a rename after the real last hash.
+                try { [IO.File]::WriteAllText($path, 'library Z') }
+                catch [IO.IOException] { $probe.WriteBlocked = $true }
+                try {
+                    [IO.File]::Move($path, "$path.moved")
+                    [IO.File]::Move("$path.moved", $path)
+                }
+                catch [IO.IOException] { $probe.MoveBlocked = $true }
+            }
+            $hash
+        }
+    }
     function Start-Process { $probe.Starts++; throw 'Unexpected process start' }
     function Copy-Item {
         param($LiteralPath, $Destination, [switch]$Force)
@@ -242,8 +272,9 @@ function Invoke-SlotAttempt([string]$Source, [string]$Fault = '', [string]$SlotN
     }
     $failure = ''
     try {
-        & $runner -Slot $SlotName -SourceDirectory $Source -SourceCommit ('a' * 40) -ReportGroup synthetic -StageOnly:(!$Fault) 6>$null
+        & $runner -Slot $SlotName -SourceDirectory $Source -SourceCommit ('a' * 40) -ReportGroup synthetic -StageOnly:(!$Fault -or $Fault -eq 'LastHash') 6>$null
     } catch { $failure = $_.Exception.Message }
+    if ($Fault -eq 'LastHash' -and !$failure -and (!$probe['WriteBlocked'] -or !$probe['MoveBlocked'])) { return 'Last hash was not protected' }
     if ($probe.Starts) { throw 'Slot checks must not start an app.' }
     $failure
 }
@@ -265,6 +296,72 @@ function Test-SlotCleanup([string]$Mode) {
     $marker = Join-Path $fixed $markerName
     if (Invoke-SlotAttempt $a -SlotName $name) { throw 'Could not stage the cleanup fixture.' }
     $original = Get-SlotSnapshot $fixed
+    if ($Mode -eq 'LastHash') {
+        $failure = Invoke-SlotAttempt $b $Mode
+        Assert-True (!$failure -and !(Test-Path -LiteralPath $pending) -and
+            (Get-SlotSnapshot $fixed -PayloadOnly) -ceq (Get-SlotSnapshot $b)) 'BUILD-02 last hash blocks writes and renames until deletion'
+        return
+    }
+    if ($Mode -eq 'RestoreMoveDenied') {
+        $markerHash = (Get-FileHash -LiteralPath $marker).Hash
+        $failure = Invoke-SlotAttempt $b $Mode
+        $saved = @(Get-ChildItem -LiteralPath (Split-Path $fixed) -File -Force -Filter '*.tmp')
+        Assert-True ($failure -and !(Test-Path -LiteralPath (Join-Path $pending $markerName)) -and $saved.Count -eq 1 -and
+            (Get-FileHash -LiteralPath $saved[0].FullName).Hash -ceq $markerHash) 'BUILD-02 failed restore move keeps the only copy of the original manifest'
+        Assert-True ($failure.Contains($saved[0].Name)) 'BUILD-02 restore failure identifies the retained manifest'
+        return
+    }
+    if ($Mode -eq 'FinalMarker') {
+        $failure = Invoke-SlotAttempt $b $Mode
+        Assert-True ($failure -and [IO.File]::ReadAllText((Join-Path $pending $markerName)) -ceq 'unowned' -and
+            [IO.File]::ReadAllText((Join-Path $pending 'A.dll')) -ceq 'library Z' -and
+            !(Get-ChildItem -LiteralPath (Split-Path $fixed) -File -Force -Filter '*.tmp')) 'BUILD-02 competing marker is preserved without orphaning the recovery copy'
+        return
+    }
+    if ($Mode -in 'FinalArrival','FinalUnknown') {
+        $markerHash = (Get-FileHash -LiteralPath $marker).Hash
+        $failure = Invoke-SlotAttempt $b $Mode
+        $late = Join-Path $pending 'A.dll'
+        $text = if ($Mode -eq 'FinalArrival') { 'library A' } else { 'library Z' }
+        Assert-True ($failure -and [IO.File]::ReadAllText($late) -ceq $text -and (Test-Path -LiteralPath (Join-Path $pending $markerName)) -and
+            (Get-FileHash -LiteralPath (Join-Path $pending $markerName)).Hash -eq $markerHash) "BUILD-02 $Mode preserves ownership on final directory failure"
+        $retry = Invoke-SlotAttempt $c
+        if ($Mode -eq 'FinalArrival') {
+            Assert-True (!$retry -and !(Test-Path -LiteralPath $pending) -and
+                (Get-SlotSnapshot $fixed -PayloadOnly) -ceq (Get-SlotSnapshot $c)) 'BUILD-02 retries cleanup of a late verified file'
+        } else {
+            Assert-True ($retry -like '*differs from the manifest*' -and [IO.File]::ReadAllText($late) -ceq $text -and
+                (Get-SlotSnapshot $fixed -PayloadOnly) -ceq (Get-SlotSnapshot $b)) 'BUILD-02 refuses unverified bytes on retry'
+        }
+        return
+    }
+    if ($Mode -in 'LinkedFile','LinkedMarker') {
+        $target = if ($Mode -eq 'LinkedMarker') { $marker } else { Join-Path $fixed 'A.dll' }
+        $outside = Join-Path $directory 'outside'
+        $null = New-Item -ItemType HardLink -Path $outside -Target $target
+        (Get-Item -LiteralPath $outside).IsReadOnly = $true
+        $failure = Invoke-SlotAttempt $b
+        Assert-True ($failure -like '*hard link*' -and (Get-Item -LiteralPath $outside).IsReadOnly -and
+            (Get-SlotSnapshot $fixed) -ceq $original -and !(Test-Path -LiteralPath $pending)) "BUILD-02 $Mode is refused before swapping and preserves external attributes"
+        return
+    }
+    if ($Mode -in 'MissingHash','InvalidHash','ArrayHash') {
+        $legacy = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+        $legacy.PSObject.Properties.Remove('PayloadSha256')
+        $absent = $legacy.Files | Where-Object RelativePath -eq 'A.dll'
+        switch ($Mode) {
+            MissingHash { $absent.PSObject.Properties.Remove('SHA256') }
+            InvalidHash { $absent.SHA256 = 'x' * 64 }
+            ArrayHash { $absent.SHA256 = @() }
+        }
+        [void][IO.Directory]::CreateDirectory($pending)
+        $legacy | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $pending $markerName)
+        $before = Get-SlotSnapshot $pending
+        $failure = Invoke-SlotAttempt $b
+        Assert-True ($failure -like '*file hash*' -and (Get-SlotSnapshot $pending) -ceq $before -and
+            (Get-SlotSnapshot $fixed) -ceq $original) "BUILD-02 $Mode is rejected even for an absent legacy file"
+        return
+    }
     if ($Mode -in 'EmptyBefore','EmptyAfter','ReadOnly') {
         if ($Mode -eq 'ReadOnly') {
             (Get-Item -LiteralPath (Join-Path $fixed 'A.dll')).IsReadOnly = $true
@@ -334,7 +431,8 @@ if ($Case -in @('All', 'BUILD-02')) {
     [void][IO.Directory]::CreateDirectory((Join-Path $b 'nested'))
     [IO.File]::WriteAllText((Join-Path $b 'nested/extra.dll'), 'additional DLL')
     foreach ($test in 'EmptyBefore','EmptyAfter','ReadOnly','LateFile','LateMatching','ReplacedFile','ReplacedMarker',
-        'HashArray','HashNumber','HashShort','CandidateArray') {
+        'HashArray','HashNumber','HashShort','CandidateArray','LastHash','FinalArrival','FinalUnknown',
+        'FinalMarker','RestoreMoveDenied','LinkedFile','LinkedMarker','MissingHash','InvalidHash','ArrayHash') {
         Test-SlotCleanup $test
     }
     Assert-True ((Invoke-SlotAttempt $b SecondCopy) -eq 'synthetic second copy failure' -and
