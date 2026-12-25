@@ -45,6 +45,10 @@ REFLECTION_JSON_RE = re.compile(
 TEST_ENTRYPOINT_RE = re.compile(r"\bstatic\b[^{;]*\bRun(?:Async)?\s*\(")
 CLASS_DECL_RE = re.compile(r"\bclass\s+(\w+)")
 SHARED_INCLUDE_RE = re.compile(r'Include="\$\(MSBuildThisFileDirectory\)\.\./([^"]+)"')
+# Strings are matched first so that "https://..." is not taken for a comment.
+CS_COMMENT_RE = re.compile(
+    r'"""[\s\S]*?"""|@"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|(//[^\n]*|/\*[\s\S]*?\*/)'
+)
 USING_RE = re.compile(r"^\s*using\s+(?:static\s+)?([A-Za-z0-9_.]+)\s*;", re.MULTILINE)
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
@@ -56,6 +60,11 @@ HTML_ANCHOR_RE = re.compile(r"<a\s+[^>]*\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']"
 def read_text(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()
+
+
+def read_code(path):
+    """C# source without comments, so a commented-out call does not count as a call."""
+    return CS_COMMENT_RE.sub(lambda m: " " if m.group(1) else m.group(0), read_text(path))
 
 
 def strip_xml_ns(tag):
@@ -154,7 +163,7 @@ def check_shared_test_wiring(root, errors):
     excl_match = re.search(r'Exclude="([^"]+)"', csproj_text)
     excluded = {os.path.basename(p.strip().replace("\\", "/")) for p in excl_match.group(1).split(";")} if excl_match else set()
 
-    suite_text = read_text(suite_path)
+    suite_text = read_code(suite_path)
     portable_files = [
         os.path.basename(p)
         for p in sorted(glob.glob(os.path.join(root, "*Tests.cs")))
@@ -165,7 +174,7 @@ def check_shared_test_wiring(root, errors):
     class_to_file = {}
     file_texts = {}
     for fname in portable_files:
-        text = read_text(os.path.join(root, fname))
+        text = read_code(os.path.join(root, fname))
         file_texts[fname] = text
         if not TEST_ENTRYPOINT_RE.search(text):
             continue
@@ -206,7 +215,7 @@ def check_shared_test_wiring(root, errors):
         if not os.path.isfile(host_path):
             errors.append(f"{label} is missing.")
             continue
-        host_text = read_text(host_path)
+        host_text = read_code(host_path)
         calls = len(re.findall(r"\bSharedTestSuite\.RunAllAsync\s*\(", host_text))
         if calls != 1:
             errors.append(
