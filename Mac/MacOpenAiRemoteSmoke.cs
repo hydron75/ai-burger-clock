@@ -1000,14 +1000,15 @@ internal static class MacOpenAiRemoteSmoke
             Check(markedWhileWaiting && !await SavedAsync() && !File.Exists(purgePath),
                 "the balance was not marked before its delete waited for the database.");
 
-            // Anything unexpected at the mark's path also blocks the restore.
+            // A folder at the mark's path leaves it unknown whether a mark is set: show no balance, but delete none either.
             await RefreshAsync(controller, Ok);
             await controller.StopAsync();
             Directory.CreateDirectory(purgePath);
             controller = Create();
             controller.Start();
             await controller.RestoreTask;
-            Check(controller.State.Reading is null, "a folder at the purge mark's path was taken for no mark.");
+            Check(controller.State is { Reading: null, CacheError: ApiCreditRemotePolicy.CacheReadErrorText } && await SavedAsync(),
+                "a folder at the purge mark's path was taken for a mark or for no mark.");
             await controller.StopAsync();
         }
         finally
@@ -1027,8 +1028,9 @@ internal static class MacOpenAiRemoteSmoke
             string databasePath = Path.Combine(directory, "burgerclock.db");
             var store = new UsageStore(databasePath);
             await store.InitializeAsync();
-            MacOpenAiRemoteSettings.Save(Path.Combine(directory, MacOpenAiRemoteSettings.FileName),
-                new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false));
+            string settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+            MacOpenAiRemoteSettings enabled = new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false);
+            MacOpenAiRemoteSettings.Save(settingsPath, enabled);
             var secrets = new FakeSecretStore();
             secrets.Values[MacOpenAiRemoteCredits.KeychainAccount(directory)] = SyntheticToken;
             DateTimeOffset clock = new(2035, 5, 4, 3, 0, 0, TimeSpan.Zero);
@@ -1046,15 +1048,41 @@ internal static class MacOpenAiRemoteSmoke
                 Task.FromResult(EnvelopeResponse(state, clock, ++seq));
             Task<HttpResponseMessage> Ok() => Envelope(OkOpenAiState(12.00m, clock.AddMinutes(-1), null));
             Func<Task<HttpResponseMessage>> respond = Ok;
-            var controller = new MacOpenAiRemoteCredits(
+            MacOpenAiRemoteCredits Create() => new(
                 store, secrets, new FakeSetupPrompt(), (_, _, _) => { }, () => { },
                 new FakeHttpHandler(new HttpRecorder(), (_, _) => respond()), () => clock, autoRefreshMinute: null);
+            MacOpenAiRemoteCredits controller = Create();
             async Task RefreshAsync(Func<Task<HttpResponseMessage>> answer)
             {
                 clock = clock.AddSeconds(61);
                 respond = answer;
                 controller.Refresh();
                 await controller.RefreshTask;
+            }
+            // The error shown on the next KST day while a locked database holds up the save of its first count.
+            async Task<string?> FirstCountOfNextDayAsync()
+            {
+                clock = clock.AddDays(1);
+                respond = Ok;
+                string? shown = null;
+                using (var blocker = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString()))
+                {
+                    blocker.Open();
+                    using SqliteCommand command = blocker.CreateCommand();
+                    command.CommandText = "BEGIN EXCLUSIVE;";
+                    command.ExecuteNonQuery();
+                    controller.Refresh();
+                    while (shown is null && !controller.RefreshTask.IsCompleted)
+                    {
+                        if (controller.State is { DailyCountUsed: 1 } counted) shown = counted.CacheError;
+                        else await Task.Delay(10);
+                    }
+                    command.CommandText = "ROLLBACK;";
+                    command.ExecuteNonQuery();
+                }
+                await controller.RefreshTask;
+                return shown;
             }
             controller.Start();
             await controller.RestoreTask;
@@ -1086,15 +1114,32 @@ internal static class MacOpenAiRemoteSmoke
                     $"the answer '{name}' hid the failed save of the daily count or its own text.");
             }
 
+            Check(await FirstCountOfNextDayAsync() == "",
+                "yesterday's count error was shown again while today's first count was being saved.");
+
             // Turning the source off keeps the error with the day's count; the next KST day drops it.
             controller.Off();
             await controller.Action;
-            Check(controller.State is { Mode: ApiCreditSourceMode.Off, CacheError: countError, DailyCountUsed: 5 },
+            Check(controller.State is { Mode: ApiCreditSourceMode.Off, CacheError: countError, DailyCountUsed: 1 },
                 "turning the source off lost the failed save of the daily count.");
             DateTimeOffset today = clock;
             clock = clock.AddDays(1);
             Check(controller.State is { CacheError: "", DailyCountUsed: 0 }, "yesterday's count error was still shown.");
             clock = today;
+            await controller.StopAsync();
+
+            // A damaged count ends the same way on the next KST day.
+            Execute("DROP TRIGGER reject_count_INSERT; DROP TRIGGER reject_count_UPDATE; " +
+                "INSERT INTO AppMetadata(Key,Value) VALUES('ApiCreditDailyCount.v1.OpenAI','{') " +
+                "ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;");
+            MacOpenAiRemoteSettings.Save(settingsPath, enabled);
+            controller = Create();
+            controller.Start();
+            await controller.RestoreTask;
+            Check(controller.State.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText,
+                "the fixture did not damage the saved daily count.");
+            Check(await FirstCountOfNextDayAsync() == "",
+                "yesterday's damaged count was shown again while today's first count was being saved.");
             await controller.StopAsync();
         }
         finally
