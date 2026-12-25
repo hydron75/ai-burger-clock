@@ -799,7 +799,7 @@ internal static class ApiCreditRemotePolicy
         string? dailyCountDateKst,
         int dailyCountUsed,
         DateTimeOffset? cooldownUntilUtc,
-        string dailyCountWriteError = "")
+        string dailyCountError = "")
     {
         ArgumentNullException.ThrowIfNull(state);
         var now = nowUtc.ToUniversalTime();
@@ -812,7 +812,7 @@ internal static class ApiCreditRemotePolicy
             state.LastSuccessfulCheckUtc is not { } success ||
             now - success >= ApiCreditMonitor.StaleThreshold ||
             now < success.AddMinutes(-5));
-        string cacheError = ApiCreditMonitor.EffectiveCacheError(state.CacheError, dailyCountWriteError, sameDay);
+        string cacheError = ApiCreditMonitor.EffectiveCacheError(state.CacheError, dailyCountError, sameDay);
         return state with
         {
             IsPrevious = stale,

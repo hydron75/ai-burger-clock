@@ -1,5 +1,6 @@
 using AppKit;
 using CoreGraphics;
+using Microsoft.Data.Sqlite;
 
 namespace AiBurgerClock;
 
@@ -133,6 +134,7 @@ internal static class MacGeminiWebSmoke
             var error = new InvalidOperationException("synthetic");
             return direct ? throw error : Task.FromException(error);
         }
+        public void SaveMissedDeletion() { }
         public void ShowLogin(Action succeeded) { Calls.Add("show-login"); LoginOpen = true; Succeeded = succeeded; }
         public void CloseLogin() { if (LoginOpen) Calls.Add("close-login"); LoginOpen = false; }
         public Task WaitReadsAsync() { Calls.Add("wait-reads"); return Task.CompletedTask; }
@@ -416,6 +418,47 @@ internal static class MacGeminiWebSmoke
             early.SetEnabled(false);
             await early.DeleteCacheAsync();
             Check(!await Saved(), "logout's delete left the saved reading without a monitor.");
+
+            // Fail both writes before the monitor exists. Only a newer saved reading cancels the deletion.
+            string marker = store.DatabasePath + "." + QuotaCacheAdapter.GeminiWebKey + ".delete-pending";
+            using var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = store.DatabasePath, Pooling = false }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            foreach (var (attach, replace) in new[] { (false, false), (true, false), (true, true) })
+            {
+                await Save();
+                AccountQuotaMonitor? running = null;
+                var backend = new MacGeminiWebBackend(() => running, store, reader, login);
+                var controller = new MacGeminiWebController(MacGeminiWebSettings.Load(directory), backend, (_, _) => { });
+                Directory.CreateDirectory(marker);
+                command.CommandText = "CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata " +
+                    "BEGIN SELECT RAISE(ABORT, 'synthetic'); END;";
+                command.ExecuteNonQuery();
+                bool failed = false;
+                try { await backend.DeleteCacheAsync(); }
+                catch (SqliteException) { failed = true; }
+                Directory.Delete(marker);
+                Check(failed && await Saved(), "the early logout fixture did not fail both writes.");
+
+                var sources = AccountQuotaMonitor.CreateSourcesWithGemini(new NoClient(), store, backend.Source, false).ToArray();
+                using var monitor = attach ? new AccountQuotaMonitor(sources, store) : null;
+                running = monitor;
+                if (replace)
+                {
+                    backend.SetEnabled(true);
+                    var gemini = sources.Single(item => item.Source.Provider == QuotaProvider.Gemini).Source;
+                    await gemini.Cache.WriteAsync(reading, utc.AddMinutes(1), [], cancellationToken);
+                }
+                await controller.StopAsync(TimeSpan.Zero);
+                if (monitor is not null) await monitor.StopAsync();
+                Check(File.Exists(marker) != replace, "shutdown lost an early logout or marked a new reading.");
+                command.CommandText = "DROP TRIGGER reject_delete;";
+                command.ExecuteNonQuery();
+                var restarted = QuotaCacheAdapter.ForGeminiWeb(new UsageStore(store.DatabasePath));
+                Check((await restarted.ReadAsync(cancellationToken))?.SuccessfulAtUtc == (replace ? utc.AddMinutes(1) : null),
+                    "restart restored the signed-out reading or lost the newer one.");
+            }
             Check(await antigravityCache.ReadAsync(cancellationToken) is not null, "Gemini's logout deleted the Antigravity reading.");
         }
         finally

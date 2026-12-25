@@ -69,24 +69,22 @@ internal sealed class ApiCreditMonitor : IDisposable
     }
 
     internal static ApiCreditState ApplyDailyCountCorruptCap(
-        ApiCreditState state, DateTimeOffset nowUtc, out string todayKst)
+        ApiCreditState state, DateTimeOffset nowUtc, out ApiCreditDailyCount cap)
     {
-        todayKst = KstDateKey(nowUtc.ToUniversalTime());
+        cap = new(UsageStore.ApiCreditDailyCountVersion, KstDateKey(nowUtc.ToUniversalTime()), DailyRefreshLimit);
         return state with
         {
-            DailyCountDateKst = todayKst,
-            DailyCountUsed = DailyRefreshLimit,
-            CacheError = DailyCountCorruptErrorText
+            DailyCountDateKst = cap.DateKst,
+            DailyCountUsed = cap.Count,
+            CacheError = state.CacheError == DailyCountReadErrorText ? "" : state.CacheError
         };
     }
 
-    // The count error is kept apart from the balance cache error, so a later successful cache write cannot hide it.
-    // Both errors about the count end with its KST day.
-    internal static string EffectiveCacheError(string cacheError, string dailyCountWriteError, bool sameDay)
+    // A corrupt count or failed count write lasts only for its KST day, independent of balance saves.
+    internal static string EffectiveCacheError(string cacheError, string dailyCountError, bool sameDay)
     {
-        if (!sameDay) return cacheError == DailyCountCorruptErrorText ? "" : cacheError;
-        if (dailyCountWriteError.Length == 0) return cacheError;
-        return cacheError.Length == 0 ? dailyCountWriteError : cacheError + "\n" + dailyCountWriteError;
+        if (!sameDay || dailyCountError.Length == 0) return cacheError;
+        return cacheError.Length == 0 ? dailyCountError : cacheError + "\n" + dailyCountError;
     }
 
     private sealed class UsageStoreApiCreditAdapter(UsageStore usageStore) : IApiCreditStore
@@ -116,7 +114,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal bool DailyCountLoaded;
         internal string? DailyCountDateKst;
         internal int DailyCountUsed;
-        internal string DailyCountWriteError = "";
+        internal string DailyCountError = "";
         // Neither the marker nor the SQLite deletion of a signed-out balance succeeded.
         internal volatile bool InvalidationUnsaved;
         internal DateTimeOffset? CooldownUntilUtc;
@@ -258,7 +256,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     state.LastSuccessfulCheckUtc is not { } success ||
                     now - success >= StaleThreshold ||
                     now < success.AddMinutes(-5));
-                string cacheError = EffectiveCacheError(state.CacheError, entry.DailyCountWriteError, sameDay);
+                string cacheError = EffectiveCacheError(state.CacheError, entry.DailyCountError, sameDay);
 
                 return state with
                 {
@@ -528,19 +526,19 @@ internal sealed class ApiCreditMonitor : IDisposable
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
         {
-            // Corrupt persisted counter: treat today (KST) as capped so lookups are blocked today,
-            // while automatically unblocking on the next KST date with a fresh counter.
-            bool updatedCorrupt = false;
+            ApiCreditDailyCount cap;
             lock (sync)
             {
                 if (entry.DailyCountLoaded) return DailyCountLoadStatus.Loaded;
                 entry.DailyCountLoaded = true;
-                entry.State = ApplyDailyCountCorruptCap(entry.State, utcNow(), out string todayKst);
-                entry.DailyCountDateKst = todayKst;
-                entry.DailyCountUsed = DailyRefreshLimit;
-                updatedCorrupt = true;
+                entry.State = ApplyDailyCountCorruptCap(entry.State, utcNow(), out cap);
+                entry.DailyCountDateKst = cap.DateKst;
+                entry.DailyCountUsed = cap.Count;
+                entry.DailyCountError = DailyCountCorruptErrorText;
             }
-            if (updatedCorrupt) RaiseChanged();
+            RaiseChanged();
+            // Best effort: a restart must not extend today's cap to another KST day.
+            await WriteDailyCountAsync(entry.Provider, cap).ConfigureAwait(false);
             return DailyCountLoadStatus.Corrupt;
         }
         catch
@@ -711,9 +709,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     if (!string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal))
                     {
                         // Errors about yesterday's count must not come back once the date matches again.
-                        entry.DailyCountWriteError = "";
-                        if (entry.State.CacheError == DailyCountCorruptErrorText)
-                            entry.State = entry.State with { CacheError = "" };
+                        entry.DailyCountError = "";
                     }
                     entry.DailyCountDateKst = todayKst;
                     entry.DailyCountUsed = usedToday;
@@ -738,9 +734,9 @@ internal sealed class ApiCreditMonitor : IDisposable
                     string countError = await WriteDailyCountAsync(provider, countToPersist).ConfigureAwait(false);
                     lock (sync)
                     {
-                        entry.DailyCountWriteError = countError;
+                        entry.DailyCountError = countError;
                         if (generation == entry.Generation && countError.Length == 0 &&
-                            entry.State.CacheError is DailyCountReadErrorText or DailyCountCorruptErrorText)
+                            entry.State.CacheError == DailyCountReadErrorText)
                             entry.State = entry.State with { CacheError = "" };
                     }
                 }

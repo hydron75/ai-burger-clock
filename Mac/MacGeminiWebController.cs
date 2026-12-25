@@ -9,6 +9,7 @@ internal interface IMacGeminiWebBackend
     bool LoginOpen { get; }
     void SetEnabled(bool enabled);
     Task DeleteCacheAsync();
+    void SaveMissedDeletion();
     void ShowLogin(Action succeeded);
     void CloseLogin();
     Task WaitReadsAsync();
@@ -63,6 +64,7 @@ internal sealed class MacGeminiWebController
         backend.CloseLogin();
         try { await logoutRun.WaitAsync(limit); }
         catch (Exception) { /* over the limit, or the logout itself failed: the quit goes on */ }
+        backend.SaveMissedDeletion();
     }
 
     internal bool Enabled => settings.Enabled;
@@ -174,6 +176,9 @@ internal sealed class MenuUpdater(Action update) : NSMenuDelegate
 internal sealed class MacGeminiWebBackend(Func<AccountQuotaMonitor?> monitor, UsageStore store, MacGeminiUsageReader reader,
     MacGeminiLoginWindow loginWindow) : IMacGeminiWebBackend
 {
+    // The monitor takes over the same cache, including any unsaved startup logout.
+    internal GeminiWebQuotaSource Source { get; } = new(reader, store);
+
     public bool LoginOpen => loginWindow.IsOpen;
 
     // Only a registered web source can be switched: a monitor without the reader (Unavailable) is left alone.
@@ -188,7 +193,14 @@ internal sealed class MacGeminiWebBackend(Func<AccountQuotaMonitor?> monitor, Us
     // app's quit cancels its lifetime first and then waits for a running logout.
     public async Task DeleteCacheAsync() =>
         await (monitor() is { } running && Mode(running) != QuotaSourceMode.Unavailable
-            ? running.ClearCacheAsync(QuotaProvider.Gemini) : QuotaCacheAdapter.ForGeminiWeb(store).DeleteAsync(CancellationToken.None));
+            ? running.ClearCacheAsync(QuotaProvider.Gemini) : Source.Cache.DeleteAsync(CancellationToken.None));
+
+    public void SaveMissedDeletion()
+    {
+        // A registered source is flushed by the monitor after its last write.
+        if (monitor() is not { } running || Mode(running) == QuotaSourceMode.Unavailable)
+            Source.Cache.SaveMissedDeletion();
+    }
 
     private static QuotaSourceMode Mode(AccountQuotaMonitor running) =>
         running.Snapshot().Single(state => state.Provider == QuotaProvider.Gemini).Mode;

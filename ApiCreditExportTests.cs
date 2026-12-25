@@ -209,6 +209,11 @@ internal static class ApiCreditExportTests
         byte[] WriteGoogle(ApiCreditState google) => ApiCreditExportContract.Serialize(
             normalStates.Select(s => s.Provider == google.Provider ? google : s).ToArray(),
             SyntheticSourceId, 1, GeneratedAtUtc, SyntheticAppVersion);
+        Check(WriteGoogle(classified with
+        {
+            CacheError = ApiCreditRemotePolicy.CacheReadErrorText + "\n" + ApiCreditMonitor.DailyCountCorruptErrorText,
+            DailyCountUsed = ApiCreditMonitor.DailyRefreshLimit
+        }).SequenceEqual(serializedNormal), "combined local errors and the cap do not change the v3 payload");
         using (var taggedDoc = JsonDocument.Parse(WriteGoogle(tagged)))
         {
             Check(JsonElement.DeepEquals(taggedDoc.RootElement, fixtureCasesV3["monthly-across-expiries-and-vertex"].GetProperty("body")),
@@ -662,11 +667,14 @@ internal static class ApiCreditExportTests
               expiredSection.Rows[0].ValueText.Contains(ApiCreditPanelModel.ExpiredItemValue, StringComparison.Ordinal),
             "panel renders expired remote bucket warning");
 
-        // Corrupt daily count error clears on the next KST day.
-        var corruptState = initialOpenAi with { CacheError = ApiCreditMonitor.DailyCountCorruptErrorText };
+        // A saved balance cannot clear today's count notice.
+        const string corrupt = ApiCreditMonitor.DailyCountCorruptErrorText;
         var nextKstDay = fetchNow.AddDays(1);
+        Check(ApiCreditRemotePolicy.ProjectSnapshot(okReduced.State, fetchNow, ApiCreditMonitor.KstDateKey(fetchNow),
+                  ApiCreditMonitor.DailyRefreshLimit, null, corrupt).CacheError == corrupt,
+            "ProjectSnapshot keeps the corrupt count notice after a saved balance");
         var clearedCorrupt = ApiCreditRemotePolicy.ProjectSnapshot(
-            corruptState, nextKstDay, ApiCreditMonitor.KstDateKey(fetchNow), ApiCreditMonitor.DailyRefreshLimit, null);
+            okReduced.State, nextKstDay, ApiCreditMonitor.KstDateKey(fetchNow), ApiCreditMonitor.DailyRefreshLimit, null, corrupt);
         Check(clearedCorrupt.CacheError.Length == 0 && clearedCorrupt.DailyCountUsed == 0,
             "ProjectSnapshot clears corrupt daily count error on next KST day");
 

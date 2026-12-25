@@ -77,13 +77,17 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
     }
 
     internal static IEnumerable<(IQuotaSource Source, QuotaSourceMode Mode)> CreateSources(IAccountQuotaClient client,
-        UsageStore? store, IGeminiUsagePageReader? web, bool webEnabled)
+        UsageStore? store, IGeminiUsagePageReader? web, bool webEnabled) =>
+        CreateSourcesWithGemini(client, store, web is null ? null : new GeminiWebQuotaSource(web, store), webEnabled);
+
+    internal static IEnumerable<(IQuotaSource Source, QuotaSourceMode Mode)> CreateSourcesWithGemini(IAccountQuotaClient client,
+        UsageStore? store, GeminiWebQuotaSource? web, bool webEnabled)
     {
         yield return (new CliQuotaSource(QuotaProvider.Codex, client, store), QuotaSourceMode.Active);
         yield return (new CliQuotaSource(QuotaProvider.Claude, client, store), QuotaSourceMode.Active);
         yield return web is null
             ? (new UnavailableQuotaSource(QuotaProvider.Gemini), QuotaSourceMode.Unavailable)
-            : (new GeminiWebQuotaSource(web, store), webEnabled ? QuotaSourceMode.Active : QuotaSourceMode.Off);
+            : (web, webEnabled ? QuotaSourceMode.Active : QuotaSourceMode.Off);
         yield return (new CliQuotaSource(QuotaProvider.Xai, client, store), QuotaSourceMode.Active);
         yield return (new CliQuotaSource(QuotaProvider.Antigravity, client, store), QuotaSourceMode.Active);
     }

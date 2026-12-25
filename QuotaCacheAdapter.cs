@@ -47,7 +47,7 @@ internal sealed class QuotaCacheAdapter(UsageStore? store, string key, QuotaProv
         await order.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!DeletePendingMarker.Exists(MarkerPath))
+            if (!deletionUnsaved && !DeletePendingMarker.Exists(MarkerPath))
                 return await store.ReadQuotaCacheAsync(key, provider, validate, cancellationToken).ConfigureAwait(false);
             await DeleteMarkedAsync(cancellationToken).ConfigureAwait(false);
             return null;
