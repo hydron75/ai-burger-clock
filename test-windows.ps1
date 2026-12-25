@@ -261,10 +261,13 @@ function Clear-Preparation {
         if ((Test-Path -LiteralPath $preparing -PathType Container) -and !(Test-Path -LiteralPath $marker)) {
             $saved = Join-Path $fixedRoot ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
             $output = [IO.File]::Open($saved, 'CreateNew', 'Write', 'None')
-            try { $output.Write($owned.MarkerBytes) } finally { $output.Dispose() }
+            try { $output.Write($owned.MarkerBytes, 0, $owned.MarkerBytes.Length) } finally { $output.Dispose() }
             try {
                 [IO.File]::Move($saved, $marker)
             } catch {
+                if (![IO.File]::Exists($marker)) {
+                    throw "Slot manifest restore failed. Recovery copy retained: $([IO.Path]::GetFileName($saved))"
+                }
                 Remove-VerifiedSlotFile $saved $owned.Marker
                 throw
             }

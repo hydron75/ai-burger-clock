@@ -96,7 +96,7 @@ function New-RunnerFixture([string]$Directory, [switch]$SlotFaults) {
     if ($SlotFaults) {
         # Interrupt only the fixture copy, leaving real file checks, moves and recovery intact.
         $source = $source.Replace('    [IO.Directory]::Delete($preparing)', @'
-    if ($Fault -in 'FinalArrival','FinalUnknown','FinalMarker') {
+    if ($Fault -in 'FinalArrival','FinalUnknown','FinalMarker','RestoreMoveDenied') {
         $late = if ($Fault -eq 'FinalArrival') { 'library A' } else { 'library Z' }
         [IO.File]::WriteAllText((Join-Path $preparing 'A.dll'), $late)
     }
@@ -104,6 +104,7 @@ function New-RunnerFixture([string]$Directory, [switch]$SlotFaults) {
 '@)
         $source = $source.Replace('[IO.File]::Move($saved, $marker)', @'
             if ($Fault -eq 'FinalMarker') { [IO.File]::WriteAllText($marker, 'unowned') }
+            if ($Fault -eq 'RestoreMoveDenied') { throw [UnauthorizedAccessException]::new('synthetic restore move denied') }
             [IO.File]::Move($saved, $marker)
 '@)
         $source = $source.Replace('    [IO.Directory]::Move($From, $To)', @'
@@ -301,6 +302,15 @@ function Test-SlotCleanup([string]$Mode) {
             (Get-SlotSnapshot $fixed -PayloadOnly) -ceq (Get-SlotSnapshot $b)) 'BUILD-02 last hash blocks writes and renames until deletion'
         return
     }
+    if ($Mode -eq 'RestoreMoveDenied') {
+        $markerHash = (Get-FileHash -LiteralPath $marker).Hash
+        $failure = Invoke-SlotAttempt $b $Mode
+        $saved = @(Get-ChildItem -LiteralPath (Split-Path $fixed) -File -Force -Filter '*.tmp')
+        Assert-True ($failure -and !(Test-Path -LiteralPath (Join-Path $pending $markerName)) -and $saved.Count -eq 1 -and
+            (Get-FileHash -LiteralPath $saved[0].FullName).Hash -ceq $markerHash) 'BUILD-02 failed restore move keeps the only copy of the original manifest'
+        Assert-True ($failure.Contains($saved[0].Name)) 'BUILD-02 restore failure identifies the retained manifest'
+        return
+    }
     if ($Mode -eq 'FinalMarker') {
         $failure = Invoke-SlotAttempt $b $Mode
         Assert-True ($failure -and [IO.File]::ReadAllText((Join-Path $pending $markerName)) -ceq 'unowned' -and
@@ -422,7 +432,7 @@ if ($Case -in @('All', 'BUILD-02')) {
     [IO.File]::WriteAllText((Join-Path $b 'nested/extra.dll'), 'additional DLL')
     foreach ($test in 'EmptyBefore','EmptyAfter','ReadOnly','LateFile','LateMatching','ReplacedFile','ReplacedMarker',
         'HashArray','HashNumber','HashShort','CandidateArray','LastHash','FinalArrival','FinalUnknown',
-        'FinalMarker','LinkedFile','LinkedMarker','MissingHash','InvalidHash','ArrayHash') {
+        'FinalMarker','RestoreMoveDenied','LinkedFile','LinkedMarker','MissingHash','InvalidHash','ArrayHash') {
         Test-SlotCleanup $test
     }
     Assert-True ((Invoke-SlotAttempt $b SecondCopy) -eq 'synthetic second copy failure' -and
