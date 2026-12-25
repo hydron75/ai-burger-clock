@@ -113,5 +113,48 @@ else
   else fail "a failed process listing let the build continue (exit $status): $output"; fi
 fi
 
+# --- A quit request that was accepted is not a quit: only an app that is gone lets the build continue ------
+# The listing, the quit request and the wait are stand-ins: no process is asked to quit. PS_AFTER is what the listing
+# does after the quit request: the app still runs, the listing fails, or the app is gone.
+cat > "$work/bin/ps-quit" <<'STUB'
+#!/usr/bin/env bash
+if [[ -e "$QUIT_MARK" ]]; then
+  case "$PS_AFTER" in fails) exit 1 ;; gone) exit 0 ;; esac
+fi
+printf '%s %s\n' 99999999 "$PS_APP"
+STUB
+cat > "$work/bin/osascript-accepts" <<'STUB'
+#!/usr/bin/env bash
+cat >/dev/null
+: > "$QUIT_MARK"
+STUB
+chmod +x "$work/bin/ps-quit" "$work/bin/osascript-accepts"
+quit_source="${guard_source//\/bin\/ps /$work/bin/ps-quit }"
+quit_source="${quit_source//\/usr\/bin\/osascript /$work/bin/osascript-accepts }"
+quit_source="${quit_source//sleep 0.5/:}"
+if [[ "$quit_source" == */bin/ps\ * || "$quit_source" == */usr/bin/osascript* || "$quit_source" == *"sleep "* ||
+      "$quit_source" != *ps-quit* || "$quit_source" != *osascript-accepts* ]]; then
+  fail "the listing, quit request or wait of task_ensure_app_not_running changed; update this check"
+else
+  quit_app="$work/bundle/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app"
+  for after in runs fails gone; do
+    rm -f "$work/quit-mark"
+    status=0
+    output="$( ( export QUIT_MARK="$work/quit-mark" PS_AFTER="$after" PS_APP="$quit_app/Contents/MacOS/AI Burger Clock"
+        task_script_dir="$work/bundle" task_quit_running=true task_app="$quit_app"
+        task_executables=("$PS_APP" "$PS_APP")
+        eval "$quit_source"
+        task_ensure_app_not_running
+        echo "build continues" ) </dev/null 2>&1 )" || status=$?
+    if [[ ! -e "$work/quit-mark" ]]; then
+      fail "the quit request was not made ($after): $output"
+    elif [[ "$after" == gone ]]; then
+      if [[ "$status" -eq 0 && "$output" == *"build continues"* ]]; then pass "an app that is gone after the quit request lets the build continue"
+      else fail "an app that is gone after the quit request stopped the build (exit $status): $output"; fi
+    elif [[ "$status" -eq 2 && "$output" != *"build continues"* ]]; then pass "a quit request alone does not start the build (listing afterwards: $after)"
+    else fail "the build went on without a confirmed quit (listing afterwards: $after, exit $status): $output"; fi
+  done
+fi
+
 echo
 if [[ "$failures" -eq 0 ]]; then echo "ALL PASS"; else echo "$failures FAILED"; exit 1; fi

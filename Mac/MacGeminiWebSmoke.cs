@@ -120,9 +120,17 @@ internal static class MacGeminiWebSmoke
         internal Action? Succeeded;
         internal bool RemoveResult = true;
         internal bool ThrowOnRemove;
+        // How the cache delete fails: null = it does not, false = a failed task, true = an exception from the call itself.
+        internal bool? DeleteThrows;
         public bool LoginOpen { get; set; }
         public void SetEnabled(bool enabled) => Calls.Add("enabled:" + enabled);
-        public Task DeleteCacheAsync() { Calls.Add("delete-cache"); return Task.CompletedTask; }
+        public Task DeleteCacheAsync()
+        {
+            Calls.Add("delete-cache");
+            if (DeleteThrows is not { } direct) return Task.CompletedTask;
+            var error = new InvalidOperationException("synthetic");
+            return direct ? throw error : Task.FromException(error);
+        }
         public void ShowLogin(Action succeeded) { Calls.Add("show-login"); LoginOpen = true; Succeeded = succeeded; }
         public void CloseLogin() { if (LoginOpen) Calls.Add("close-login"); LoginOpen = false; }
         public Task WaitReadsAsync() { Calls.Add("wait-reads"); return Task.CompletedTask; }
@@ -257,6 +265,26 @@ internal static class MacGeminiWebSmoke
             await controller.LogoutAsync();
             Check(MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: false } && controller.Items == (true, false, true) && !feedback[^1].Error,
                 "the repeated logout did not finish.");
+
+            // A saved reading that cannot be deleted must not keep the sign-in data: every step still runs, the failure is
+            // told and 로그아웃 stays usable.
+            foreach (bool direct in new[] { false, true })
+            {
+                controller.Login();
+                backend.LoginOpen = false;
+                backend.Succeeded!();
+                backend.DeleteThrows = direct;
+                backend.Calls.Clear();
+                await controller.LogoutAsync();
+                Check(backend.Calls.SequenceEqual(["enabled:False", "delete-cache", "wait-reads", "remove-store"]) &&
+                      MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: true } && controller.Items == (true, false, true) &&
+                      feedback[^1] is { Error: true } && feedback[^1].Text.Contains("한도 기록 삭제를 확인하지 못했습니다", StringComparison.Ordinal),
+                    "a failed cache delete kept the sign-in data or was not told.");
+                backend.DeleteThrows = null;
+                await controller.LogoutAsync();
+                Check(MacGeminiWebSettings.Load(directory) is { Enabled: false, HasSession: false } && !feedback[^1].Error,
+                    "the logout repeated after a failed cache delete did not finish.");
+            }
 
             // 로그아웃 also runs with nothing recorded (a session may sit in the data store without a confirmed login).
             backend.Calls.Clear();
