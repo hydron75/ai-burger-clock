@@ -336,6 +336,11 @@ internal static class ApiCreditPageTests
             "Claude rejects invalid promo amount instead of substituting zero");
 
         Check(ApiCreditPages.Parse(ApiCreditProvider.Claude, new(ApiCreditPages.ClaudeUrl,
+                ClaudeEnPurchasedAndPromo.Replace("$30.00 / $50.00", "$30.00 / €50.00")), Now, Kst)
+            .Failure == new ApiCreditFailure(ApiCreditFailureKind.FormatChanged, "claude.invalid-amount"),
+            "Claude rejects different currencies within one balance pair");
+
+        Check(ApiCreditPages.Parse(ApiCreditProvider.Claude, new(ApiCreditPages.ClaudeUrl,
                 ClaudeKoPromo.Replace("2035년 5월 20일 오전 9:00 GMT+9", "next tuesday")), Now, Kst)
             .Failure == new ApiCreditFailure(ApiCreditFailureKind.FormatChanged, "claude.invalid-expiry"),
             "Claude rejects invalid promo expiry");
@@ -399,6 +404,11 @@ internal static class ApiCreditPageTests
                 OpenAiGrants.Replace("US$91.25 / US$100.00", "US$91.25")), Now, Kst)
             .Failure == new ApiCreditFailure(ApiCreditFailureKind.FormatChanged, "openai.invalid-amount"),
             "OpenAI rejects malformed balance pair");
+
+        Check(ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl,
+                OpenAiGrants.Replace("US$91.25 / US$100.00", "US$91.25 / €100.00")), Now, Kst)
+            .Failure == new ApiCreditFailure(ApiCreditFailureKind.FormatChanged, "openai.invalid-amount"),
+            "OpenAI rejects different currencies within one balance pair");
 
         Check(ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl,
                 OpenAiGrants.Replace("May 01, 2035", "soon")), Now, Kst)

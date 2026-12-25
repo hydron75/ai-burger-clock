@@ -21,6 +21,7 @@ internal static class QuotaHistoryTests
             "explicit recording scope excludes xAI");
         DecisionTests(Check);
         await StorageTestsAsync(directory, Check);
+        await RepeatedCycleTestsAsync(directory, Check);
         await ApproximateCycleTestsAsync(directory, Check);
         await MonitorTestsAsync(directory, Check);
         CsvTests(Check);
@@ -163,6 +164,21 @@ internal static class QuotaHistoryTests
         check(Scalar(store, "SELECT Value FROM AppMetadata WHERE Key='SchemaVersion';") == UsageStore.SchemaVersion &&
             before == await store.GetHolidayAdjustmentAsync(), "existing schema version and settings are unchanged");
         check((await store.ReadUsageAsync(null)).SequenceEqual([usage]), "existing usage measurements survive recording and pruning");
+    }
+
+    private static async Task RepeatedCycleTestsAsync(string directory, Action<bool, string> check)
+    {
+        string path = Path.Combine(directory, "history-repeated.db");
+        for (int week = 0; week < 3; week++)
+        {
+            var window = Window with { ResetsAtUtc = Window.ResetsAtUtc!.Value.AddDays(7 * week), UsedPercent = 10 + week };
+            await new UsageStore(path).RecordQuotaHistoryAsync(
+                new(new(QuotaProvider.Codex, [window]), Epoch.AddDays(7 * week), false));
+        }
+        var rows = (await new UsageStore(path).ReadQuotaCyclesAsync(Epoch.AddDays(14))).OrderBy(row => row.CycleResetUtc).ToArray();
+        check(rows.Length == 3 && rows.All(row => row.Samples == 1) &&
+            rows[0].ClosedAtUtc == Epoch.AddDays(7) && rows[1].ClosedAtUtc == Epoch.AddDays(14) && rows[2].ClosedAtUtc is null,
+            "each new weekly cycle closes the latest stored cycle, not an older one");
     }
 
     private static async Task ApproximateCycleTestsAsync(string directory, Action<bool, string> check)

@@ -268,6 +268,17 @@ internal static class ProviderStatusTests
                     "confirmed outage cannot be downgraded to CHECK by unknown scope");
             }
         }
+        foreach (string[] products in new[] { new[] { "gemini", "gmail" }, ["gmail", "gemini"] })
+        {
+            var result = Parse(new
+            {
+                id = "synthetic-shared-incident", begin = "2026-09-18T00:00:00Z", external_desc = "Synthetic shared incident",
+                affected_products = products.Select(id => new { id }).ToArray(), status_impact = "SERVICE_OUTAGE"
+            });
+            Check(result.Status == OfficialStatus.MajorOutage &&
+                RecommendationPolicy.Calculate(AgentState.FullThrottle, result.Status) == Recommendation.Stop,
+                "an incident shared with another product affects Gemini in any product order: " + string.Join(",", products));
+        }
         var unknownOnly = Parse(Unscoped());
         Check(unknownOnly.Status == OfficialStatus.Unknown && unknownOnly.IncidentId.Length == 0 &&
             unknownOnly.UncertainIncidentId == "unknown-product-incident", "unscoped alone stays UNKNOWN with separate metadata");
@@ -531,7 +542,37 @@ internal static class ProviderStatusTests
             Content = new StreamContent(new UnseekableMemoryStream(new byte[ProviderStatusClient.MaxResponseBytes + 1]))
         }))))
             await AssertThrows<InvalidDataException>(() => new ProviderStatusClient(client).FetchAsync(ProviderKind.OpenAI, CancellationToken.None), "streamed body cap without Content-Length");
+        foreach (bool shutdown in new[] { false, true })
+        {
+            using var cancellation = new CancellationTokenSource();
+            var stalled = new StalledStream(() => { if (shutdown) cancellation.Cancel(); });
+            using var client = new HttpClient(new FakeHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stalled) })))
+                { Timeout = shutdown ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(80) };
+            await AssertThrows<OperationCanceledException>(() => new ProviderStatusClient(client)
+                .FetchAsync(ProviderKind.OpenAI, cancellation.Token).WaitAsync(TimeSpan.FromSeconds(5)),
+                shutdown ? "shutdown during a stalled body" : "timeout during a stalled body");
+        }
         return count;
+    }
+
+    // Sends one byte, then nothing until the read is canceled.
+    private sealed class StalledStream(Action stalled) : MemoryStream
+    {
+        private bool sent;
+        public override bool CanSeek => false;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!sent)
+            {
+                sent = true;
+                buffer.Span[0] = (byte)'{';
+                return 1;
+            }
+            stalled();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
     }
 
     private sealed class FakeHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

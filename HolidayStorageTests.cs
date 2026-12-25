@@ -160,6 +160,19 @@ internal static class HolidayStorageTests
             Check(retryStopped, "failed migration latched for store lifetime with restart guidance");
         }
         Check(Directory.EnumerateFiles(directory, "rollback.pre-schema2-*.db").Count() == 1, "repeated store operations after failure create no additional backup");
+        // The rows copy cleanly, but the backup fails its integrity check: the original must stay at version 1.
+        string invalidPath = Path.Combine(directory, "invalid-backup.db");
+        CreateVersionOne(invalidPath);
+        Execute(invalidPath, "CREATE TABLE SyntheticCheck(Value INTEGER CHECK(Value > 0)); " +
+            "PRAGMA ignore_check_constraints=ON; INSERT INTO SyntheticCheck VALUES(-1);");
+        bool backupRejected = false;
+        try { await new UsageStore(invalidPath).InitializeAsync(); }
+        catch (InvalidOperationException ex) when (ex.InnerException is InvalidDataException) { backupRejected = true; }
+        Check(backupRejected && Scalar(invalidPath, "PRAGMA user_version;") == 1 &&
+            Scalar(invalidPath, "SELECT CAST(Value AS INTEGER) FROM AppMetadata WHERE Key='SchemaVersion';") == 1 &&
+            Scalar(invalidPath, "SELECT COUNT(*) FROM pragma_table_info('UsageEvents') WHERE name LIKE 'Holiday%';") == 0,
+            "a backup that fails its integrity check stops the migration before any change");
+        Check(Directory.EnumerateFiles(directory, "invalid-backup.pre-schema2-*.db").Count() == 1, "the rejected backup is kept once");
         Check(UsageStore.LatchesSchemaFailure(new InvalidDataException()), "backup verification failure is latched like other migration failures");
         Check(!UsageStore.LatchesSchemaFailure(new InvalidOperationException()), "future-schema rejection stays retryable without backup");
 
