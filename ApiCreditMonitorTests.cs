@@ -50,6 +50,7 @@ internal static class ApiCreditMonitorTests
         public Func<Task>? AfterCacheRead;
         public Action? BeforeDelete;
         public volatile bool FailDailyCountRead;
+        public bool FailDailyCountWrite;
         public int ReadDailyCountCalls;
         public int WriteDailyCountCalls;
         public Action<ApiCreditProvider>? OnReadDailyCountAttempt;
@@ -81,6 +82,7 @@ internal static class ApiCreditMonitorTests
         public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref WriteDailyCountCalls);
+            if (FailDailyCountWrite) throw new IOException("Simulated daily count write failure.");
             return inner.WriteApiCreditDailyCountAsync(provider, dailyCount, cancellationToken);
         }
     }
@@ -273,6 +275,7 @@ internal static class ApiCreditMonitorTests
         await CheckLoginDuringRetryAsync(Check);
         await CheckLoginAfterLoginRequiredAsync(Check);
         await CheckCacheFailuresAsync(directory, Check);
+        await CheckDailyCountWriteFailureAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
         await CheckAccountSwitchAtDailyLimitAsync(directory, Check);
         await CheckInvalidDailyCountAsync(directory, Check);
@@ -985,6 +988,43 @@ internal static class ApiCreditMonitorTests
             await monitor.RefreshProviderIfRequestedAsync(provider);
             check(reader.Calls == 1 && (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 1, label + " is replaced by a valid count");
         }
+    }
+
+    private static async Task CheckDailyCountWriteFailureAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        const string countError = ApiCreditRemotePolicy.DailyCountWriteErrorText;
+        var now = new DateTimeOffset(2035, 4, 15, 1, 0, 0, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-count-write-failed.db"));
+        await db.InitializeAsync();
+        var store = new FaultyApiCreditStore(db) { FailDailyCountWrite = true };
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
+        using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+        ApiCreditState State() => monitor.Snapshot().Single(s => s.Provider == provider);
+        async Task Refresh()
+        {
+            now = now.AddMinutes(2);
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "count write failure does not block reads");
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+        }
+
+        await Refresh();
+        check(State() is { Reading: not null, Failure: null, DailyCountUsed: 1, CacheError: countError } &&
+              await db.ReadApiCreditCacheAsync(provider) is not null, "a saved balance does not hide the count write error");
+        store.FailCacheWrite = true;
+        await Refresh();
+        check(State().CacheError == ApiCreditRemotePolicy.CacheWriteErrorText + "\n" + countError, "both write errors are shown");
+        store.FailCacheWrite = false;
+        await Refresh();
+        check(State().CacheError == countError, "only the count write error remains");
+        var failedAt = now;
+        now = new DateTimeOffset(2035, 4, 15, 15, 0, 0, TimeSpan.Zero);
+        check(State() is { DailyCountUsed: 0, CacheError: "" }, "the count write error ends with its KST day");
+        now = failedAt;
+        store.FailDailyCountWrite = false;
+        await Refresh();
+        check(State() is { DailyCountUsed: 4, CacheError: "" } &&
+              (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 4, "a saved count clears the error");
     }
 
     private static async Task CheckLoginRequiredAsync(string directory, Action<bool, string> check)

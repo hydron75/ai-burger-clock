@@ -80,6 +80,15 @@ internal sealed class ApiCreditMonitor : IDisposable
         };
     }
 
+    // The count error is kept apart from the balance cache error, so a later successful cache write cannot hide it.
+    // Both errors about the count end with its KST day.
+    internal static string EffectiveCacheError(string cacheError, string dailyCountWriteError, bool sameDay)
+    {
+        if (!sameDay) return cacheError == DailyCountCorruptErrorText ? "" : cacheError;
+        if (dailyCountWriteError.Length == 0) return cacheError;
+        return cacheError.Length == 0 ? dailyCountWriteError : cacheError + "\n" + dailyCountWriteError;
+    }
+
     private sealed class UsageStoreApiCreditAdapter(UsageStore usageStore) : IApiCreditStore
     {
         public string DatabasePath => usageStore.DatabasePath;
@@ -107,6 +116,7 @@ internal sealed class ApiCreditMonitor : IDisposable
         internal bool DailyCountLoaded;
         internal string? DailyCountDateKst;
         internal int DailyCountUsed;
+        internal string DailyCountWriteError = "";
         internal DateTimeOffset? CooldownUntilUtc;
         internal CancellationTokenSource? ActiveRead;
         internal Task? ReadCancellation;
@@ -246,7 +256,7 @@ internal sealed class ApiCreditMonitor : IDisposable
                     state.LastSuccessfulCheckUtc is not { } success ||
                     now - success >= StaleThreshold ||
                     now < success.AddMinutes(-5));
-                string cacheError = !sameDay && state.CacheError == DailyCountCorruptErrorText ? "" : state.CacheError;
+                string cacheError = EffectiveCacheError(state.CacheError, entry.DailyCountWriteError, sameDay);
 
                 return state with
                 {
@@ -719,13 +729,10 @@ internal sealed class ApiCreditMonitor : IDisposable
                     string countError = await WriteDailyCountAsync(provider, countToPersist).ConfigureAwait(false);
                     lock (sync)
                     {
-                        if (generation == entry.Generation)
-                        {
-                            if (countError.Length > 0)
-                                entry.State = entry.State with { CacheError = countError };
-                            else if (entry.State.CacheError is DailyCountReadErrorText or DailyCountCorruptErrorText)
-                                entry.State = entry.State with { CacheError = "" };
-                        }
+                        entry.DailyCountWriteError = countError;
+                        if (generation == entry.Generation && countError.Length == 0 &&
+                            entry.State.CacheError is DailyCountReadErrorText or DailyCountCorruptErrorText)
+                            entry.State = entry.State with { CacheError = "" };
                     }
                 }
 
@@ -845,7 +852,7 @@ internal sealed class ApiCreditMonitor : IDisposable
             await store!.WriteDailyCountAsync(provider, dailyCount, CancellationToken.None).ConfigureAwait(false);
             return "";
         }
-        catch { return "저장된 API 크레딧 조회 횟수 저장 실패"; }
+        catch { return ApiCreditRemotePolicy.DailyCountWriteErrorText; }
     }
 
     private async Task<string> WriteCacheAsync(ApiCreditReading reading, DateTimeOffset successfulAtUtc, CancellationToken token)

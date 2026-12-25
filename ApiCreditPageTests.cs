@@ -392,8 +392,27 @@ internal static class ApiCreditPageTests
         var openAiZeroCheck = ApiCreditPages.Parse(ApiCreditProvider.OpenAI,
             new(ApiCreditPages.OpenAiUrl, openAiZeroAvailableWithEarlierExpiry), Now, TimeZoneInfo.Utc);
         Check(openAiZeroCheck.IsSuccess && openAiZeroCheck.Reading!.TotalAvailable == 20.00m &&
-              openAiZeroCheck.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 7, 1, 0, 0, 0, TimeSpan.Zero),
+              openAiZeroCheck.Reading.SoonestExpiryUtc == new DateTimeOffset(2035, 6, 30, 15, 0, 0, TimeSpan.Zero),
             "OpenAI ignores $0.00 bucket and null expiry when computing SoonestExpiryUtc");
+
+        // Date-only values mean 00:00 KST on every PC, so the balance stays visible for the whole expiry date.
+        foreach (int offsetHours in new[] { -8, 0, 9, 14 })
+        {
+            var pcZone = TimeZoneInfo.CreateCustomTimeZone("PC" + offsetHours, TimeSpan.FromHours(offsetHours), "PC", "PC");
+            var reading = ApiCreditPages.Parse(ApiCreditProvider.OpenAI,
+                new(ApiCreditPages.OpenAiUrl, OpenAiGrants), Now, pcZone).Reading!;
+            Check(reading.Buckets.SequenceEqual(openAi.Reading.Buckets) &&
+                  reading.SoonestExpiryUtc == openAi.Reading.SoonestExpiryUtc,
+                "OpenAI date-only values do not depend on the PC time zone: UTC" + offsetHours);
+            var expiryDay = reading.SoonestExpiryUtc!.Value;
+            Check(!ApiCreditPanelModel.HasExpiredActiveBucket(reading, expiryDay.AddHours(24).AddTicks(-1)) &&
+                  ApiCreditPanelModel.HasExpiredActiveBucket(reading, expiryDay.AddHours(24)),
+                "OpenAI balance ends with the KST expiry date: UTC" + offsetHours);
+        }
+        var timedOpenAi = ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl,
+            OpenAiGrants.Replace("May 01, 2035", "May 1, 2035, 9:00 AM")), Now, TimeZoneInfo.Utc);
+        Check(timedOpenAi.Reading!.SoonestExpiryUtc == new DateTimeOffset(2035, 5, 1, 9, 0, 0, TimeSpan.Zero),
+            "OpenAI expiry with a time of day still uses the PC time zone");
 
         Check(ApiCreditPages.Parse(ApiCreditProvider.OpenAI, new(ApiCreditPages.OpenAiUrl,
                 OpenAiGrants.Replace("Available", "MysteryState")), Now, Kst)

@@ -444,6 +444,11 @@ internal static partial class ApiCreditPages
 
     // ---------------- OpenAI (platform.openai.com/settings/organization/billing/credit-grants) ----------------
 
+    // The page shows dates without a time. They are stored as 00:00 KST on every PC, which is how
+    // ApiCreditPanelModel recognizes a date-only expiry and keeps its balance visible on that date.
+    private static readonly TimeZoneInfo OpenAiDateZone = TimeZoneInfo.CreateCustomTimeZone(
+        "OpenAI date-only KST", TimeSpan.FromHours(9), "KST", "KST");
+
     private static ApiCreditParseResult ParseOpenAi(string text, TimeZoneInfo timeZone)
     {
         string[] lines = text.Split('\n');
@@ -498,7 +503,7 @@ internal static partial class ApiCreditPages
             string balance = cols[2].Trim();
             string expires = cols[3].Trim();
 
-            if (!TryParseDateOnly(received, timeZone, out DateTimeOffset receivedUtc))
+            if (!TryParseDateOnly(received, OpenAiDateZone, out DateTimeOffset receivedUtc))
                 return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-date");
             if (!TryParseMoneyPair(balance, out string currency, out decimal remaining, out decimal granted))
                 return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-amount");
@@ -507,7 +512,7 @@ internal static partial class ApiCreditPages
 
             if (IsExactAny(state, "Available", "사용 가능"))
             {
-                if (!TryParseOptionalExpiry(expires, timeZone, out DateTimeOffset? expiresUtc))
+                if (!TryParseOptionalExpiry(expires, timeZone, out DateTimeOffset? expiresUtc, OpenAiDateZone))
                     return Fail(ApiCreditFailureKind.FormatChanged, "openai.invalid-expiry");
                 activeBuckets.Add(new ApiCreditBucket(
                     ApiCreditBucketKind.Purchased, currency, remaining, granted, expiresUtc, GrantedAtUtc: receivedUtc));
@@ -826,7 +831,8 @@ internal static partial class ApiCreditPages
         return true;
     }
 
-    internal static bool TryParseOptionalExpiry(string text, TimeZoneInfo timeZone, out DateTimeOffset? expiresAtUtc)
+    internal static bool TryParseOptionalExpiry(string text, TimeZoneInfo timeZone, out DateTimeOffset? expiresAtUtc,
+        TimeZoneInfo? dateOnlyZone = null)
     {
         expiresAtUtc = null;
         string trimmed = text.Trim();
@@ -842,7 +848,7 @@ internal static partial class ApiCreditPages
             expiresAtUtc = enDt;
             return true;
         }
-        if (TryParseDateOnly(trimmed, timeZone, out var dateOnly))
+        if (TryParseDateOnly(trimmed, dateOnlyZone ?? timeZone, out var dateOnly))
         {
             expiresAtUtc = dateOnly;
             return true;
