@@ -52,6 +52,7 @@ internal static class ApiCreditMonitorTests
         public Action? BeforeDelete;
         public volatile bool FailDailyCountRead;
         public bool FailDailyCountWrite;
+        public Action? BeforeDailyCountWrite;
         public int ReadDailyCountCalls;
         public int WriteDailyCountCalls;
         public Action<ApiCreditProvider>? OnReadDailyCountAttempt;
@@ -83,6 +84,7 @@ internal static class ApiCreditMonitorTests
         public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount dailyCount, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref WriteDailyCountCalls);
+            BeforeDailyCountWrite?.Invoke();
             if (FailDailyCountWrite) throw new IOException("Simulated daily count write failure.");
             return inner.WriteApiCreditDailyCountAsync(provider, dailyCount, cancellationToken);
         }
@@ -277,6 +279,7 @@ internal static class ApiCreditMonitorTests
         await CheckLoginAfterLoginRequiredAsync(Check);
         await CheckCacheFailuresAsync(directory, Check);
         await CheckDailyCountWriteFailureAsync(directory, Check);
+        await CheckCorruptCountAtMidnightAsync(directory, Check);
         await CheckMissedInvalidationAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
         await CheckAccountSwitchAtDailyLimitAsync(directory, Check);
@@ -1027,6 +1030,39 @@ internal static class ApiCreditMonitorTests
         await Refresh();
         check(State() is { DailyCountUsed: 4, CacheError: "" } &&
               (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 4, "a saved count clears the error");
+
+        // The first read after midnight KST makes the date match again before its own count is saved.
+        store.FailDailyCountWrite = true;
+        await Refresh();
+        check(State().CacheError == countError, "the count write fails again");
+        now = new DateTimeOffset(2035, 4, 15, 15, 0, 0, TimeSpan.Zero);
+        store.FailDailyCountWrite = false;
+        string? duringWrite = null;
+        store.BeforeDailyCountWrite = () => duringWrite = State().CacheError;
+        await Refresh();
+        check(duringWrite == "" && State() is { DailyCountUsed: 1, CacheError: "" },
+            "yesterday's count error does not come back during the first read of a new day");
+    }
+
+    private static async Task CheckCorruptCountAtMidnightAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        var now = new DateTimeOffset(2035, 4, 15, 14, 50, 0, TimeSpan.Zero);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-corrupt-midnight.db"));
+        await db.InitializeAsync();
+        await WriteRawMetadataAsync(db.DatabasePath, "ApiCreditDailyCount.v1." + provider, "{");
+        var store = new FaultyApiCreditStore(db);
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
+        using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+        ApiCreditState State() => monitor.Snapshot().Single(s => s.Provider == provider);
+        await monitor.RestoreCacheAsync(provider);
+        check(State().CacheError == ApiCreditMonitor.DailyCountCorruptErrorText, "a corrupt count is reported on its day");
+        now = now.AddMinutes(20);
+        string? duringWrite = null;
+        store.BeforeDailyCountWrite = () => duringWrite = State().CacheError;
+        monitor.RequestProviderRefresh(provider);
+        await monitor.RefreshProviderIfRequestedAsync(provider);
+        check(duringWrite == "" && State().CacheError == "", "yesterday's corrupt count error does not come back at midnight");
     }
 
     private static async Task CheckMissedInvalidationAsync(string directory, Action<bool, string> check)
@@ -1062,7 +1098,7 @@ internal static class ApiCreditMonitorTests
                 store.DatabasePathOverride = null;
                 if (balanceReturns)
                 {
-                    text = OpenAiOkText;
+                    text = OpenAiOkText.Replace("US$90.00", "US$80.00");
                     await Refresh(monitor);
                 }
                 await monitor.StopAsync();
@@ -1070,7 +1106,7 @@ internal static class ApiCreditMonitorTests
             }
             using var restarted = new ApiCreditMonitor(reader, new UsageStore(db.DatabasePath), settings, () => now, Kst);
             await restarted.RestoreCacheAsync(provider);
-            check(restarted.Snapshot().Single(s => s.Provider == provider).Reading is not null == balanceReturns,
+            check(restarted.Snapshot().Single(s => s.Provider == provider).Reading?.TotalAvailable == (balanceReturns ? 80m : null),
                 "a signed-out balance stays away after a restart and a newer balance stays");
         }
     }

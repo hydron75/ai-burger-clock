@@ -708,6 +708,13 @@ internal sealed class ApiCreditMonitor : IDisposable
 
                     // Increment daily count at lookup start so failures and cancellations still count.
                     usedToday++;
+                    if (!string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal))
+                    {
+                        // Errors about yesterday's count must not come back once the date matches again.
+                        entry.DailyCountWriteError = "";
+                        if (entry.State.CacheError == DailyCountCorruptErrorText)
+                            entry.State = entry.State with { CacheError = "" };
+                    }
                     entry.DailyCountDateKst = todayKst;
                     entry.DailyCountUsed = usedToday;
                     countToPersist = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, todayKst, usedToday);
