@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace AiBurgerClock;
 
 internal static class QuotaSourceContractTests
@@ -39,6 +41,8 @@ internal static class QuotaSourceContractTests
         await monitor.ClearCacheAsync(provider);
         Check(await cache.ReadAsync(default) is null && monitor.Snapshot().Single().Mode == QuotaSourceMode.Off,
             "an explicit off generation clears only its adapter without starting the monitor");
+
+        await CheckFailedDeletionAsync(directory, reading, now, Check);
 
         var retry = new FixedSchedule(TimeSpan.FromMinutes(15), stopOnLoginRequired: false)
             .Next(now, null, new(QuotaFailureKind.LoginRequired, "synthetic.login"), 1, []);
@@ -142,6 +146,93 @@ internal static class QuotaSourceContractTests
         internal Func<CancellationToken, Task<QuotaReadResult>>? Read { get; set; }
         public Task<QuotaReadResult> ReadAsync(Func<DateTimeOffset> utcNow, TimeZoneInfo zone, CancellationToken cancellationToken) =>
             Read?.Invoke(cancellationToken) ?? source.ReadAsync(utcNow, zone, cancellationToken);
+    }
+
+    private static async Task CheckFailedDeletionAsync(string directory, QuotaReading reading, DateTimeOffset now,
+        Action<bool, string> check)
+    {
+        string path = Path.Combine(directory, "quota-failed-deletion", "test.db");
+        string marker = path + "." + QuotaCacheAdapter.GeminiWebKey + ".delete-pending";
+        QuotaCacheAdapter Restarted() => QuotaCacheAdapter.ForGeminiWeb(new UsageStore(path) { BusyTimeoutSeconds = 1 });
+        async Task<bool> FailsAsync(Task work)
+        {
+            try { await work; return false; }
+            catch (SqliteException) { return true; }
+        }
+
+        var cache = Restarted();
+        check(await cache.ReadAsync(default) is null, "a new database has neither a cache nor a marker");
+        await cache.WriteAsync(reading, now, [], default);
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        connection.Open();
+        void Execute(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        Execute("CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+        check(await FailsAsync(cache.DeleteAsync(default)) && File.Exists(marker), "a failed deletion is reported and marked");
+        check(await FailsAsync(Restarted().ReadAsync(default)) && File.Exists(marker),
+            "a marked cache is not restored while its deletion still fails");
+        Execute("DROP TRIGGER reject_delete");
+        check(await Restarted().ReadAsync(default) is null && !File.Exists(marker) &&
+            await new UsageStore(path).ReadGeminiWebQuotaAsync() is null, "the next start finishes the deletion");
+
+        await cache.WriteAsync(reading, now, [], default);
+        Execute("CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+        check(await FailsAsync(cache.DeleteAsync(default)), "a second deletion fails");
+        await cache.WriteAsync(reading, now.AddMinutes(1), [], default);
+        check(!File.Exists(marker) && (await Restarted().ReadAsync(default))?.SuccessfulAtUtc == now.AddMinutes(1),
+            "a newer saved reading is restored");
+        Execute("DROP TRIGGER reject_delete");
+
+        // The marker exists while SQLite still refuses the deletion.
+        Execute("BEGIN IMMEDIATE");
+        Task locked = QuotaCacheAdapter.ForGeminiWeb(new UsageStore(path) { BusyTimeoutSeconds = 30 }).DeleteAsync(default);
+        for (int i = 0; i < 500 && !File.Exists(marker); i++) await Task.Delay(10);
+        check(File.Exists(marker) && !locked.IsCompleted, "the marker is written before the deletion");
+        Execute("COMMIT");
+        await locked;
+        check(!File.Exists(marker), "a finished deletion clears its marker");
+
+        // Neither the marker nor the deletion can be saved: a normal exit writes the marker.
+        foreach (bool replaced in new[] { false, true })
+        {
+            var store = new UsageStore(path) { BusyTimeoutSeconds = 1 };
+            var source = new GeminiWebQuotaSource(new Reader(), store);
+            await source.Cache.WriteAsync(reading, now, [], default);
+            using var monitor = new AccountQuotaMonitor([(source, QuotaSourceMode.Active)], store, () => now);
+            monitor.SetMode(QuotaProvider.Gemini, QuotaSourceMode.Off);
+            Execute("CREATE TRIGGER reject_delete BEFORE DELETE ON AppMetadata BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+            Directory.CreateDirectory(marker);
+            check(await FailsAsync(monitor.ClearCacheAsync(QuotaProvider.Gemini)), "a double failure is reported");
+            bool unknown = false;
+            try { await Restarted().ReadAsync(default); }
+            catch (IOException) { unknown = true; }
+            check(unknown && await store.ReadGeminiWebQuotaAsync() is not null, "a directory at the marker path blocks the restore");
+            Directory.Delete(marker);
+            if (replaced) await source.Cache.WriteAsync(reading, now.AddMinutes(1), [], default);
+            await monitor.StopAsync();
+            Execute("DROP TRIGGER reject_delete");
+            check(File.Exists(marker) != replaced &&
+                (await Restarted().ReadAsync(default))?.SuccessfulAtUtc == (replaced ? now.AddMinutes(1) : null),
+                "a normal exit marks only a deletion that is still needed");
+        }
+
+        // A write that was accepted first must not undo a later deletion, and the other way round.
+        Execute("BEGIN IMMEDIATE");
+        Task write = cache.WriteAsync(reading, now, [], default), delete = cache.DeleteAsync(default);
+        Execute("COMMIT");
+        await Task.WhenAll(write, delete);
+        check(await Restarted().ReadAsync(default) is null && !File.Exists(marker), "a deletion after a write wins");
+        Execute("BEGIN IMMEDIATE");
+        delete = cache.DeleteAsync(default);
+        write = cache.WriteAsync(reading, now, [], default);
+        Execute("COMMIT");
+        await Task.WhenAll(write, delete);
+        check(await Restarted().ReadAsync(default) is not null && !File.Exists(marker), "a write after a deletion wins");
     }
 
     private sealed class Reader : IGeminiUsagePageReader

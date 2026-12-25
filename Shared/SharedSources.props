@@ -21,6 +21,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaFailure.cs" Link="Shared/QuotaFailure.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaSources.cs" Link="Shared/QuotaSources.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaCacheAdapter.cs" Link="Shared/QuotaCacheAdapter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../DeletePendingMarker.cs" Link="Shared/DeletePendingMarker.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../AccountQuotaClient.cs" Link="Shared/AccountQuotaClient.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../AccountQuotaClient.Auth.cs" Link="Shared/AccountQuotaClient.Auth.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QuotaAuth.cs" Link="Shared/QuotaAuth.cs" />

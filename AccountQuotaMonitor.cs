@@ -586,6 +586,7 @@ internal sealed partial class AccountQuotaMonitor : IDisposable
         if (cancellation is not null) await cancellation.ConfigureAwait(false);
         if (running is not null) await running.ConfigureAwait(false);
         foreach (var entry in sources.Values) { await entry.Gate.WaitAsync().ConfigureAwait(false); entry.Gate.Release(); }
+        foreach (var entry in sources.Values) entry.Source.Cache.SaveMissedDeletion();
     }
 
     public void Dispose()

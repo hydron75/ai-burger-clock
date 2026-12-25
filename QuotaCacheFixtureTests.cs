@@ -14,5 +14,5 @@ internal static class QuotaCacheFixture
         store.WriteQuotaCacheAsync(QuotaCacheAdapter.GeminiWebKey, cache, QuotaCacheAdapter.ValidateGeminiWebCache);
 
     internal static Task<QuotaCache?> ReadGeminiWebQuotaAsync(this UsageStore store) =>
-        QuotaCacheAdapter.ForGeminiWeb(store).ReadAsync(default);
+        store.ReadQuotaCacheAsync(QuotaCacheAdapter.GeminiWebKey, QuotaProvider.Gemini, QuotaCacheAdapter.ValidateGeminiWebCache);
 }

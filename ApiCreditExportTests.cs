@@ -670,6 +670,15 @@ internal static class ApiCreditExportTests
         Check(clearedCorrupt.CacheError.Length == 0 && clearedCorrupt.DailyCountUsed == 0,
             "ProjectSnapshot clears corrupt daily count error on next KST day");
 
+        // A count that could not be saved stays visible after a successful read and beside a remote notice.
+        const string countError = ApiCreditRemotePolicy.DailyCountWriteErrorText;
+        string Projected(ApiCreditState state, DateTimeOffset at) => ApiCreditRemotePolicy.ProjectSnapshot(
+            state, at, ApiCreditMonitor.KstDateKey(fetchNow), 5, null, countError).CacheError;
+        Check(okReduced.State.CacheError.Length == 0 && Projected(okReduced.State, fetchNow) == countError &&
+              Projected(okReduced.State with { CacheError = "notice" }, fetchNow) == "notice\n" + countError &&
+              Projected(okReduced.State, nextKstDay).Length == 0,
+            "ProjectSnapshot keeps the daily count write error until the next KST day");
+
         // Non-failure notices (Empty, None, Off) preserve existing reading as previous and populate remote detail wording.
         var emptyReduced = ApiCreditRemotePolicy.Reduce(
             okReduced.State, ApiCreditProvider.OpenAI, new(true, ApiCreditRemoteFetchFailure.Empty), fetchNow.AddMinutes(5));
