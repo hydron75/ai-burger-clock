@@ -31,6 +31,8 @@ internal sealed class MacGeminiWebController
     private readonly NSMenuItem logout;
     private readonly MenuUpdater updater;
     private bool busy;
+    private bool stopping;
+    private Task logoutRun = Task.CompletedTask;
     private int loginAttempt;
 
     internal MacGeminiWebController(MacGeminiWebSettings settings, IMacGeminiWebBackend backend, Action<string, bool> feedback)
@@ -52,8 +54,16 @@ internal sealed class MacGeminiWebController
 
     internal NSMenuItem MenuItem { get; }
 
-    // App shutdown: an open sign-in window must not outlive the app's teardown.
-    internal void Shutdown() => backend.CloseLogin();
+    // App shutdown: an open sign-in window must not outlive the app's teardown, no sign-in or logout starts any more, and a
+    // logout already running gets up to the limit to finish deleting. Cut off by the limit it keeps the session flag, as any
+    // unfinished logout does.
+    internal async Task StopAsync(TimeSpan limit)
+    {
+        stopping = true;
+        backend.CloseLogin();
+        try { await logoutRun.WaitAsync(limit); }
+        catch (Exception) { /* over the limit, or the logout itself failed: the quit goes on */ }
+    }
 
     internal bool Enabled => settings.Enabled;
 
@@ -76,7 +86,7 @@ internal sealed class MacGeminiWebController
 
     internal void Login()
     {
-        if (busy) return;
+        if (busy || stopping) return;
         int attempt = ++loginAttempt;
         backend.ShowLogin(() => OnLoginSucceeded(attempt));
         UpdateMenu();
@@ -104,9 +114,10 @@ internal sealed class MacGeminiWebController
         UpdateMenu();
     }
 
-    internal async Task LogoutAsync()
+    internal Task LogoutAsync() => busy || stopping ? Task.CompletedTask : logoutRun = RunLogoutAsync();
+
+    private async Task RunLogoutAsync()
     {
-        if (busy) return;
         busy = true;
         loginAttempt++;
         UpdateMenu();
@@ -161,7 +172,7 @@ internal sealed class MenuUpdater(Action update) : NSMenuDelegate
 // The real backend: the monitor (created after start-up, hence the getter), the store the monitor writes its caches
 // through, the reader and the login window.
 internal sealed class MacGeminiWebBackend(Func<AccountQuotaMonitor?> monitor, UsageStore store, MacGeminiUsageReader reader,
-    MacGeminiLoginWindow loginWindow, CancellationToken lifetime) : IMacGeminiWebBackend
+    MacGeminiLoginWindow loginWindow) : IMacGeminiWebBackend
 {
     public bool LoginOpen => loginWindow.IsOpen;
 
@@ -173,10 +184,11 @@ internal sealed class MacGeminiWebBackend(Func<AccountQuotaMonitor?> monitor, Us
     }
 
     // The monitor accepts this only after the source was switched off, which logout does first. Without a monitor (start-up
-    // not finished) or without such a source the same cache entry is deleted through the same store.
+    // not finished) or without such a source the same cache entry is deleted through the same store. Never cancelled: the
+    // app's quit cancels its lifetime first and then waits for a running logout.
     public async Task DeleteCacheAsync() =>
         await (monitor() is { } running && Mode(running) != QuotaSourceMode.Unavailable
-            ? running.ClearCacheAsync(QuotaProvider.Gemini, lifetime) : QuotaCacheAdapter.ForGeminiWeb(store).DeleteAsync(lifetime));
+            ? running.ClearCacheAsync(QuotaProvider.Gemini) : QuotaCacheAdapter.ForGeminiWeb(store).DeleteAsync(CancellationToken.None));
 
     private static QuotaSourceMode Mode(AccountQuotaMonitor running) =>
         running.Snapshot().Single(state => state.Provider == QuotaProvider.Gemini).Mode;

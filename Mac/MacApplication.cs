@@ -141,7 +141,7 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
         if (smoke) MacGeminiWebKit.UseSmokeDataStore();
         geminiReader = new(action => BeginInvokeOnMainThread(action));
         var login = new MacGeminiLoginWindow(action => BeginInvokeOnMainThread(action));
-        geminiWeb = new(settings, new MacGeminiWebBackend(() => quotaMonitor, store, geminiReader, login, lifetime.Token),
+        geminiWeb = new(settings, new MacGeminiWebBackend(() => quotaMonitor, store, geminiReader, login),
             (text, error) => panel?.SetFeedback(text, error));
     }
 
@@ -640,13 +640,15 @@ internal sealed partial class MacApplication(UsageStore store, bool smoke) : NSA
     {
         try
         {
+            // From here on no Gemini logout starts; one already running is waited for below, before the monitor stops.
+            Task geminiStop = geminiWeb?.StopAsync(TimeSpan.FromSeconds(5)) ?? Task.CompletedTask;
             // A startup or note save cannot outlive HTTP/CLI teardown.
             try { await initialization; } catch { }
             Task statisticsStop = statisticsWindow?.StopAsync() ?? Task.CompletedTask;
             if (statusMonitor is not null) await statusMonitor.StopAsync();
             // The cancelled AI Studio read releases its web view on the main thread.
             if (aiStudioReader is not null) await aiStudioReader.WaitIdleAsync(TimeSpan.FromSeconds(5));
-            geminiWeb?.Shutdown();
+            await geminiStop;
             // Closes the sign-in/setup windows and stops the credit monitors before the store goes away.
             foreach (IMacApiCreditSource credits in apiCredits) await credits.StopAsync();
             if (quotaMonitor is not null) await quotaMonitor.StopAsync();
