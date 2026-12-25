@@ -543,6 +543,8 @@ internal static class MacOpenAiRemoteSmoke
         await VerifyDailyLimitBeforeRestoreAsync();
         await VerifyAutoResumeAfterLoginRequiredAsync();
         await VerifyLoginRequiredDeleteFailureAsync();
+        await VerifyUnmarkedDeleteFailureAsync();
+        await VerifyDailyCountWriteErrorAsync();
 
         return "OpenAI remote credit (menu, Keychain/settings isolation, origin-token pairing safety, stored token never sent to another or unknown site, cache restore before first refresh, daily limit kept by a refresh right after a restart, manual GET /api/api-credits, Ok/Empty/None/Off/Unauthorized/Network/InvalidPayload/LoginRequired, stale/expired, off, pending disconnect, quit with setup open, automatic reads resume after LoginRequired)";
     }
@@ -848,7 +850,8 @@ internal static class MacOpenAiRemoteSmoke
                 }
             }
             Check(controller.State is { Reading: null, Failure.Kind: ApiCreditFailureKind.LoginRequired } &&
-                  controller.State.CacheError == ApiCreditRemotePolicy.CacheDeleteErrorText &&
+                  controller.State.CacheError ==
+                      ApiCreditRemotePolicy.CacheDeleteErrorText + "\n" + ApiCreditRemotePolicy.DailyCountWriteErrorText &&
                   await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
                   File.Exists(purgePath),
                 "the locked delete fixture did not leave the old balance on disk with the purge mark.");
@@ -875,6 +878,269 @@ internal static class MacOpenAiRemoteSmoke
             Check(third.State.Reading?.TotalAvailable == 13.00m && third.State.IsPrevious && !File.Exists(purgePath),
                 "a balance read after the purge was not restored on the next start.");
             await third.StopAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // Neither the delete nor the purge mark reaches the disk (locked database, read-only folder). The old balance must
+    // not come back on a reconnect to the same site, nor after a normal quit; a balance saved later must survive both.
+    private static async Task VerifyUnmarkedDeleteFailureAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-unmarked-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string databasePath = Path.Combine(directory, "burgerclock.db");
+            string purgePath = Path.Combine(directory, MacOpenAiRemoteCredits.CachePurgeFileName);
+            var store = new UsageStore(databasePath) { BusyTimeoutSeconds = 1 };
+            await store.InitializeAsync();
+            var secrets = new FakeSecretStore();
+            var prompt = new FakeSetupPrompt { Answer = () => new(SyntheticSiteOrigin, SyntheticToken) };
+            var http = new HttpRecorder();
+            DateTimeOffset clock = new(2035, 5, 4, 3, 0, 0, TimeSpan.Zero);
+            long seq = 0;
+            decimal amount = 12.00m;
+            Task<HttpResponseMessage> Ok() =>
+                Task.FromResult(EnvelopeResponse(OkOpenAiState(amount, clock.AddMinutes(-1), null), clock, ++seq));
+            Task<HttpResponseMessage> LoginRequired() => Task.FromResult(EnvelopeResponse(
+                new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
+                    Failure: new(ApiCreditFailureKind.LoginRequired, "openai.login")), clock, ++seq));
+            Func<Task<HttpResponseMessage>> respond = Ok;
+            MacOpenAiRemoteCredits Create() => new(
+                store, secrets, prompt, (_, _, _) => { }, () => { },
+                new FakeHttpHandler(http, (_, _) => respond()), () => clock, autoRefreshMinute: null);
+            async Task RefreshAsync(MacOpenAiRemoteCredits target, Func<Task<HttpResponseMessage>> answer)
+            {
+                clock = clock.AddSeconds(61);
+                respond = answer;
+                int before = http.Requests;
+                target.Refresh();
+                await target.RefreshTask;
+                Check(http.Requests == before + 1, "the purge fixture did not read the site.");
+            }
+            async Task<bool> SavedAsync() => await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null;
+            async Task LockedAsync(Func<Task> work, bool readOnlyFolder)
+            {
+                using var blocker = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
+                blocker.Open();
+                using SqliteCommand command = blocker.CreateCommand();
+                command.CommandText = "BEGIN EXCLUSIVE;";
+                command.ExecuteNonQuery();
+                UnixFileMode mode = File.GetUnixFileMode(directory);
+                if (readOnlyFolder) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                try { await work(); }
+                finally
+                {
+                    File.SetUnixFileMode(directory, mode);
+                    command.CommandText = "ROLLBACK;";
+                    command.ExecuteNonQuery();
+                }
+            }
+            async Task FailBothAsync(MacOpenAiRemoteCredits target)
+            {
+                await RefreshAsync(target, Ok);
+                Check(await SavedAsync(), "the purge fixture did not save a synthetic balance.");
+                await LockedAsync(() => RefreshAsync(target, LoginRequired), readOnlyFolder: true);
+                Check(target.State.Reading is null && await SavedAsync() && !Path.Exists(purgePath),
+                    "the fixture did not leave an unmarked old balance on disk.");
+            }
+
+            MacOpenAiRemoteCredits controller = Create();
+            controller.Start();
+            controller.Configure();
+            await controller.Action;
+            await controller.RestoreTask;
+
+            // Reconnect to the same site, keeping the token, without a restart.
+            await FailBothAsync(controller);
+            prompt.Answer = () => new(SyntheticSiteOrigin, null);
+            controller.Configure();
+            await controller.Action;
+            await controller.RestoreTask;
+            Check(controller.State is { Mode: ApiCreditSourceMode.Active, Reading: null } && !await SavedAsync(),
+                "a dropped balance came back on a reconnect to the same site.");
+
+            // Quit: the mark is written once more, so the next start drops the old balance.
+            await FailBothAsync(controller);
+            await controller.StopAsync();
+            Check(File.Exists(purgePath), "quitting did not mark the balance that could not be deleted.");
+            controller = Create();
+            controller.Start();
+            await controller.RestoreTask;
+            Check(controller.State.Reading is null && !await SavedAsync() && !File.Exists(purgePath),
+                "a dropped balance came back after a quit.");
+
+            // A balance saved after the failure is a new one: quitting must not mark it.
+            await FailBothAsync(controller);
+            amount = 13.00m;
+            await RefreshAsync(controller, Ok);
+            await controller.StopAsync();
+            Check(!File.Exists(purgePath), "quitting marked a newly saved balance.");
+            controller = Create();
+            controller.Start();
+            await controller.RestoreTask;
+            Check(controller.State.Reading?.TotalAvailable == 13.00m, "a newly saved balance was dropped after a quit.");
+
+            // The mark is there while the delete still waits for the database.
+            bool markedWhileWaiting = false;
+            await LockedAsync(async () =>
+            {
+                clock = clock.AddSeconds(61);
+                respond = LoginRequired;
+                controller.Refresh();
+                while (!controller.RefreshTask.IsCompleted && !(markedWhileWaiting = File.Exists(purgePath)))
+                    await Task.Delay(10);
+            }, readOnlyFolder: false);
+            await controller.RefreshTask;
+            Check(markedWhileWaiting && !await SavedAsync() && !File.Exists(purgePath),
+                "the balance was not marked before its delete waited for the database.");
+
+            // A folder at the mark's path leaves it unknown whether a mark is set: show no balance, but delete none either.
+            await RefreshAsync(controller, Ok);
+            await controller.StopAsync();
+            Directory.CreateDirectory(purgePath);
+            controller = Create();
+            controller.Start();
+            await controller.RestoreTask;
+            Check(controller.State is { Reading: null, CacheError: ApiCreditRemotePolicy.CacheReadErrorText } && await SavedAsync(),
+                "a folder at the purge mark's path was taken for a mark or for no mark.");
+            await controller.StopAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // A failed save of the daily count stays visible whatever the site answers, and only until the next saved count.
+    private static async Task VerifyDailyCountWriteErrorAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "openai-remote-count-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string databasePath = Path.Combine(directory, "burgerclock.db");
+            var store = new UsageStore(databasePath);
+            await store.InitializeAsync();
+            string settingsPath = Path.Combine(directory, MacOpenAiRemoteSettings.FileName);
+            MacOpenAiRemoteSettings enabled = new(Enabled: true, SiteOrigin: SyntheticSiteOrigin, DisconnectPending: false);
+            MacOpenAiRemoteSettings.Save(settingsPath, enabled);
+            var secrets = new FakeSecretStore();
+            secrets.Values[MacOpenAiRemoteCredits.KeychainAccount(directory)] = SyntheticToken;
+            DateTimeOffset clock = new(2035, 5, 4, 3, 0, 0, TimeSpan.Zero);
+            long seq = 0;
+            void Execute(string sql)
+            {
+                using var connection = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString());
+                connection.Open();
+                using SqliteCommand command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            Task<HttpResponseMessage> Envelope(ApiCreditState state) =>
+                Task.FromResult(EnvelopeResponse(state, clock, ++seq));
+            Task<HttpResponseMessage> Ok() => Envelope(OkOpenAiState(12.00m, clock.AddMinutes(-1), null));
+            Func<Task<HttpResponseMessage>> respond = Ok;
+            MacOpenAiRemoteCredits Create() => new(
+                store, secrets, new FakeSetupPrompt(), (_, _, _) => { }, () => { },
+                new FakeHttpHandler(new HttpRecorder(), (_, _) => respond()), () => clock, autoRefreshMinute: null);
+            MacOpenAiRemoteCredits controller = Create();
+            async Task RefreshAsync(Func<Task<HttpResponseMessage>> answer)
+            {
+                clock = clock.AddSeconds(61);
+                respond = answer;
+                controller.Refresh();
+                await controller.RefreshTask;
+            }
+            // The error shown on the next KST day while a locked database holds up the save of its first count.
+            async Task<string?> FirstCountOfNextDayAsync()
+            {
+                clock = clock.AddDays(1);
+                respond = Ok;
+                string? shown = null;
+                using (var blocker = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString()))
+                {
+                    blocker.Open();
+                    using SqliteCommand command = blocker.CreateCommand();
+                    command.CommandText = "BEGIN EXCLUSIVE;";
+                    command.ExecuteNonQuery();
+                    controller.Refresh();
+                    while (shown is null && !controller.RefreshTask.IsCompleted)
+                    {
+                        if (controller.State is { DailyCountUsed: 1 } counted) shown = counted.CacheError;
+                        else await Task.Delay(10);
+                    }
+                    command.CommandText = "ROLLBACK;";
+                    command.ExecuteNonQuery();
+                }
+                await controller.RefreshTask;
+                return shown;
+            }
+            controller.Start();
+            await controller.RestoreTask;
+
+            const string countError = ApiCreditRemotePolicy.DailyCountWriteErrorText;
+            foreach (string change in new[] { "INSERT", "UPDATE" })
+                Execute($"CREATE TRIGGER reject_count_{change} BEFORE {change} ON AppMetadata " +
+                    "WHEN NEW.Key LIKE 'ApiCreditDailyCount.%' BEGIN SELECT RAISE(ABORT, 'synthetic'); END;");
+            await RefreshAsync(Ok);
+            Check(controller.State is { Reading.TotalAvailable: 12.00m, CacheError: countError, DailyCountUsed: 1 } &&
+                  await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI) is not null &&
+                  await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) is null &&
+                  MacApiCredits.Section([controller], clock)!.Rows.Single().Detail.Contains(countError, StringComparison.Ordinal),
+                "a saved balance hid the failed save of the daily count.");
+
+            (string Name, Func<Task<HttpResponseMessage>> Answer)[] answers =
+            [
+                ("off", () => Envelope(new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Off))),
+                ("empty", () => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))),
+                ("network", () => Task.FromException<HttpResponseMessage>(new HttpRequestException("synthetic network down"))),
+                ("sign-in", () => Envelope(new(ApiCreditProvider.OpenAI, Mode: ApiCreditSourceMode.Active,
+                    Failure: new(ApiCreditFailureKind.LoginRequired, "openai.login"))))
+            ];
+            foreach (var (name, answer) in answers)
+            {
+                await RefreshAsync(answer);
+                string error = controller.State.CacheError;
+                Check(name == "sign-in" ? error == countError : error.EndsWith("\n" + countError, StringComparison.Ordinal),
+                    $"the answer '{name}' hid the failed save of the daily count or its own text.");
+            }
+
+            Check(await FirstCountOfNextDayAsync() == "",
+                "yesterday's count error was shown again while today's first count was being saved.");
+
+            // Turning the source off keeps the error with the day's count; the next KST day drops it.
+            controller.Off();
+            await controller.Action;
+            Check(controller.State is { Mode: ApiCreditSourceMode.Off, CacheError: countError, DailyCountUsed: 1 },
+                "turning the source off lost the failed save of the daily count.");
+            DateTimeOffset today = clock;
+            clock = clock.AddDays(1);
+            Check(controller.State is { CacheError: "", DailyCountUsed: 0 }, "yesterday's count error was still shown.");
+            clock = today;
+            await controller.StopAsync();
+
+            // A damaged count ends the same way on the next KST day.
+            Execute("DROP TRIGGER reject_count_INSERT; DROP TRIGGER reject_count_UPDATE; " +
+                "INSERT INTO AppMetadata(Key,Value) VALUES('ApiCreditDailyCount.v1.OpenAI','{') " +
+                "ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value;");
+            MacOpenAiRemoteSettings.Save(settingsPath, enabled);
+            controller = Create();
+            controller.Start();
+            await controller.RestoreTask;
+            Check(controller.State.CacheError == ApiCreditMonitor.DailyCountCorruptErrorText,
+                "the fixture did not damage the saved daily count.");
+            Check(await FirstCountOfNextDayAsync() == "",
+                "yesterday's damaged count was shown again while today's first count was being saved.");
+            await controller.StopAsync();
         }
         finally
         {
