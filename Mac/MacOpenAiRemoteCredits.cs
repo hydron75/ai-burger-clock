@@ -440,6 +440,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
     private bool dailyCountLoaded;
     private string? dailyCountDateKst;
     private int dailyCountUsed;
+    // Kept apart from state.CacheError, which every remote answer replaces.
+    private string dailyCountWriteError = "";
+    // A balance that must not come back could neither be deleted nor marked on disk.
+    private bool cachePurgeUnmarked;
     private DateTimeOffset? cooldownUntilUtc;
     private CancellationTokenSource? activeFetch;
     private Task action = Task.CompletedTask;
@@ -531,7 +535,8 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         get
         {
             lock (sync)
-                return ApiCreditRemotePolicy.ProjectSnapshot(state, utcNow(), dailyCountDateKst, dailyCountUsed, cooldownUntilUtc);
+                return ApiCreditRemotePolicy.ProjectSnapshot(state, utcNow(), dailyCountDateKst, dailyCountUsed, cooldownUntilUtc,
+                    dailyCountWriteError);
         }
     }
 
@@ -585,7 +590,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             if (stopped) return null;
             DateTimeOffset now = utcNow().ToUniversalTime();
             ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
-                state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc);
+                state, now, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc, dailyCountWriteError);
             ApiCreditRefreshAvailability availability = ApiCreditMonitor.EvaluateRefreshAvailability(effective, now);
             if (!availability.CanRefresh)
             {
@@ -757,7 +762,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             if (dropCache)
             {
                 await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, lifetime.Token);
-                MarkCachePurge(false);
+                ClearCachePurge();
             }
             Persist(new(Enabled: true, SiteOrigin: normalizedOrigin, DisconnectPending: false));
         }
@@ -790,7 +795,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, lifetime.Token);
-            MarkCachePurge(false);
+            ClearCachePurge();
         }
         finally
         {
@@ -913,11 +918,21 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
         ApiCreditCache? cache = null;
         string error = "";
-        if (File.Exists(cachePurgePath))
+        bool purge, purgeKnown = true;
+        lock (sync) purge = cachePurgeUnmarked;
+        if (!purge)
+        {
+            // An unreadable mark must not be taken for "nothing to drop".
+            try { purge = DeletePendingMarker.Exists(cachePurgePath); }
+            catch { purgeKnown = false; }
+        }
+        if (purge)
         {
             // A balance that was to be dropped is never shown again: delete it now, restore nothing.
             error = await DeleteCacheAsync().ConfigureAwait(false);
         }
+        else if (!purgeKnown)
+            error = ApiCreditRemotePolicy.CacheReadErrorText;
         else
         {
             try { cache = await store.ReadApiCreditCacheAsync(ApiCreditProvider.OpenAI, cancellationToken).ConfigureAwait(false); }
@@ -1032,7 +1047,8 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 if (stopped || generation != gen || state.Mode != ApiCreditSourceMode.Active) return;
                 DateTimeOffset startNow = utcNow().ToUniversalTime();
                 ApiCreditState effective = ApiCreditRemotePolicy.ProjectSnapshot(
-                    state with { IsRefreshing = false }, startNow, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc);
+                    state with { IsRefreshing = false }, startNow, dailyCountDateKst, dailyCountUsed, cooldownUntilUtc,
+                    dailyCountWriteError);
                 ApiCreditRefreshAvailability availability = ApiCreditMonitor.EvaluateRefreshAvailability(effective, startNow);
                 if (!availability.CanRefresh)
                 {
@@ -1085,6 +1101,7 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 DateTimeOffset startNow = utcNow().ToUniversalTime();
                 string todayKst = ApiCreditMonitor.KstDateKey(startNow);
                 int usedToday = string.Equals(dailyCountDateKst, todayKst, StringComparison.Ordinal) ? dailyCountUsed : 0;
+                if (usedToday == 0) dailyCountWriteError = "";
                 usedToday++;
                 dailyCountDateKst = todayKst;
                 dailyCountUsed = usedToday;
@@ -1096,13 +1113,10 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             string countError = await WriteDailyCountAsync(countToPersist).ConfigureAwait(false);
             lock (sync)
             {
-                if (generation == gen)
-                {
-                    if (countError.Length > 0)
-                        state = state with { CacheError = countError };
-                    else if (state.CacheError is ApiCreditMonitor.DailyCountReadErrorText or ApiCreditMonitor.DailyCountCorruptErrorText)
-                        state = state with { CacheError = "" };
-                }
+                dailyCountWriteError = countError;
+                if (generation == gen && countError.Length == 0 &&
+                    state.CacheError is ApiCreditMonitor.DailyCountReadErrorText or ApiCreditMonitor.DailyCountCorruptErrorText)
+                    state = state with { CacheError = "" };
             }
 
             fetchCts.Token.ThrowIfCancellationRequested();
@@ -1186,7 +1200,9 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
         try
         {
             await store.WriteApiCreditCacheAsync(cache, token).ConfigureAwait(false);
-            MarkCachePurge(false);
+            lock (sync) cachePurgeUnmarked = false;
+            // A mark that stays would drop this new balance on the next start, so it is reported as a failed save.
+            DeletePendingMarker.Clear(cachePurgePath);
             return "";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -1195,26 +1211,26 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
 
     private async Task<string> DeleteCacheAsync()
     {
+        // Mark before waiting for SQLite: the app may end while the delete waits.
+        bool marked = DeletePendingMarker.TryCreate(cachePurgePath);
         try
         {
             await store.DeleteApiCreditCacheAsync(ApiCreditProvider.OpenAI, CancellationToken.None).ConfigureAwait(false);
         }
         catch
         {
-            MarkCachePurge(true);
+            lock (sync) cachePurgeUnmarked = !marked;
             return ApiCreditRemotePolicy.CacheDeleteErrorText;
         }
-        MarkCachePurge(false);
+        ClearCachePurge();
         return "";
     }
 
-    private void MarkCachePurge(bool pending)
+    // The saved balance is gone. A mark that cannot be removed only repeats the delete on the next start.
+    private void ClearCachePurge()
     {
-        try
-        {
-            if (pending) File.WriteAllBytes(cachePurgePath, []);
-            else File.Delete(cachePurgePath);
-        }
+        lock (sync) cachePurgeUnmarked = false;
+        try { DeletePendingMarker.Clear(cachePurgePath); }
         catch { }
     }
 
@@ -1244,6 +1260,9 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
             if (pending.Length == 0) break;
             try { await Task.WhenAll(pending); } catch { }
         }
+        bool unmarked;
+        lock (sync) unmarked = cachePurgeUnmarked;
+        if (unmarked) DeletePendingMarker.TryCreate(cachePurgePath);
         client.Dispose();
         autoWake.Dispose();
         gate.Dispose();
