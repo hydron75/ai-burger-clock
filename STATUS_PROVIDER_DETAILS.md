@@ -96,4 +96,4 @@ Workspace와 AI Studio 중 확인된 장애가 더 심한 쪽으로 카드와 �
 
 ### Mac 실페이지 확인
 
-2026-12-01. `--check-ai-studio`(상태 항목·창·DB 없이 제품 리더 1회)로 확인했다. `Accept-Language`를 지정한 두 번의 조회(2.23초, 3.87초)는 `lang=en-US`, 정상 배너, 상태 문구가 없는 Today 칸 세 개, 사건 로그 94개(날짜 읽기 94개)로 **정상** 판정이었고 진행 중 사건은 없었다. 조회 중 보이는 창과 앱 활성화는 없었다. 조회의 WebContent·Networking 프로세스는 해제 1초 뒤 확인에서 이미 없었고, WebKit GPU 보조 프로세스는 해제 30초 뒤에는 있고 60초 뒤에는 없었다. 실제 장애·완화 화면은 확인하지 않았다. [MACOS_PORT 111절](MACOS_PORT.md#111-google-ai-카드의-ai-studio-공식-상태pr-236의-mac-호스트)
+2026-12-01. `--check-ai-studio`(상태 항목·창·DB 없이 제품 리더 1회)로 확인했다. `Accept-Language`를 지정한 두 번의 조회(2.23초, 3.87초)는 `lang=en-US`, 정상 배너, 상태 문구가 없는 Today 칸 세 개, 사건 로그 94개(날짜 읽기 94개)로 **정상** 판정이었고 진행 중 사건은 없었다. 조회 중 보이는 창과 앱 활성화는 없었다. 조회의 WebContent·Networking 프로세스는 해제 1초 뒤 확인에서 이미 없었고, WebKit GPU 보조 프로세스는 해제 30초 뒤에는 있고 60초 뒤에는 없었다. 실제 장애·완화 화면은 확인하지 않았다. [MACOS_PORT 111절](docs/archive/MACOS_PORT_111-111.md#111-google-ai-카드의-ai-studio-공식-상태pr-236의-mac-호스트)

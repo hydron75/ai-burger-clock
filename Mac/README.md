@@ -53,7 +53,7 @@ Claude 콘솔·OpenAI(원격 읽기)·Google Cloud 결제 계정의 API 크레�
 
 ## 0.15.0: Google AI 카드에 AI Studio 공식 상태
 
-공통 원본의 AI Studio 상태 판정(PR #236)과 Mac 호스트(PR #237), 앱의 `agy` 조회에서 자동 업데이트를 끄는 공통 변경(PR #235)을 싣는 버전입니다. 기록: [MACOS_PORT 111절](../MACOS_PORT.md#111-google-ai-카드의-ai-studio-공식-상태pr-236의-mac-호스트), [112절](../MACOS_PORT.md#112-0150-정리-ai-studio-공식-상태-agy-자동-업데이트-끄기), 계약: [STATUS_PROVIDER_DETAILS](../STATUS_PROVIDER_DETAILS.md#p6-google-ai-상태-카드의-공식-출처)
+공통 원본의 AI Studio 상태 판정(PR #236)과 Mac 호스트(PR #237), 앱의 `agy` 조회에서 자동 업데이트를 끄는 공통 변경(PR #235)을 싣는 버전입니다. 기록: [MACOS_PORT 111절](../docs/archive/MACOS_PORT_111-111.md#111-google-ai-카드의-ai-studio-공식-상태pr-236의-mac-호스트), [112절](../MACOS_PORT.md#112-0150-정리-ai-studio-공식-상태-agy-자동-업데이트-끄기), 계약: [STATUS_PROVIDER_DETAILS](../STATUS_PROVIDER_DETAILS.md#p6-google-ai-상태-카드의-공식-출처)
 
 - **조회:** 앱이 시작할 때와 이후 15분마다 공개 상태 페이지(`https://aistudio.google.com/status`)를 보이지 않는 `WKWebView`로 읽고 바로 해제합니다. 한 번의 조회는 최대 60초입니다. 로그인하지 않고, Gemini 앱 조회와 데이터 저장소·쿠키를 공유하지 않으며, 영어 화면을 받도록 `Accept-Language: en-US`를 지정합니다. Refresh는 이 조회를 앞당기지 않습니다(공통 동작).
 - **표시:** Google AI 카드의 상세에 `Gemini 앱`·`Gemini API·AI Studio` 두 줄이 생기고, 상세 팁 아래의 `AI Studio 공식 상태 페이지 열기`가 기본 브라우저를 엽니다. 이 팁은 카드 가장자리에 붙어 열리며, 커서를 팁으로 옮겨 링크를 누릅니다. 카드 클릭은 그대로 Workspace 상태 페이지를 엽니다.
