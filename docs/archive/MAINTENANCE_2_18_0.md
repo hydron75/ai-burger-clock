@@ -48,7 +48,7 @@
 | `source-candidate.zip` | `4E2238679817EBAB5620F98E6211799BC4514233A2428D5631C8CF031A1E59F4` |
 | `deployed.exe` | `60BA99728CE98B11CA573AE6B6B8D73E0DE723C9CE11BA61D50E0AAC590B608B` |
 
-2.17.0으로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe` 해시를 대조하고 [Windows 배포 절차](WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
+2.17.0으로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe` 해시를 대조하고 [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
 
 ## 최종 EXE
 
