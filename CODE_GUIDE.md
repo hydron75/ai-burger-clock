@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.23.6 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)와 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 늦게 읽은 사건 기록보다 실시간으로 확인한 해결·재발 정보를 우선합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인 회복 후 첫 조회와 일일 횟수를 관리합니다. 한도와 잔액을 지우지 못했을 때는 [DeletePendingMarker.cs](DeletePendingMarker.cs)의 표시 파일로 다음 시작 때 삭제를 재시도합니다. [2.23.6 배포 기록](MAINTENANCE_2_23_6.md)
+
 **Windows 2.23.5 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)는 캐시 읽기를 재시도할 때 현재 xAI 상태를 유지하고 사건 추적을 복원합니다. [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs)는 조회 중에도 이전 값 표시를 유지하고, 로그인 만료로 한도를 지울 때 저장된 캐시도 삭제합니다. [WindowsQuotaExportService.cs](WindowsQuotaExportService.cs)는 종료 시 HTTP 전송을 취소하고 로컬 설정 저장을 기다립니다. [2.23.5 배포 기록](MAINTENANCE_2_23_5.md)
 
 **Windows 2.23.4 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)와 [UsageStore.cs](UsageStore.cs)가 미해결 사건을 복원합니다. [TrayApplicationContext.cs](TrayApplicationContext.cs)는 공휴일 정책을 불러올 때 전환 알림을 보류하고, 시작 중 선택한 사용 기록을 저장한 뒤 종료합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인이 필요한 제공사의 이전 잔액을 복원하지 않습니다. [2.23.4 배포 기록](MAINTENANCE_2_23_4.md)
@@ -414,7 +416,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.5 소스 커밋의 추적 C#은 루트·Properties 184개, Mac 42개, 공통 검사 입구 1개로 총 227개입니다. 공통 제품 원본 57개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.6 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -429,9 +431,9 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 |---|---|
 | [Program.cs](Program.cs), [WindowsRunningInstance.cs](WindowsRunningInstance.cs), [WindowsRunningInstanceChecks.cs](WindowsRunningInstanceChecks.cs) | 정상 종료 명령 연결과 신호·종료 코드 검사 |
 | [Manage-WindowsRuntimeTasks.ps1](tools/Manage-WindowsRuntimeTasks.ps1), [WindowsInteractiveTask.ps1](tools/WindowsInteractiveTask.ps1) | 작업 등록·삭제, 실행기 로드 전과 요청 잠금 뒤 저장소 확인 |
-| [Invoke-WindowsSmokeTask.ps1](tools/Invoke-WindowsSmokeTask.ps1), [test-windows.ps1](test-windows.ps1) | 고정 after 슬롯 Smoke, 보고서 경로와 매회 완료 표시 확인 |
+| [Invoke-WindowsSmokeTask.ps1](tools/Invoke-WindowsSmokeTask.ps1), [test-windows.ps1](test-windows.ps1) | 고정 after 슬롯의 준비·교체·복구와 Smoke, 보고서 경로와 매회 완료 표시 확인 |
 | [WindowsSmokePayload.ps1](tools/WindowsSmokePayload.ps1), [Test-WindowsInteractiveTask.ps1](tools/Test-WindowsInteractiveTask.ps1) | 실행 파일 묶음의 해시 계산과 대화형 예약 작업 회귀 검사 |
-| [Invoke-WindowsDeployTask.ps1](tools/Invoke-WindowsDeployTask.ps1), [WindowsDeployment.ps1](tools/WindowsDeployment.ps1) | 영수증 검증, 배포와 Run 요청, 운영 세션·프로세스·EXE 신원 대조 |
+| [Invoke-WindowsDeployTask.ps1](tools/Invoke-WindowsDeployTask.ps1), [WindowsDeployment.ps1](tools/WindowsDeployment.ps1) | 영수증을 한 번 읽어 검증하고 배포·Run 요청 뒤 같은 신원으로 운영 세션·프로세스·EXE 대조 |
 
 | P6 Google AI 상태에서 찾을 파일 | 맡은 일 |
 |---|---|
