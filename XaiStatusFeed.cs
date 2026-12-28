@@ -375,12 +375,12 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
             { if (addedSeen) reading.Seen.Remove(id); continue; }
             if (id.Length is 0 or > 128 || state.Length == 0)
             { reading.Issues.Add("xAI 사건 필수 필드 누락"); continue; }
-            if (!StringField(item, "name") || state is not ("investigating" or "monitoring" or "resolved") ||
+            if (!StringField(item, "name") || !IsJsonPhase(state) ||
                 !TimestampField(item, "created_at") || !TimestampField(item, "updated_at") || !TimestampField(item, "resolved_at", nullable: true))
             { Uncertain(reading, id, title, "xAI 사건 필수 필드/상태 형식 이상"); continue; }
             if (!item.TryGetProperty("incident_updates", out var updates) || updates.ValueKind != JsonValueKind.Array ||
                 updates.EnumerateArray().Any(update => !StringField(update, "id") || !StringField(update, "body") ||
-                    Text(update, "status") is not ("investigating" or "monitoring" or "resolved") || !TimestampField(update, "created_at")))
+                    !IsJsonPhase(Text(update, "status")) || !TimestampField(update, "created_at")))
             { MalformedIncident(reading, id, title, state); continue; }
             var status = Text(item, "impact") switch
             {
@@ -398,10 +398,12 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
         }
     }
 
+    private static bool IsJsonPhase(string state) => state is "investigating" or "identified" or "monitoring" or "resolved";
+
     private static void MalformedIncident(Reading reading, string id, string title, string state)
     {
         reading.Issues.Add("xAI incidents 응답 형식 이상");
-        if (id.Length is > 0 and <= 128 && state is "investigating" or "monitoring")
+        if (id.Length is > 0 and <= 128 && state != "resolved" && IsJsonPhase(state))
             reading.Uncertain[id] = title;
     }
 
