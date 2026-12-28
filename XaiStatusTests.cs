@@ -748,13 +748,33 @@ internal static class XaiStatusTests
                 "RSS-only legacy slug appearing in summary is still diagnostic-only: " + legacy);
         }
 
+        var resolved = Event();
+        resolved["status"] = "resolved";
+        resolved["resolved_at"] = "2026-01-02T00:00:00Z";
+        resolved["incident_updates"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "synthetic-update", ["status"] = "identified", ["body"] = "Synthetic cause",
+            ["created_at"] = "2026-01-01T01:00:00Z"
+        });
+        var historical = Read(history: Events(resolved));
+        check(historical.Status == OfficialStatus.Operational && historical.AssessmentIssue.Length == 0 &&
+            historical.PendingXaiIncidentIds.Length == 0, "identified history does not invalidate a resolved incident");
+        resolved["incident_updates"]![0]!["status"] = "future-phase";
+        check(Read(history: Events(resolved)).Status == OfficialStatus.Unknown, "unknown update phase remains CHECK");
+        var malformed = Event();
+        malformed["status"] = "identified";
+        malformed.Remove("incident_updates");
+        var uncertain = Read(history: Events(malformed));
+        check(uncertain.Status == OfficialStatus.Unknown && uncertain.UncertainIncidentId == "synthetic-incident",
+            "malformed identified incident retains its uncertain ID");
+
         foreach (var (impact, expected) in new[] { ("none", OfficialStatus.Operational), ("minor", OfficialStatus.PartialOutage),
             ("major", OfficialStatus.PartialOutage), ("critical", OfficialStatus.MajorOutage) })
-            foreach (string phase in new[] { "investigating", "monitoring", "resolved" })
+            foreach (string phase in new[] { "investigating", "identified", "monitoring", "resolved" })
                 check(Read(history: History(Incident(state: phase, impact: impact, components: ["grok-bot"]))).Status ==
                     (phase == "resolved" ? OfficialStatus.Operational : expected), "native incident impact / " + phase + " / " + impact);
 
-        foreach (string phase in new[] { "identified", "postmortem", "completed", "active", "future-phase", "" })
+        foreach (string phase in new[] { "postmortem", "completed", "active", "future-phase", "" })
             check(Read(history: History(Incident(state: phase, components: ["grok-bot"]))).Status == OfficialStatus.Unknown,
                 "phase outside the page JSON enum is CHECK: " + phase);
         var wrongIdentifier = Event();
