@@ -6,39 +6,7 @@ Apple Silicon / macOS 27용 **native AppKit 메뉴바 호스트**를 별도 프�
 
 Mac 개발 도구 준비와 실행 순서는 [Mac/README.md](Mac/README.md)를 따른다.
 
-> 1~96절은 [docs/archive/MACOS_PORT_1-96.md](docs/archive/MACOS_PORT_1-96.md)로 옮겼습니다(2026-12-06). 97~100절은 [docs/archive/MACOS_PORT_97-100.md](docs/archive/MACOS_PORT_97-100.md)로 옮겼습니다(2026-12-12). 101~103절은 [docs/archive/MACOS_PORT_101-103.md](docs/archive/MACOS_PORT_101-103.md)로 옮겼습니다(2026-12-13). 104~108절은 [docs/archive/MACOS_PORT_104-108.md](docs/archive/MACOS_PORT_104-108.md)로 옮겼습니다(2026-12-21). 109절은 [docs/archive/MACOS_PORT_109-109.md](docs/archive/MACOS_PORT_109-109.md)로 옮겼습니다(2026-12-24). 110절은 [docs/archive/MACOS_PORT_110-110.md](docs/archive/MACOS_PORT_110-110.md)로 옮겼습니다(2026-12-24). 111절은 [docs/archive/MACOS_PORT_111-111.md](docs/archive/MACOS_PORT_111-111.md)로 옮겼습니다(2026-12-26). 절 번호와 제목은 그대로이며, 이 문서에는 최근 20절만 둡니다([AGENTS.md](AGENTS.md)의 이력 보관 규칙).
-
-## 112. 0.15.0 정리 (AI Studio 공식 상태, `agy` 자동 업데이트 끄기)
-
-2026-12-01. Mac 0.14.0 / build 44 → **0.15.0 / build 45**. Google AI 카드의 AI Studio 공식 상태(공통 PR #236, Mac 호스트 PR #237)와 앱의 `agy` 조회에서 자동 업데이트를 끄는 변경(공통 PR #235)을 싣는 버전 올림이다. 이 PR은 버전 필드와 문서만 바꾼다. 배포는 이 PR 병합 뒤에 진행한다.
-
-### 버전 필드
-`Version` 0.15.0, `AssemblyVersion` 0.15.0.0, `FileVersion` 0.15.0.0, `ApplicationVersion` 45(`CFBundleVersion`).
-
-### 기준
-| 항목 | 값 |
-|---|---|
-| 기준 main(PR #237 병합) | `54c9e9bfef989364571b374e5b327bb101758ab2`(파일 트리 `fcc3986b28fcd50670a65664cd42c048f64b84c5`, #237 HEAD `208f6a8f9e6731deb99e030315737f3b8eb7cd80`과 같음) |
-| 버전 변경 커밋(앱 소스) | `04a7c91196a77671a07fc505f55a01d5f841ed71`(브랜치 `claude/mac-0-15-0`, `512495a`와의 Markdown 밖 차이는 `Mac/AiBurgerClock.Mac.csproj`의 버전 필드 4개뿐. 이 절의 기록 커밋은 문서만 바꿈) |
-
-### 이번 번들에 실리는 변경 (0.14.0 배포 소스 `ca53a26` 대비)
-- Google AI 카드가 Workspace 상태와 AI Studio 공식 상태를 합쳐 판정한다. 앱 시작 때와 15분마다 공개 상태 페이지를 보이지 않는 WKWebView로 읽는다. 상세에 두 줄과 AI Studio 링크가 생긴다(111절).
-- 앱이 실행하는 `agy` 조회에 `AGY_CLI_DISABLE_AUTO_UPDATE=true`를 지정한다(PR #235). 110절에서 본 `agy --bg-updater` 자식이 없어지는지는 배포 뒤에 확인한다.
-- 같은 구간에서 Mac 번들에 컴파일되는 원본을 바꾼 것은 위 변경뿐이다.
-
-### 검증 (임시 worktree, 저장소 경로 아님, 버전 변경 커밋 `04a7c91`)
-| 항목 | 결과 |
-|---|---|
-| `bash Mac/build.sh` 옵션 없음 | Shared.Tests **291,865건 PASS**, 경고 0 / 오류 0 |
-| 번들 | 0.15.0 / 45, `codesign --verify --deep --strict` 통과 |
-| native `--smoke-test`(1회) | 종료 코드 0, PASS, SKIP 0, 약 22초 |
-| 도구 | Xcode 27.2(27B52), .NET SDK 10.0.404, macos 워크로드 27.2.10000 |
-
-- smoke 때 상태 항목이 있는 화면은 전체 화면의 다른 앱이 덮고 있어, 검사 코드의 화면 보호에 따라 팝오버와 통계 창은 다른 화면의 검사 전용 창 위치에 열렸다.
-- 끝난 뒤 임시 사본의 LaunchServices 등록을 해제(등록 수 1)하고 worktree를 지웠다. 실행 중인 0.14.0 앱은 건드리지 않았다(같은 PID, 실행 파일·앱 DLL SHA-256 앞 16자리가 110절 값과 같음).
-
-### 수행하지 않은 검증 (0.15.0)
-버전 변경 커밋의 실제 실행과 실제 페이지 읽기, 111절의 미확인 항목, 배포와 운영 앱 교체, 0.14.0으로 되돌리기.
+> 1~96절은 [docs/archive/MACOS_PORT_1-96.md](docs/archive/MACOS_PORT_1-96.md)로 옮겼습니다(2026-12-06). 97~100절은 [docs/archive/MACOS_PORT_97-100.md](docs/archive/MACOS_PORT_97-100.md)로 옮겼습니다(2026-12-12). 101~103절은 [docs/archive/MACOS_PORT_101-103.md](docs/archive/MACOS_PORT_101-103.md)로 옮겼습니다(2026-12-13). 104~108절은 [docs/archive/MACOS_PORT_104-108.md](docs/archive/MACOS_PORT_104-108.md)로 옮겼습니다(2026-12-21). 109절은 [docs/archive/MACOS_PORT_109-109.md](docs/archive/MACOS_PORT_109-109.md)로 옮겼습니다(2026-12-24). 110절은 [docs/archive/MACOS_PORT_110-110.md](docs/archive/MACOS_PORT_110-110.md)로 옮겼습니다(2026-12-24). 111절은 [docs/archive/MACOS_PORT_111-111.md](docs/archive/MACOS_PORT_111-111.md)로 옮겼습니다(2026-12-26). 112절은 [docs/archive/MACOS_PORT_112-112.md](docs/archive/MACOS_PORT_112-112.md)로 옮겼습니다(2026-12-29). 절 번호와 제목은 그대로이며, 이 문서에는 최근 20절만 둡니다([AGENTS.md](AGENTS.md)의 이력 보관 규칙).
 
 ## 113. 0.15.0 배포 (main `813b1dd`)
 
@@ -776,3 +744,45 @@ native smoke는 같은 코드인 PR #344 HEAD(`28ed1db`)의 임시 사본에서 
 
 ### 수행하지 않은 검증 (2.23.6 배포)
 배포 번들 자체의 native smoke(#387 사본에서 통과), 실제 계정 로그인·로그아웃과 Keychain 조작, 항목별 실조회 대조, 실제 알림 표시, 모바일 연동, 다음 로그인 때의 실제 자동 실행, 2.23.5로 되돌리기.
+
+## 132. 2.23.7 배포 (main `f57e896`)
+
+2026-12-29. 사용자 승인("병합하고 모두 배포", 06:51 KST)에 따라 Mac 2.23.6 / build 60을 **2.23.7 / build 61**로 교체했다. xAI 공식 사건의 `identified` 단계를 인식하지 못해 xAI 카드가 CHECK로 남던 문제의 수정(#392)을 싣는다. 이 PR은 문서만 바꾼다(`MACOS_PORT.md` 이 절, 112절 보관과 그 링크). 시각은 KST이며 실제 금액·계정 정보·사이트 주소는 기록하지 않았다.
+
+### 포함된 변경
+| PR | 범위 | 내용 |
+|---|---|---|
+| #392 | 공통 | xAI JSON 사건과 갱신 이력의 `identified` 단계를 허용. 이전에는 해결된 사건이라도 이력에 이 단계가 있으면 응답 형식 이상으로 처리 |
+| #393 | 버전 | Windows `2.23.7`, Mac `2.23.7 / build 61` |
+
+### 배포 전 확인
+- #392 HEAD `e39e537`의 임시 사본에서 `bash Mac/build.sh` 종료 코드 0, 경고 0 / 오류 0, Shared.Tests **293,169 PASS**.
+- 같은 사본의 Mac native smoke 1회 **PASS(종료 코드 0, SKIP 없음)**. 처음에는 한 디스플레이에 전체 화면 앱이 있어 실행하지 않았고, 해제된 뒤 실행했다. 사본은 등록을 해제하고 지웠다.
+- `e39e537`과 배포한 main의 차이는 두 프로젝트의 버전 필드뿐이다.
+
+### 저장소 경로 빌드와 실행 (2026-12-29 06:55)
+`main` `f57e896`(fast-forward, 작업 트리 깨끗함)에서 AGENTS.md "Mac 배포" 절 순서로 진행했다.
+
+| 항목 | 결과 |
+|---|---|
+| 시작 전 | 2.23.6 / 60 앱 1개 실행 중. 번들을 압축 파일로 백업하고 압축 검사를 통과. `--quit-running`의 종료 요청 뒤 정상 종료 확인 |
+| 도구 | Xcode 27.3. `--allow-xcode-mismatch` 사용하지 않음 |
+| 빌드 | `bash Mac/build.sh --quit-running` (종료 코드 0). Shared.Tests **293,169 PASS**, 경고 0 / 오류 0 |
+| 번들 | `CFBundleShortVersionString` **2.23.7**, `CFBundleVersion` **61**, `codesign --verify --deep --strict` 통과 |
+| SHA-256 실행 파일 | `d1e155ac1fa4a594945be7746f8e821c30ca538fa4f06411c0deebf58eac576f` |
+| SHA-256 앱 DLL | `9d5cda23f003cfd11dc609c39b597affb37a2ac0dee094854c214bd08c244f06` (`Contents/MonoBundle/AI Burger Clock.dll`) |
+| 프로세스 | 실행 프로세스 **1개**(저장소 경로 번들) |
+| LaunchServices | 같은 번들 ID 등록 배포 전·후 **3건**. 저장소 번들 외 2건은 이전부터 있던 다른 폴더의 것이며 건드리지 않았다 |
+| 자동 실행 | 배포 뒤 로그인 항목에 AI Burger Clock 있음 |
+| 실제 화면 | 사용자 확인: 정상(2026-12-29 07:09, xAI 카드) |
+
+### xAI 상태 확인 (앱 DB, 읽기 전용)
+| 시점 | OfficialStatus | 사유 |
+|---|---|---|
+| 배포 전(2.23.6, 06:47 조회) | `Unknown` | xAI incidents 응답 형식 이상 |
+| 배포 뒤(2.23.7, 06:55 조회) | `Operational` | 정상 · 진행 중 장애 없음(공식 사건 피드 기준) |
+
+06:50에 xAI 공개 상태 페이지의 호환 API를 한 번 조회했을 때 사건 50건은 모두 `resolved`였고, 갱신 이력에 `identified`가 1건 있었다(12-29 04:05에 해결된 사건). 앱이 읽는 `data.x.ai`의 JSON은 직접 열어 보지 않았다.
+
+### 수행하지 않은 검증 (2.23.7 배포)
+배포 번들 자체의 native smoke(#392 사본에서 통과), xAI 카드 외의 화면, 진행 중인 `identified` 사건의 실제 표시, 실제 계정 로그인·로그아웃, 실제 알림 표시, 다음 로그인 때의 실제 자동 실행, 2.23.6으로 되돌리기.
