@@ -18,7 +18,7 @@
 - 기존 Windows 검사(#382 포함) — `WindowsClaudeCreditChecks.cs`, `WindowsGeminiWebChecks.cs`, `WindowsGeminiWebUiChecks.cs`, `WindowsQuotaExportChecks.cs`, `WindowsQuotaExportUiChecks.cs`와 `tools/`의 `Test-WindowsBuildScripts.ps1`, `Test-WindowsDeployment.ps1`, `Test-WindowsGeminiLoginWindow.ps1`, `Test-WindowsInteractiveTask.ps1`.
 - 기존 도구(#385·#388) — `tools/Invoke-WindowsDeployTask.ps1`과 `tools/WindowsDeployment.ps1`은 영수증을 한 번 읽고 검증한 신원으로 실행을 확인합니다. `test-windows.ps1`과 `tools/WindowsSmokePayload.ps1`은 고정 슬롯을 교체하기 전에 준비 폴더를 검증합니다. 정리할 때는 같은 파일 핸들로 해시를 확인하고 삭제하며 하드 링크는 거부합니다.
 - #380은 Mac 검사, #381은 Mac 종료 중 Gemini 로그아웃, #384는 Mac OpenAI 원격 크레딧에 관한 변경입니다. #387 중 시작할 때 진행하는 Gemini 로그아웃 수정도 Mac 전용입니다.
-- 기록 — `MAINTENANCE_2_23_6.md`를 신설하고 `README.md`, `CODE_GUIDE.md`, `BACKLOG.md`, `AGENTS.md`를 갱신했습니다. [2.18.0 기록](docs/archive/MAINTENANCE_2_18_0.md)을 보관 폴더로 옮기고 [2.19.0 기록](MAINTENANCE_2_19_0.md)의 링크도 조정했습니다.
+- 기록 — `MAINTENANCE_2_23_6.md`를 신설하고 `README.md`, `CODE_GUIDE.md`, `BACKLOG.md`, `AGENTS.md`를 갱신했습니다. [2.18.0 기록](docs/archive/MAINTENANCE_2_18_0.md)을 보관 폴더로 옮기고 [2.19.0 기록](docs/archive/MAINTENANCE_2_19_0.md)의 링크도 조정했습니다.
 
 ## 검증과 배포
 

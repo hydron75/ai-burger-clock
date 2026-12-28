@@ -1,8 +1,10 @@
-# AI Burger Clock 2.23.6
+# AI Burger Clock 2.23.7
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.23.6(2026-12-26 KST)**는 뒤늦게 불러온 xAI 사건 기록을 최신 조회 결과와 합칩니다. 로그인 복구 직후 첫 크레딧 조회가 빠지는 문제를 고치고, 조회 횟수를 저장하지 못했을 때 안내가 사라지지 않도록 했습니다. [최신 변경·검사·배포](MAINTENANCE_2_23_6.md)
+**Windows 2.23.7(2026-12-29 KST)**은 xAI JSON 사건과 갱신 이력의 `identified` 단계를 인식합니다. 진행 중인 사건은 영향도에 따라 표시하고, 해결된 사건의 이전 이력 때문에 CHECK가 뜨던 문제를 고쳤습니다. [최신 변경·검사·배포](MAINTENANCE_2_23_7.md)
+
+**Windows 2.23.6(2026-12-26 KST)**는 뒤늦게 불러온 xAI 사건 기록을 최신 조회 결과와 합칩니다. 로그인 복구 직후 첫 크레딧 조회가 빠지는 문제를 고치고, 조회 횟수를 저장하지 못했을 때 안내가 사라지지 않도록 했습니다. [2.23.6 변경·검사·배포](MAINTENANCE_2_23_6.md)
 
 **Windows 2.23.5(2026-12-24 KST)**는 과거의 정상 기록 때문에 xAI 장애가 해결된 것처럼 보이던 문제를 고쳤습니다. 로그인과 조회 상태에 맞춰 이전 한도·잔액을 정리하고, 모바일 연동 설정과 한도 기록 CSV를 저장하는 과정을 개선했습니다. [2.23.5 변경·검사·배포](MAINTENANCE_2_23_5.md)
 
@@ -20,7 +22,7 @@
 
 **Windows 2.21.1(2026-12-14 KST)**에서 같은 이름의 API 크레딧도 KST 만료일이 다르면 별도 막대로 표시합니다. [2.21.1 변경·검사·배포](MAINTENANCE_2_21_1.md)
 
-**Windows 2.19.0(2026-12-13 KST)**에서 Google AI API 크레딧을 추가했습니다. 트레이에서 결제 계정을 선택하면 한도 화면에서 Claude·OpenAI와 함께 확인할 수 있습니다. [2.19.0 변경·검사·배포](MAINTENANCE_2_19_0.md)
+**Windows 2.19.0(2026-12-13 KST)**에서 Google AI API 크레딧을 추가했습니다. 트레이에서 결제 계정을 선택하면 한도 화면에서 Claude·OpenAI와 함께 확인할 수 있습니다. [2.19.0 변경·검사·배포](docs/archive/MAINTENANCE_2_19_0.md)
 
 **Windows 2.16.4(2026-12-07 KST)**는 주간 사용률이 감소하고 다음 초기화가 새 주간 창으로 잡힐 때만 조기 초기화 알림을 표시합니다. [2.16.4 변경·검사·배포](docs/archive/MAINTENANCE_2_16_4.md)
 
@@ -460,6 +462,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_23_7.md](MAINTENANCE_2_23_7.md)는 xAI 사건 단계 판정과 Windows 2.23.7 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_6.md](MAINTENANCE_2_23_6.md)는 xAI 사건 추적, 로그인 복구와 조회 횟수 처리, Windows 2.23.6 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_5.md](MAINTENANCE_2_23_5.md)는 xAI 상태 복원, 한도·크레딧 캐시, 설정·CSV 저장 수정과 Windows 2.23.5 배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_4.md](MAINTENANCE_2_23_4.md)는 공식 상태·크레딧·모바일 송신·시작 중 기록 수정과 대화형 작업 전환, Windows 2.23.4 배포 결과를 설명합니다.
@@ -471,7 +474,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_21_1.md](MAINTENANCE_2_21_1.md)는 KST 만료일별 크레딧 표시와 Windows 2.21.1 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_0.md](MAINTENANCE_2_21_0.md)는 API 크레딧 바와 송신 계약 v2, Windows 2.21.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_20_0.md](MAINTENANCE_2_20_0.md)는 API 크레딧 선택 송신과 Windows 2.20.0 검사·배포 결과를 설명합니다.
-- [MAINTENANCE_2_19_0.md](MAINTENANCE_2_19_0.md)는 Google AI 결제 계정 선택, 크레딧 검사와 Windows 배포 결과를 설명합니다.
+- [MAINTENANCE_2_19_0.md](docs/archive/MAINTENANCE_2_19_0.md)는 Google AI 결제 계정 선택, 크레딧 검사와 Windows 배포 결과를 설명합니다.
 - [MAINTENANCE_2_18_0.md](docs/archive/MAINTENANCE_2_18_0.md)는 OpenAI API 크레딧 추가와 제공사별 분리, 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_17_0.md](docs/archive/MAINTENANCE_2_17_0.md)는 Claude API 크레딧 조회 방식, 검사와 Windows 배포 결과를 설명합니다.
 - [MAINTENANCE_2_16_4.md](docs/archive/MAINTENANCE_2_16_4.md)는 새 주간 창 조건, Windows 배포와 첫 한도 조회의 판정 기록을 설명합니다.
