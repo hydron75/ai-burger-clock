@@ -14,7 +14,7 @@ Claude·OpenAI와 마찬가지로 로그인 직후 한 번 조회하고 이후 *
 
 ## 배포 전 확인
 
-- [2.18.0 사용자 확인](docs/archive/MAINTENANCE_2_18_0.md#배포-후-사용자-확인) — 12월 13일 08:24에 OpenAI 로그인과 크레딧 행 표시, Claude 재로그인 없는 수동 재조회 성공을 확인했습니다.
+- [2.18.0 사용자 확인](MAINTENANCE_2_18_0.md#배포-후-사용자-확인) — 12월 13일 08:24에 OpenAI 로그인과 크레딧 행 표시, Claude 재로그인 없는 수동 재조회 성공을 확인했습니다.
 - #294 별도 시험 빌드에서 Google 로그인과 결제 계정 선택, 창 자동 닫힘, 로그인 직후 조회, 재시작 후 로그인 유지와 자동 조회 생략, 숨은 수동 조회, 쿨다운 안내, 로그아웃 정리 모두 통과했습니다. Claude·OpenAI 합성 행 유지도 통과했습니다.
 
 ## 빌드와 검사
@@ -52,7 +52,7 @@ Claude·OpenAI와 마찬가지로 로그인 직후 한 번 조회하고 이후 *
 | `source-candidate.zip` | `32ECC8A00E16898CA6E001432DCC60BCB473981AC71722448C42622BCCD31727` |
 | `deployed.exe` | `8E8C8DC6766A397EFAC73BBC086B25ACCBBB4E627AFA06B02BEADD4E29A2FE89` |
 
-2.18.0으로 되돌릴 때는 Quit으로 정상 종료하고 `previous.exe` 해시를 대조한 뒤 [Windows 배포 절차](WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
+2.18.0으로 되돌릴 때는 Quit으로 정상 종료하고 `previous.exe` 해시를 대조한 뒤 [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
 
 ## 최종 EXE
 

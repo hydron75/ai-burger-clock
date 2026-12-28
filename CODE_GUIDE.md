@@ -1,6 +1,8 @@
 # 소스코드, 쉬운 말로 읽기
 
-**Windows 2.23.6 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)와 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 늦게 읽은 사건 기록보다 실시간으로 확인한 해결·재발 정보를 우선합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인 회복 후 첫 조회와 일일 횟수를 관리합니다. 한도와 잔액을 지우지 못했을 때는 [DeletePendingMarker.cs](DeletePendingMarker.cs)의 표시 파일로 다음 시작 때 삭제를 재시도합니다. [2.23.6 배포 기록](MAINTENANCE_2_23_6.md)
+**Windows 2.23.7 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 JSON 사건과 갱신 이력에서 `identified`를 허용합니다. 현재 사건의 영향도와 해결 여부를 기준으로 판정합니다. [2.23.7 배포 기록](MAINTENANCE_2_23_7.md)
+
+[StatusMonitor.cs](StatusMonitor.cs)와 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 늦게 읽은 사건 기록보다 실시간으로 확인한 해결·재발 정보를 우선합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인 회복 후 첫 조회와 일일 횟수를 관리합니다. 한도와 잔액을 지우지 못했을 때는 [DeletePendingMarker.cs](DeletePendingMarker.cs)의 표시 파일로 다음 시작 때 삭제를 재시도합니다. [2.23.6 배포 기록](MAINTENANCE_2_23_6.md)
 
 **Windows 2.23.5 기준**으로 [StatusMonitor.cs](StatusMonitor.cs)는 캐시 읽기를 재시도할 때 현재 xAI 상태를 유지하고 사건 추적을 복원합니다. [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs)는 조회 중에도 이전 값 표시를 유지하고, 로그인 만료로 한도를 지울 때 저장된 캐시도 삭제합니다. [WindowsQuotaExportService.cs](WindowsQuotaExportService.cs)는 종료 시 HTTP 전송을 취소하고 로컬 설정 저장을 기다립니다. [2.23.5 배포 기록](MAINTENANCE_2_23_5.md)
 
@@ -416,7 +418,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.6 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.7 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
