@@ -804,15 +804,15 @@ internal static class ApiCreditRemotePolicy
         ArgumentNullException.ThrowIfNull(state);
         var now = nowUtc.ToUniversalTime();
         string todayKst = ApiCreditMonitor.KstDateKey(now);
-        bool sameDay = string.Equals(dailyCountDateKst, todayKst, StringComparison.Ordinal);
-        int usedToday = sameDay ? dailyCountUsed : 0;
+        bool countApplies = ApiCreditMonitor.DailyCountApplies(dailyCountDateKst, todayKst);
+        int usedToday = countApplies ? dailyCountUsed : 0;
         DateTimeOffset? activeCooldown = cooldownUntilUtc is { } cd && cd > now ? cd : null;
         bool stale = state.Reading is not null && (
             state.IsPrevious ||
             state.LastSuccessfulCheckUtc is not { } success ||
             now - success >= ApiCreditMonitor.StaleThreshold ||
             now < success.AddMinutes(-5));
-        string cacheError = ApiCreditMonitor.EffectiveCacheError(state.CacheError, dailyCountError, sameDay);
+        string cacheError = ApiCreditMonitor.EffectiveCacheError(state.CacheError, dailyCountError, countApplies);
         return state with
         {
             IsPrevious = stale,

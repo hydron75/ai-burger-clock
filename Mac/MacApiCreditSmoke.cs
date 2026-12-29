@@ -257,6 +257,8 @@ internal static class MacApiCreditSmoke
         internal string BillingAccount = Account;
         // Set: page loads wait for it (holds a read back so a check sees the state before it).
         internal Task? LoadGate;
+        // Pause the balance save after the daily count has been saved.
+        internal SemaphoreSlim? SaveGate;
         // Set: the page shows this text instead of the billing page.
         internal string? PageText;
         // Null: the sign-in window stays open until CloseLogin or cancellation.
@@ -283,6 +285,7 @@ internal static class MacApiCreditSmoke
             Check(provider == site.Provider && url == read.PageUrl, "a provider was asked for another page.");
             Interlocked.Increment(ref Loads);
             if (LoadGate is { } gate) await gate.WaitAsync(cancellationToken);
+            if (SaveGate is { } save) await save.WaitAsync(cancellationToken);
             return new ApiCreditPageLoad(url, PageText ?? Billing(read));
         }
 
@@ -346,12 +349,24 @@ internal static class MacApiCreditSmoke
                "and a Claude sign-in after sign-in required reading at once";
     }
 
-    private static async Task<ApiCreditRowText> ReadingAsync(MacApiCredits credits)
+    private static bool CoolingDown(ApiCreditState state) =>
+        !state.IsRefreshing && state.CooldownUntilUtc > DateTimeOffset.UtcNow;
+
+    private static async Task<ApiCreditRowText> ReadingAsync(MacApiCredits credits, bool restored = false, SemaphoreSlim? heldSave = null)
     {
         for (int turn = 0; turn < 250; turn++)
         {
             if (MacApiCredits.Section([credits], DateTimeOffset.UtcNow) is { } section && section.Rows[0].ValueText.Contains('$'))
-                return section.Rows[0];
+            {
+                var state = credits.State;
+                if (heldSave is not null)
+                {
+                    heldSave.Release();
+                    heldSave = null;
+                    Check(state.IsRefreshing && state.CooldownUntilUtc is null, "the delayed save did not hold the read open.");
+                }
+                if (restored ? !state.IsRefreshing : CoolingDown(state)) return section.Rows[0];
+            }
             await Task.Delay(20);
         }
         throw new InvalidOperationException($"API credits: the synthetic {credits.Site.Name} reading did not arrive.");
@@ -395,9 +410,11 @@ internal static class MacApiCreditSmoke
                 "an unreadable billing page did not end with the failure notice.");
             notes.Clear();
             web.Login = () => SignedIn(site);
+            web.SaveGate = store.OperationGateForTest;
             first.Login();
             await first.Action;
-            ApiCreditRowText row = await ReadingAsync(first);
+            ApiCreditRowText row = await ReadingAsync(first, heldSave: web.SaveGate);
+            web.SaveGate = null;
             first.UpdateMenu();
             Check(Saved() is { Enabled: true, LogoutPending: false } && web.Loads == 1 &&
                   MacApiCredits.Load(site, settingsPath).AccountId == expected &&
@@ -411,14 +428,14 @@ internal static class MacApiCreditSmoke
 
             MacApiCredits second = Create();
             second.Start();
-            ApiCreditRowText restored = await ReadingAsync(second);
+            ApiCreditRowText restored = await ReadingAsync(second, restored: true);
             Check(web.Loads == 1 && restored.ValueText.Contains("(이전)", StringComparison.Ordinal),
                 "a restart read the page instead of restoring the saved reading.");
             // "지금 조회" after a restart reads the same page (for Google, of the saved billing account).
             second.UpdateMenu();
             second.Refresh();
-            for (int turn = 0; turn < 250 && web.Loads < 2; turn++) await Task.Delay(20);
-            Check(web.Loads == 2 && notes.Count == 0, "a restart lost what the next read needs.");
+            for (int turn = 0; turn < 250 && (web.Loads < 2 || !CoolingDown(second.State)); turn++) await Task.Delay(20);
+            Check(web.Loads == 2 && CoolingDown(second.State) && notes.Count == 0, "a restart lost what the next read needs.");
             second.Off();
             await second.Action;
             Check(Saved() == new ApiCreditProviderSettings() &&
@@ -672,10 +689,10 @@ internal static class MacApiCreditSmoke
             claude.Start();
             claude.Login();
             await claude.Action;
-            for (int turn = 0; turn < 250 && claude.State is not { IsRefreshing: false, Failure: not null }; turn++) await Task.Delay(20);
+            for (int turn = 0; turn < 250 && (claude.State.Failure is null || !CoolingDown(claude.State)); turn++) await Task.Delay(20);
             claude.UpdateMenu();
             Check(claude.State is { Mode: ApiCreditSourceMode.Active, Failure.Kind: ApiCreditFailureKind.LoginRequired } && web.Loads == 1 &&
-                  claude.State.CooldownUntilUtc > DateTimeOffset.UtcNow && claude.Items.Login,
+                  CoolingDown(claude.State) && claude.Items.Login,
                 "the sign-in required fixture is not active, waiting and open to a sign-in.");
             web.PageText = null;
             claude.Login();

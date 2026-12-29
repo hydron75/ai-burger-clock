@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AiBurgerClock;
 
 internal enum ApiCreditProvider { Claude, OpenAI, GoogleAi }
@@ -91,7 +93,7 @@ internal sealed record ApiCreditSettings(
 internal sealed record ApiCreditDailyCount(
     int Version,
     string DateKst,
-    int Count);
+    [property: JsonRequired] int Count);
 
 internal enum ApiCreditRefreshBlockReason
 {

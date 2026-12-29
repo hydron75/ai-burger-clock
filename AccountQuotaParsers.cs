@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace AiBurgerClock;
@@ -40,22 +42,20 @@ internal static class AccountQuotaParsers
             RequireObject(row);
             string kind = RequiredString(row, "kind");
             string label;
-            string scope = string.Empty;
+            string id = kind;
             int minutes;
             switch (kind)
             {
                 case "session": label = "세션 (5시간)"; minutes = 300; break;
                 case "weekly_all": label = "주간 전체"; minutes = 10080; break;
                 case "weekly_scoped":
-                    scope = ClaudeScope(row);
-                    label = "주간 " + scope;
+                    label = "주간 " + ClaudeScope(row, out id);
                     minutes = 10080;
                     break;
                 default:
                     // A new kind may represent an additional binding quota. Do not silently omit it.
                     throw Invalid();
             }
-            string id = kind + (scope.Length > 0 ? ":" + scope : string.Empty);
             if (!ids.Add(id)) throw Invalid();
             // is_active describes the CLI presentation; 0% and inactive scoped limits are still valid.
             windows.Add(new QuotaWindow(id, ShortLabel(label), Percent(row, "percent"),
@@ -117,23 +117,34 @@ internal static class AccountQuotaParsers
         }
     }
 
-    private static string ClaudeScope(JsonElement row)
+    private static string ClaudeScope(JsonElement row, out string id)
     {
         JsonElement scope = RequiredObject(row, "scope");
-        List<string> parts = [];
+        string? modelName = null, surfaceName = null;
         if (scope.TryGetProperty("model", out JsonElement model) && model.ValueKind != JsonValueKind.Null)
         {
             RequireObject(model);
-            parts.Add(RequiredString(model, "display_name"));
+            modelName = RequiredString(model, "display_name");
         }
         if (scope.TryGetProperty("surface", out JsonElement surface) && surface.ValueKind != JsonValueKind.Null)
         {
             if (surface.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(surface.GetString()))
                 throw Invalid();
-            parts.Add(surface.GetString()!);
+            surfaceName = surface.GetString();
         }
-        if (parts.Count == 0) throw Invalid();
-        return ShortLabel(string.Join(" / ", parts));
+        string name = modelName is null ? surfaceName ?? throw Invalid()
+            : surfaceName is null ? modelName : modelName + " / " + surfaceName;
+        string label = ShortLabel(name);
+        static bool Plain(string part) => !part.Contains('/') && part.Trim() == part;
+        if (modelName is not null && Plain(modelName) && (surfaceName is null || Plain(surfaceName)) && name == label)
+            id = "weekly_scoped:" + name;
+        else
+        {
+            // Prefix each raw field with its UTF-16 length, or -1 for absence.
+            string key = FormattableString.Invariant($"{modelName?.Length ?? -1}:{modelName}{surfaceName?.Length ?? -1}:{surfaceName}");
+            id = "weekly_scoped#" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        }
+        return label;
     }
 
     private static QuotaReading Parse(string json, Func<JsonElement, QuotaReading> parse)

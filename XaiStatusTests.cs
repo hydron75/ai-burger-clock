@@ -329,6 +329,7 @@ internal static class XaiStatusTests
             await store.SaveProviderAsync(overflow, schedule, Recommendation.Stop);
             Check((await store.ReadLatestStatusesAsync()).Single(state => state.Provider == ProviderKind.Xai).PendingXaiIncidentIds == "synthetic-incident",
                 "oversized optional diagnostics cannot delete the separate bounded restart state");
+            await CheckLongPendingListAsync(directory, Check);
         }
         finally { Directory.Delete(directory, recursive: true); }
         await CheckMissingIncidentStorageAsync(Check);
@@ -1182,6 +1183,56 @@ internal static class XaiStatusTests
             "explicit resolution of the new outage sends its normal recovery alert");
         check(ticker.Tick(schedule, [ReadAt(tracker, nextAt.AddMinutes(15))], TickReason.Timer).ProviderAlerts.Count == 0,
             "explicit recovery is delivered once even while the historical expiry note remains");
+    }
+
+    private static async Task CheckLongPendingListAsync(string directory, Action<bool, string> check)
+    {
+        foreach (int count in new[] { 15, 16, 17 })
+        {
+            string[] ids = Enumerable.Range(0, count).Select(i => $"synthetic-{i:D2}".PadRight(128, 'x')).ToArray();
+            var live = new XaiStatusFeed();
+            _ = ReadAt(live, Now, Rss(ids.Select(id => Item(id: id)).ToArray()));
+            var partial = ReadAt(live, Now.AddMinutes(5), Rss(Item(id: ids[^1])));
+            check(count == 15 ? partial.PendingXaiIncidentIds.Length == 1934 && partial.XaiMissingIncidents.Count == 14
+                : partial.PendingXaiIncidentIds == "?" && partial.XaiMissingIncidents.Count == 0,
+                $"{count} IDs: one open incident prevents a shared absence clock");
+
+            var last = Now.AddHours(1);
+            var missing = ReadAt(live, last);
+            string path = Path.Combine(directory, $"pending-{count}.db");
+            await new UsageStore(path).SaveProviderAsync(missing, AgentSchedule.GetSnapshot(last), Recommendation.Check);
+            var saved = (await new UsageStore(path).ReadLatestStatusesAsync()).Single(s => s.Provider == ProviderKind.Xai);
+            check(saved.XaiMissingIncidents.SequenceEqual(missing.XaiMissingIncidents) &&
+                (count == 15 ? saved.XaiMissingIncidents.Count == count :
+                    saved.XaiMissingIncidents is [{ Id: "?" } clock] && clock.MissingSinceUtc == last),
+                $"{count} IDs: SQLite preserves individual absences or the latest shared absence");
+
+            var restored = new XaiStatusFeed();
+            restored.Restore(saved);
+            var boundary = last.AddHours(24);
+            foreach (var feed in new[] { live, restored })
+            {
+                var before = ReadAt(feed, boundary.AddMilliseconds(-1));
+                check(before.Status == OfficialStatus.Unknown &&
+                    (feed != live || before.PendingXaiIncidentIds == ids[^1]),
+                    $"{count} IDs: the final absence is still pending and live tracking retains its identity");
+                var failed = feed.Parse(null, SummaryJson, IncidentsJson, boundary);
+                check(failed.Status == OfficialStatus.Unknown && failed.XaiMissingIncidents.Single().MissingSinceUtc == last,
+                    $"{count} IDs: a failed receipt cannot finish or restart the interval");
+                var expired = ReadAt(feed, boundary.AddMilliseconds(1));
+                check(expired.Status == OfficialStatus.Operational && expired.XaiRecoveryUnconfirmed &&
+                    expired.PendingXaiIncidentIds.Length == 0, $"{count} IDs: expiry is not a confirmed recovery");
+                CheckExpiryNotifications(check, feed, expired, boundary.AddMinutes(1));
+            }
+            if (count == 15) continue;
+            var interrupted = new XaiStatusFeed();
+            interrupted.Restore(saved);
+            var outage = ReadAt(interrupted, last.AddHours(1), Rss(Item()));
+            var resolved = ReadAt(interrupted, last.AddHours(2), Rss(Item(state: "resolved")));
+            check(outage.XaiMissingIncidents.Count == 0 && resolved.XaiMissingIncidents.Single().MissingSinceUtc == last.AddHours(2)
+                && ReadAt(interrupted, boundary).Status == OfficialStatus.Unknown,
+                $"{count} IDs: a new outage resets the restored clock");
+        }
     }
 
     private static async Task CheckMissingIncidentStorageAsync(Action<bool, string> check)
