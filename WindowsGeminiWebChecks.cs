@@ -304,7 +304,51 @@ internal static class WindowsGeminiWebChecks
             temp.Delete(recursive: true);
         }
         await CheckLegacySettingAsync(Check);
+        await CheckDelayedStatusRefreshAsync(Check);
         return count;
+    }
+
+    private static async Task CheckDelayedStatusRefreshAsync(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new TestStatusHttpHandler();
+        using var http = new HttpClient(handler);
+        static DateTimeOffset Clock() => GeminiUsagePageTests.Now;
+        using var status = new StatusMonitor(new ProviderStatusClient(http, Clock), utcNow: Clock);
+        Task? waiting = null;
+        bool waitedWhileQueued = false;
+
+        // The runner cannot consume the wake until this first pass's Changed callback returns.
+        void QueueRecovery()
+        {
+            if (status.IsRefreshing) return;
+            status.Changed -= QueueRecovery;
+            handler.BeforeResponseAsync = (_, token) => { held.TrySetResult(); return release.Task.WaitAsync(token); };
+            waiting = WindowsGeminiWebUiChecks.RequestStatusPassAsync(status,
+                () => status.RequestRefresh(queueWhileRefreshing: true), timeout.Token);
+            waitedWhileQueued = !status.IsRefreshing && !waiting.IsCompleted;
+        }
+
+        status.Changed += QueueRecovery;
+        try
+        {
+            status.Start();
+            await held.Task.WaitAsync(timeout.Token);
+            check(status.IsRefreshing && waiting is { IsCompleted: false },
+                "the Gemini smoke check waits while the recovery response is held");
+            check(waitedWhileQueued, "the Gemini smoke check does not mistake a queued recovery for idle");
+            release.TrySetResult();
+            await waiting!.WaitAsync(timeout.Token);
+            check(!status.IsRefreshing, "the Gemini smoke check continues after the recovery pass finishes");
+        }
+        finally
+        {
+            status.Changed -= QueueRecovery;
+            release.TrySetResult();
+            await status.StopAsync();
+        }
     }
 
     private static async Task CheckCancelledLogoutRestartAsync(DirectoryInfo dir, Action<bool, string> check)

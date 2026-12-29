@@ -5,6 +5,26 @@ namespace AiBurgerClock;
 
 internal static class WindowsGeminiWebUiChecks
 {
+    internal static async Task RequestStatusPassAsync(StatusMonitor status, Action request, CancellationToken token)
+    {
+        // A queued wake still looks idle. Observe both edges, even for a pass shorter than a UI tick.
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool started = false;
+        void Observe()
+        {
+            if (status.IsRefreshing) Volatile.Write(ref started, true);
+            else if (Volatile.Read(ref started)) finished.TrySetResult();
+        }
+
+        status.Changed += Observe;
+        try
+        {
+            request();
+            await finished.Task.WaitAsync(token);
+        }
+        finally { status.Changed -= Observe; }
+    }
+
     private static async Task CheckPendingLogoutStartupAsync(Action<bool, string> check)
     {
         var directory = Directory.CreateTempSubdirectory("abc-gemini-startup-");
@@ -77,10 +97,10 @@ internal static class WindowsGeminiWebUiChecks
             return true;
         });
 
-        static async Task WaitAsync(Func<bool> ready)
+        static async Task WaitAsync(Func<bool> ready, CancellationToken token = default)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            while (!ready()) await Task.Delay(20, timeout.Token);
+            using var timeout = token.CanBeCanceled ? null : new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while (!ready()) await Task.Delay(20, timeout?.Token ?? token);
         }
 
         async Task ShowStateAsync(string name, string titleText, string detailText, int barCount, bool[] enabled)
@@ -165,21 +185,30 @@ internal static class WindowsGeminiWebUiChecks
             check(trayRefresh.ToolTipText?.Contains("로그인한 Gemini 앱 사용량", StringComparison.Ordinal) == true,
                 "Native tray refresh tooltip includes signed-in Gemini app usage");
             session.ReadPage = () => new(GeminiUsagePage.Url, null);
-            trayRefresh.PerformClick();
-            await WaitAsync(() => Gemini().Failure?.Kind == QuotaFailureKind.FormatChanged && !Gemini().IsRefreshing);
+            // Serialize the three wakes so an earlier pass cannot satisfy the recovery wait.
+            var status = context.ProviderMonitor!;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var token = deadline.Token;
+            await WaitAsync(() => !status.IsRefreshing, token);
+            await RequestStatusPassAsync(status, trayRefresh.PerformClick, token);
+            await WaitAsync(() => Gemini().Failure?.Kind == QuotaFailureKind.FormatChanged && !Gemini().IsRefreshing, token);
             check(session.Reads == reads + 1, "Native tray refresh wakes Gemini exactly once");
 
-            context.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
-            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
+            await RequestStatusPassAsync(status,
+                () => context.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume)), token);
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini, token);
             check(session.Reads == reads + 1, "Resume does not wake Gemini");
-            context.RefreshAfterRecovery(); // The callback passed to NetworkRefreshScheduler, with no NIC changes.
-            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini);
+            await RequestStatusPassAsync(status, context.RefreshAfterRecovery, token);
+            await monitor.RefreshSourceIfDueAsync(QuotaProvider.Gemini, token);
             check(session.Reads == reads + 1, "The network scheduler's recovery callback does not wake Gemini");
             await ShowStateAsync("format-changed", "형식 변경 · 조회 불가", "형식 변경 · 조회 불가", 0, [false, true, true]);
 
             session.ReadPage = () => GeminiUsagePageLoad.LoadFailed;
             context.ShowWindow();
             await SmokeUiProbe.SettleAsync(window);
+            await WaitAsync(() => !status.IsRefreshing && monitor.Snapshot().All(s => !s.IsRefreshing) &&
+                refresh.Enabled && refresh.CanSelect, token);
+            token.ThrowIfCancellationRequested();
             int statusClicks = 0;
             void CountClick(object? sender, EventArgs args) => statusClicks++;
             refresh.Click += CountClick;
