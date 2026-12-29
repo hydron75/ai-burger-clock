@@ -1101,16 +1101,17 @@ internal sealed class MacOpenAiRemoteCredits : IMacApiCreditSource
                 if (stopped || generation != gen || state.Mode != ApiCreditSourceMode.Active) return;
                 DateTimeOffset startNow = utcNow().ToUniversalTime();
                 string todayKst = ApiCreditMonitor.KstDateKey(startNow);
-                int usedToday = string.Equals(dailyCountDateKst, todayKst, StringComparison.Ordinal) ? dailyCountUsed : 0;
-                if (usedToday == 0)
+                bool countApplies = ApiCreditMonitor.DailyCountApplies(dailyCountDateKst, todayKst);
+                int usedToday = countApplies ? dailyCountUsed : 0;
+                if (!countApplies)
                 {
                     // A new KST day: yesterday's count errors are over, even while today's count is being saved.
                     dailyCountError = "";
+                    dailyCountDateKst = todayKst;
                 }
                 usedToday++;
-                dailyCountDateKst = todayKst;
                 dailyCountUsed = usedToday;
-                countToPersist = new(UsageStore.ApiCreditDailyCountVersion, todayKst, usedToday);
+                countToPersist = new(UsageStore.ApiCreditDailyCountVersion, dailyCountDateKst!, usedToday);
                 state = state with { DailyCountDateKst = todayKst, DailyCountUsed = usedToday };
             }
             httpAttempted = true;

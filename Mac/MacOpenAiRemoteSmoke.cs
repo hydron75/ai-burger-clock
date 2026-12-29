@@ -1127,7 +1127,9 @@ internal static class MacOpenAiRemoteSmoke
             Check(controller.State is { Mode: ApiCreditSourceMode.Off, CacheError: countError, DailyCountUsed: 1 },
                 "turning the source off lost the failed save of the daily count.");
             DateTimeOffset today = clock;
-            clock = clock.AddDays(1);
+            clock = today.AddDays(-1);
+            Check(controller.State is { CacheError: countError, DailyCountUsed: 1 }, "rollback hid the count write error.");
+            clock = today.AddDays(1);
             Check(controller.State is { CacheError: "", DailyCountUsed: 0 }, "yesterday's count error was still shown.");
             clock = today;
             await controller.StopAsync();
@@ -1193,6 +1195,19 @@ internal static class MacOpenAiRemoteSmoke
             await RefreshAsync(Ok);
             Check(controller.State is { DailyCountUsed: 2, CacheError: "" } && http.Requests == before + 2,
                 "a retry did not resume the saved count.");
+            await controller.StopAsync();
+
+            var recorded = clock;
+            clock = recorded.AddDays(-1);
+            controller = await StartAsync();
+            await RefreshAsync(Ok);
+            Check(controller.State.DailyCountDateKst == ApiCreditMonitor.KstDateKey(clock) &&
+                  controller.State.DailyCountUsed == 3 && http.Requests == before + 3 &&
+                  await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) ==
+                      new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, ApiCreditMonitor.KstDateKey(recorded), 3),
+                "a restart one day earlier did not increment the original count under its recorded date.");
+            clock = recorded;
+            Check(controller.State.DailyCountUsed == 3, "the remote count was lost on return to the recorded date.");
             await controller.StopAsync();
         }
         finally
@@ -1303,10 +1318,20 @@ internal static class MacOpenAiRemoteSmoke
                       new(false, ApiCreditRefreshBlockReason.DailyLimitReached, 0, limit, limit)),
                 "a refresh right after a restart went over the daily limit or was not explained.");
 
-            // The next KST day reads again.
             releaseRestore.TrySetResult();
             await controller.RestoreTask;
-            clock = clock.AddDays(1);
+            var recorded = clock;
+            clock = recorded.AddDays(-1);
+            controller.Refresh();
+            await controller.RefreshTask;
+            Check(http.Requests == 0 && controller.State.DailyCountUsed == limit &&
+                  controller.State.DailyCountDateKst == ApiCreditMonitor.KstDateKey(clock),
+                "a one-day rollback bypassed the remote daily limit.");
+            clock = recorded.AddDays(-2);
+            Check(controller.State.DailyCountUsed == 0, "a far-future date blocked today's requests.");
+
+            // The next KST day reads again.
+            clock = recorded.AddDays(1);
             controller.Refresh();
             await controller.RefreshTask;
             Check(http.Requests == 1 && await store.ReadApiCreditDailyCountAsync(ApiCreditProvider.OpenAI) is { Count: 1 } next &&

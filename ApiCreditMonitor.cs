@@ -80,10 +80,16 @@ internal sealed class ApiCreditMonitor : IDisposable
         };
     }
 
+    // Keep the recorded day across a one-day clock rollback.
+    internal static bool DailyCountApplies(string? recordedKst, string todayKst) =>
+        recordedKst == todayKst ||
+        DateOnly.TryParseExact(recordedKst, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var recorded) &&
+        recorded.DayNumber == DateOnly.ParseExact(todayKst, "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber + 1;
+
     // A corrupt count or failed count write lasts only for its KST day, independent of balance saves.
-    internal static string EffectiveCacheError(string cacheError, string dailyCountError, bool sameDay)
+    internal static string EffectiveCacheError(string cacheError, string dailyCountError, bool countApplies)
     {
-        if (!sameDay || dailyCountError.Length == 0) return cacheError;
+        if (!countApplies || dailyCountError.Length == 0) return cacheError;
         return cacheError.Length == 0 ? dailyCountError : cacheError + "\n" + dailyCountError;
     }
 
@@ -196,7 +202,7 @@ internal sealed class ApiCreditMonitor : IDisposable
     internal static ApiCreditRefreshAvailability EvaluateRefreshAvailability(ApiCreditState state, DateTimeOffset nowUtc)
     {
         string todayKst = KstDateKey(nowUtc);
-        int used = string.Equals(state.DailyCountDateKst, todayKst, StringComparison.Ordinal) ? state.DailyCountUsed : 0;
+        int used = DailyCountApplies(state.DailyCountDateKst, todayKst) ? state.DailyCountUsed : 0;
 
         if (state.Mode != ApiCreditSourceMode.Active)
             return new(false, ApiCreditRefreshBlockReason.Inactive, 0, used, DailyRefreshLimit);
@@ -248,15 +254,15 @@ internal sealed class ApiCreditMonitor : IDisposable
             {
                 var entry = runs[provider];
                 var state = entry.State;
-                bool sameDay = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal);
-                int usedToday = sameDay ? entry.DailyCountUsed : 0;
+                bool countApplies = DailyCountApplies(entry.DailyCountDateKst, todayKst);
+                int usedToday = countApplies ? entry.DailyCountUsed : 0;
                 DateTimeOffset? activeCooldown = entry.CooldownUntilUtc is { } cd && cd > now ? cd : null;
                 bool stale = state.Reading is not null && (
                     state.IsPrevious ||
                     state.LastSuccessfulCheckUtc is not { } success ||
                     now - success >= StaleThreshold ||
                     now < success.AddMinutes(-5));
-                string cacheError = EffectiveCacheError(state.CacheError, entry.DailyCountError, sameDay);
+                string cacheError = EffectiveCacheError(state.CacheError, entry.DailyCountError, countApplies);
 
                 return state with
                 {
@@ -306,14 +312,11 @@ internal sealed class ApiCreditMonitor : IDisposable
 
             var entry = runs[provider];
             var now = utcNow().ToUniversalTime();
-            string todayKst = KstDateKey(now);
-            int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
-                ? entry.DailyCountUsed : 0;
             var effectiveState = entry.State with
             {
                 CooldownUntilUtc = entry.CooldownUntilUtc,
-                DailyCountDateKst = todayKst,
-                DailyCountUsed = usedToday
+                DailyCountDateKst = entry.DailyCountDateKst,
+                DailyCountUsed = entry.DailyCountUsed
             };
 
             var availability = EvaluateRefreshAvailability(effectiveState, now);
@@ -671,8 +674,8 @@ internal sealed class ApiCreditMonitor : IDisposable
 
                     var startNow = utcNow().ToUniversalTime();
                     string todayKst = KstDateKey(startNow);
-                    int usedToday = string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal)
-                        ? entry.DailyCountUsed : 0;
+                    bool countApplies = DailyCountApplies(entry.DailyCountDateKst, todayKst);
+                    int usedToday = countApplies ? entry.DailyCountUsed : 0;
 
                     // The cooldown of another Google billing account must not drop the first read of the new one.
                     // Signing in to the same account again keeps the cooldown, and the daily limit always applies.
@@ -710,14 +713,14 @@ internal sealed class ApiCreditMonitor : IDisposable
 
                     // Increment daily count at lookup start so failures and cancellations still count.
                     usedToday++;
-                    if (!string.Equals(entry.DailyCountDateKst, todayKst, StringComparison.Ordinal))
+                    if (!countApplies)
                     {
                         // Errors about yesterday's count must not come back once the date matches again.
                         entry.DailyCountError = "";
+                        entry.DailyCountDateKst = todayKst;
                     }
-                    entry.DailyCountDateKst = todayKst;
                     entry.DailyCountUsed = usedToday;
-                    countToPersist = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, todayKst, usedToday);
+                    countToPersist = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, entry.DailyCountDateKst!, usedToday);
 
                     generation = entry.Generation;
                     kind = entry.PendingKind.Value;

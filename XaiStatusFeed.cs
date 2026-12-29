@@ -234,13 +234,25 @@ internal sealed class XaiStatusFeed(Action<string>? diagnostic = null)
     internal ProviderStatus WithTracking(ProviderStatus state)
     {
         string pending = string.Join(",", unresolved.Keys.Order(StringComparer.Ordinal));
-        if (pending.Length > 2048 || incompleteTracking) pending = LostTrackingId;
+        XaiMissingIncident[] missing;
+        if (pending.Length > 2048 && !incompleteTracking)
+        {
+            // A shared absence starts only when the last open incident disappears.
+            pending = LostTrackingId;
+            missing = unresolved.Keys.All(missingSince.ContainsKey)
+                ? [new(LostTrackingId, unresolved.Keys.Max(id => missingSince[id]))] : [];
+        }
+        else
+        {
+            if (incompleteTracking) pending = LostTrackingId;
+            missing = missingSince.Where(item => !incompleteTracking || item.Key == LostTrackingId)
+                .OrderBy(item => item.Key, StringComparer.Ordinal)
+                .Select(item => new XaiMissingIncident(item.Key, item.Value)).ToArray();
+        }
         return state with
         {
             PendingXaiIncidentIds = pending,
-            // The store accepts only missing IDs that are also pending.
-            XaiMissingIncidents = missingSince.Where(item => !incompleteTracking || item.Key == LostTrackingId).OrderBy(item => item.Key, StringComparer.Ordinal)
-                .Select(item => new XaiMissingIncident(item.Key, item.Value)).ToArray(),
+            XaiMissingIncidents = missing,
             XaiIncidentExpiryNote = expiryNote,
             XaiRecoveryUnconfirmed = recoveryUnconfirmed
         };

@@ -677,12 +677,21 @@ internal static class ApiCreditExportTests
             okReduced.State, nextKstDay, ApiCreditMonitor.KstDateKey(fetchNow), ApiCreditMonitor.DailyRefreshLimit, null, corrupt);
         Check(clearedCorrupt.CacheError.Length == 0 && clearedCorrupt.DailyCountUsed == 0,
             "ProjectSnapshot clears corrupt daily count error on next KST day");
+        var rollback = new DateTimeOffset(2036, 2, 29, 14, 59, 0, TimeSpan.Zero);
+        var capped = okReduced.State with { DailyCountDateKst = "2036-03-01", DailyCountUsed = ApiCreditMonitor.DailyRefreshLimit };
+        var rollbackState = ApiCreditRemotePolicy.ProjectSnapshot(capped, rollback, capped.DailyCountDateKst, capped.DailyCountUsed, null, corrupt);
+        Check(rollbackState is { DailyCountDateKst: "2036-02-29", DailyCountUsed: 30, CacheError: corrupt } &&
+              ApiCreditMonitor.EvaluateRefreshAvailability(rollbackState, rollback).Reason == ApiCreditRefreshBlockReason.DailyLimitReached &&
+              ApiCreditMonitor.EvaluateRefreshAvailability(capped, rollback).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
+            "remote and raw states enforce the March cap on leap day without changing the display date");
 
         // A count that could not be saved stays visible after a successful read and beside a remote notice.
         const string countError = ApiCreditRemotePolicy.DailyCountWriteErrorText;
         string Projected(ApiCreditState state, DateTimeOffset at) => ApiCreditRemotePolicy.ProjectSnapshot(
             state, at, ApiCreditMonitor.KstDateKey(fetchNow), 5, null, countError).CacheError;
         Check(okReduced.State.CacheError.Length == 0 && Projected(okReduced.State, fetchNow) == countError &&
+              Projected(okReduced.State, fetchNow.AddDays(-1)) == countError &&
+              Projected(okReduced.State, fetchNow.AddDays(-2)).Length == 0 &&
               Projected(okReduced.State with { CacheError = "notice" }, fetchNow) == "notice\n" + countError &&
               Projected(okReduced.State, nextKstDay).Length == 0,
             "ProjectSnapshot keeps the daily count write error until the next KST day");

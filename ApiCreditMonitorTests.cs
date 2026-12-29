@@ -286,7 +286,8 @@ internal static class ApiCreditMonitorTests
         await CheckMissedInvalidationAsync(directory, Check);
         await CheckAccountSwitchDuringRestoreAsync(directory, Check);
         await CheckAccountSwitchAtDailyLimitAsync(directory, Check);
-        await CheckInvalidDailyCountAsync(directory, Check);
+        await CheckStoredDailyCountAsync(directory, Check);
+        await CheckDailyCountRollbackAsync(directory, Check);
 
         // 5. Daily cap (20/day), start-time increment on cancellation, post-login 1st read included, logout does not reset, KST midnight resets
         now = new DateTimeOffset(2035, 4, 20, 14, 0, 0, TimeSpan.Zero); // 2035-04-20 23:00 KST (1h before KST midnight)
@@ -992,31 +993,104 @@ internal static class ApiCreditMonitorTests
             "the new billing account is read on the next KST day");
     }
 
-    private static async Task CheckInvalidDailyCountAsync(string directory, Action<bool, string> check)
+    private static async Task CheckStoredDailyCountAsync(string directory, Action<bool, string> check)
     {
         const ApiCreditProvider provider = ApiCreditProvider.Claude;
-        foreach (var (version, stored) in new[] { (UsageStore.ApiCreditDailyCountVersion + 1, 3), (UsageStore.ApiCreditDailyCountVersion, -1) })
+        const int v = UsageStore.ApiCreditDailyCountVersion;
+        foreach (var (version, stored) in new (int, int?)[] { (v + 1, 3), (v, -1), (v, 0), (v, 30), (v, null) })
         {
-            string label = $"stored daily count version {version}, count {stored}";
+            string label = $"stored daily count version {version}, count {stored?.ToString() ?? "missing"}";
             var now = new DateTimeOffset(2035, 4, 26, 14, 30, 0, TimeSpan.Zero); // 23:30 KST
-            var db = new UsageStore(Path.Combine(directory, $"api-credit-invalid-count-{version}.db"));
+            var db = new UsageStore(Path.Combine(directory, $"api-credit-count-{version}-{stored}.db"));
             await db.InitializeAsync();
             await WriteRawMetadataAsync(db.DatabasePath, UsageStore.ApiCreditDailyCountKey(provider),
-                $$"""{"version":{{version}},"dateKst":"2035-04-26","count":{{stored}}}""");
+                stored is null ? $$"""{"version":{{version}},"dateKst":"2035-04-26"}""" :
+                    $$"""{"version":{{version}},"dateKst":"2035-04-26","count":{{stored}}}""");
+            bool valid = version == v && stored is >= 0;
+            bool expected;
+            try { expected = (await db.ReadApiCreditDailyCountAsync(provider))?.Count == stored && valid; }
+            catch (System.Text.Json.JsonException) { expected = stored is null; }
+            catch (InvalidDataException) { expected = stored is not null && !valid; }
+            check(expected, label + " distinguishes a missing field from explicit zero and invalid values");
             var store = new FaultyApiCreditStore(db);
             var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
             using var monitor = new ApiCreditMonitor(reader, store, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
             monitor.RequestProviderRefresh(provider);
             await monitor.RefreshProviderIfRequestedAsync(provider);
-            check(reader.Calls == 0 && store.WriteDailyCountCalls == 1 &&
+            if (stored == 0)
+            {
+                check(reader.Calls == 1 && (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 1,
+                    "an explicit zero permits the first read");
+                continue;
+            }
+            check(reader.Calls == 0 && store.WriteDailyCountCalls == (valid ? 0 : 1) &&
                   await db.ReadApiCreditDailyCountAsync(provider) ==
                       new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2035-04-26", ApiCreditMonitor.DailyRefreshLimit) &&
+                  monitor.Snapshot().Single(s => s.Provider == provider).CacheError ==
+                      (valid ? "" : ApiCreditMonitor.DailyCountCorruptErrorText) &&
                   monitor.GetRefreshAvailability(provider).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
                 label + " blocks reads for the rest of the KST day");
+            now = now.AddDays(-1);
+            check(monitor.Snapshot().Single(s => s.Provider == provider).CacheError ==
+                    (valid ? "" : ApiCreditMonitor.DailyCountCorruptErrorText) &&
+                monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                label + " keeps the cap and its notice across a one-day rollback");
+            now = now.AddDays(1);
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                label + " remains blocked on return to the recorded day");
             now = now.AddMinutes(30);
-            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, label + " unblocks on the next KST day");
+            check(monitor.Snapshot().Single(s => s.Provider == provider) is { DailyCountUsed: 0, CacheError: "" } &&
+                monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, label + " unblocks on the next KST day");
             await monitor.RefreshProviderIfRequestedAsync(provider);
             check(reader.Calls == 1 && (await db.ReadApiCreditDailyCountAsync(provider))?.Count == 1, label + " is replaced by a valid count");
+        }
+    }
+
+    private static async Task CheckDailyCountRollbackAsync(string directory, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        var day = new DateTimeOffset(2035, 12, 31, 15, 1, 0, TimeSpan.Zero); // Jan 1 KST
+        var now = day.AddDays(-1);
+        var db = new UsageStore(Path.Combine(directory, "api-credit-rollback.db"));
+        var reader = new FakePageReader((_, url, _) => Task.FromResult(new ApiCreditPageLoad(url, ClaudeOkText)));
+        ApiCreditMonitor Restart() => new(reader, db, new ApiCreditSettings(Claude: new(Enabled: true)), () => now, Kst);
+        var saved = new ApiCreditDailyCount(UsageStore.ApiCreditDailyCountVersion, "2036-01-01", 29);
+        await db.WriteApiCreditDailyCountAsync(provider, saved);
+        using (var monitor = Restart())
+        {
+            await monitor.RestoreCacheAsync(provider);
+            check(monitor.Snapshot().Single(s => s.Provider == provider) is { DailyCountDateKst: "2035-12-31", DailyCountUsed: 29 }
+                && monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.None, "rollback shows today's date with the recorded count");
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            check(reader.Calls == 1 && await db.ReadApiCreditDailyCountAsync(provider) == (saved with { Count = 30 }) &&
+                monitor.GetRefreshAvailability(provider).Reason == ApiCreditRefreshBlockReason.DailyLimitReached,
+                "a rollback read increments the recorded year and reaches its cap");
+            now = day;
+            check(monitor.GetRefreshAvailability(provider).DailyCountUsed == 30, "return to Jan 1 keeps the increment");
+        }
+        now = day.AddDays(-1);
+        using (var monitor = Restart())
+        {
+            monitor.RequestProviderRefresh(provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            check(reader.Calls == 1 && monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                "a request before restore cannot bypass the cap on Dec 31");
+            now = day;
+            check(monitor.RequestProviderRefresh(provider) == ApiCreditRefreshBlockReason.DailyLimitReached,
+                "the restarted monitor stays capped on Jan 1");
+        }
+        foreach (int offset in new[] { -2, 1 })
+        {
+            now = day.AddDays(offset);
+            await db.WriteApiCreditDailyCountAsync(provider, saved with { Count = 30 });
+            using var monitor = Restart();
+            await monitor.RestoreCacheAsync(provider);
+            check(monitor.GetRefreshAvailability(provider) is { CanRefresh: true, DailyCountUsed: 0 },
+                "a past or far-future stored day starts at zero");
+            monitor.RequestProviderRefresh(provider);
+            await monitor.RefreshProviderIfRequestedAsync(provider);
+            check(await db.ReadApiCreditDailyCountAsync(provider) == (saved with { DateKst = ApiCreditMonitor.KstDateKey(now), Count = 1 }),
+                "the first lookup replaces an unrelated count with today's date");
         }
     }
 
@@ -1048,6 +1122,8 @@ internal static class ApiCreditMonitorTests
         await Refresh();
         check(State().CacheError == countError, "only the count write error remains");
         var failedAt = now;
+        now = failedAt.AddDays(-1);
+        check(State() is { DailyCountUsed: 3, CacheError: countError }, "rollback preserves the count write error");
         now = new DateTimeOffset(2035, 4, 15, 15, 0, 0, TimeSpan.Zero);
         check(State() is { DailyCountUsed: 0, CacheError: "" }, "the count write error ends with its KST day");
         now = failedAt;
