@@ -294,6 +294,7 @@ internal static class WindowsGeminiWebChecks
             await pending.RetryLogoutAsync(default);
             Check(session.ProfileDeletes == 5 && !settings.Load().LogoutPending && pending.MenuState.Login &&
                 await store.ReadGeminiWebQuotaAsync() is null, "startup retry releases login only after both deletions succeed");
+            await CheckCancelledLogoutRestartAsync(temp.CreateSubdirectory("restart"), Check);
         }
         finally
         {
@@ -304,6 +305,71 @@ internal static class WindowsGeminiWebChecks
         }
         await CheckLegacySettingAsync(Check);
         return count;
+    }
+
+    private static async Task CheckCancelledLogoutRestartAsync(DirectoryInfo dir, Action<bool, string> check)
+    {
+        var now = GeminiUsagePageTests.Now;
+        string path = Path.Combine(dir.FullName, "synthetic.db");
+        string preferences = Path.Combine(dir.FullName, WindowsGeminiWebSettingsStore.FileName);
+        // Seed the state left by a cancelled deletion without requiring new builds to leave stale rows.
+        var store = new UsageStore(path);
+        var reading = GeminiUsagePage.Parse(ValidPage(now, TimeZoneInfo.Utc), now, TimeZoneInfo.Utc).Reading!;
+        await store.SaveGeminiWebQuotaAsync(new(1, reading, now, []));
+        new WindowsGeminiWebSettingsStore(preferences).Save(new(LogoutPending: true));
+
+        var reopened = new UsageStore(path);
+        var saved = new WindowsGeminiWebSettingsStore(preferences);
+        var initial = saved.LoadForStartup();
+        check(initial is { LogoutPending: true, Enabled: false } && await reopened.ReadGeminiWebQuotaAsync() is not null,
+            "restart sees pending Gemini logout and a surviving cache row");
+        using var restartedSession = new FakeSession { HasProfile = true };
+        using var restarted = new AccountQuotaMonitor(new TestAccountQuotaClient(() => now), reopened, () => now,
+            geminiWebReader: restartedSession, geminiWebEnabled: initial?.Enabled == true);
+        var retry = new WindowsGeminiWebAccess(restarted, restartedSession, saved, initial);
+
+        void CheckHidden()
+        {
+            var states = restarted.Snapshot();
+            var gemini = states.Single(s => s.Provider == QuotaProvider.Gemini);
+            var panel = QuotaPanelModel.Section(gemini, now);
+            check(gemini is { Mode: QuotaSourceMode.Off, Reading: null } &&
+                panel.Rows is [{ WindowId: "", UsedPercent: null }] && panel.Rows[0].Text.StartsWith("꺼짐"),
+                "pending logout keeps Gemini usage out of the panel");
+            var bytes = WindowsQuotaExportSnapshot.Serialize(states, new(1, true, "", Guid.Empty.ToString("D"), 1),
+                now, "0.0.0-synthetic");
+            var packet = JsonSerializer.Deserialize(bytes, WindowsQuotaExportJson.Default.WindowsQuotaExportEnvelope)!;
+            check(packet.Providers.Single(p => p.Provider == "Gemini") is
+                { WebState: "off", Reading: "none", LastSuccessUtc: null, Rows.Length: 0 },
+                "pending logout keeps Gemini usage out of the mobile snapshot");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        try
+        {
+            // Hold the new store's gate so the old row is still on disk during the retry.
+            var cleanup = Task.CompletedTask;
+            await reopened.OperationGateForTest.WaitAsync(timeout.Token);
+            try
+            {
+                restarted.Start();
+                CheckHidden();
+                cleanup = retry.RetryLogoutAsync(timeout.Token);
+                check(!cleanup.IsCompleted && !retry.MenuState.Login && saved.Load().LogoutPending &&
+                    await store.ReadGeminiWebQuotaAsync() is not null, "startup retry is pending with the old row still on disk");
+                CheckHidden();
+            }
+            finally
+            {
+                reopened.OperationGateForTest.Release();
+                await cleanup;
+            }
+            check(await reopened.ReadGeminiWebQuotaAsync() is null && !saved.Load().LogoutPending &&
+                !retry.LogoutPending && retry.MenuState.Login && restartedSession.Reads == 0 &&
+                restartedSession.ProfileDeletes == 1 && !restartedSession.HasProfile,
+                "restart clears Gemini cache, profile and pending logout without a web read");
+        }
+        finally { await restarted.StopAsync(); }
     }
 
     private static async Task CheckLegacySettingAsync(Action<bool, string> check)

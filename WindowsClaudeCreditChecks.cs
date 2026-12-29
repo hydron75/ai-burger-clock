@@ -24,6 +24,25 @@ internal static class WindowsApiCreditChecks
         }
     }
 
+    private sealed class DelayedDeleteStore(string path) : IApiCreditStore
+    {
+        internal readonly TaskCompletionSource Deleting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string DatabasePath => path;
+        public Task<ApiCreditCache?> ReadCacheAsync(ApiCreditProvider provider, CancellationToken token) =>
+            Task.FromResult<ApiCreditCache?>(null);
+        public Task WriteCacheAsync(ApiCreditCache cache, CancellationToken token) => Task.CompletedTask;
+        public Task<ApiCreditDailyCount?> ReadDailyCountAsync(ApiCreditProvider provider, CancellationToken token) =>
+            Task.FromResult<ApiCreditDailyCount?>(null);
+        public Task WriteDailyCountAsync(ApiCreditProvider provider, ApiCreditDailyCount count, CancellationToken token) =>
+            Task.CompletedTask;
+        public Task DeleteCacheAsync(ApiCreditProvider provider, CancellationToken token)
+        {
+            Deleting.TrySetResult();
+            return Release.Task.WaitAsync(token);
+        }
+    }
+
     private static async Task CheckUnreadableSettingsAsync(Control dispatcher, Action<bool, string> check)
     {
         foreach (var site in CreditSite.Supported)
@@ -359,6 +378,7 @@ internal static class WindowsApiCreditChecks
         try
         {
             await CheckDisabledLoginAsync(dir, Check);
+            await CheckDelayedLoginMenuAsync(dir, Check);
             string path = Path.Combine(dir, "settings.json");
             Check(WindowsApiCredits.Load(path) == new ApiCreditProviderSettings(), "default off");
             WindowsApiCredits.Save(path, new(Enabled: true));
@@ -492,6 +512,44 @@ internal static class WindowsApiCreditChecks
         return count;
     }
 
+    // The panel reports Busy while IsRefreshing is true, before it can report Cooldown.
+    private static bool LoginMenuReady(ApiCreditRowText? row) =>
+        row?.ValueText.StartsWith(ApiCreditPanelModel.LoginRequiredValue) == true &&
+        row.Refresh is { Reason: ApiCreditRefreshBlockReason.Cooldown, CooldownRemainingSeconds: > 0 };
+
+    private static async Task CheckDelayedLoginMenuAsync(string dir, Action<bool, string> check)
+    {
+        const ApiCreditProvider provider = ApiCreditProvider.Claude;
+        var now = new DateTimeOffset(2035, 4, 15, 0, 0, 0, TimeSpan.Zero);
+        var store = new DelayedDeleteStore(Path.Combine(dir, "delayed-delete.db"));
+        using var monitor = new ApiCreditMonitor(new SyntheticReader { LoginRequired = true }, store,
+            new ApiCreditSettings(Claude: new(Enabled: true)), utcNow: () => now);
+        monitor.RequestProviderRefresh(provider);
+        var refresh = monitor.RefreshProviderIfRequestedAsync(provider);
+        try
+        {
+            await store.Deleting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var states = monitor.Snapshot();
+            var row = ApiCreditPanelModel.Section(states, now)!.Rows.Single();
+            check(states.Single(s => s.Provider == provider).IsRefreshing &&
+                row.ValueText.StartsWith(ApiCreditPanelModel.LoginRequiredValue) &&
+                row.Refresh is { Reason: ApiCreditRefreshBlockReason.Busy, CooldownRemainingSeconds: 0 },
+                "login required is visible while credit cache deletion is pending");
+            check(!LoginMenuReady(row), "login menu check must wait for cache deletion and cooldown");
+        }
+        finally
+        {
+            store.Release.TrySetResult();
+            await refresh.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        var finished = monitor.Snapshot();
+        var ready = ApiCreditPanelModel.Section(finished, now)!.Rows.Single();
+        check(!finished.Single(s => s.Provider == provider).IsRefreshing && LoginMenuReady(ready) &&
+            ready.Refresh.CooldownRemainingSeconds == 60,
+            "login menu check is ready after cache deletion and cooldown start");
+        await monitor.StopAsync();
+    }
+
     private static void CheckLoginMenu(Control dispatcher, Action<bool, string> check)
     {
         const ApiCreditProvider provider = ApiCreditProvider.Claude;
@@ -516,8 +574,8 @@ internal static class WindowsApiCreditChecks
                 check(!LoginEnabled(provider), "active credit login menu stays disabled");
                 check(!LoginEnabled(ApiCreditProvider.OpenAI), "unreadable settings disable the login menu");
                 check(host.Refresh(provider) == "" && SpinWait.SpinUntil(() =>
-                    host.Section?.Rows.Single().ValueText.StartsWith(ApiCreditPanelModel.LoginRequiredValue) == true,
-                    TimeSpan.FromSeconds(5)), "synthetic credit read requires login");
+                    LoginMenuReady(host.Section?.Rows.Single()),
+                    TimeSpan.FromSeconds(5)), "synthetic login-required read finishes and starts cooldown");
                 check(LoginEnabled(provider) && host.Section?.Rows.Single().Refresh.CooldownRemainingSeconds > 0,
                     "login required enables the actual credit login menu during cooldown");
                 string marker = Path.Combine(dir.CreateSubdirectory(CreditSite.Claude.Profile).FullName, "synthetic");
