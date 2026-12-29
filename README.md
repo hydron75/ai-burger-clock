@@ -1,8 +1,10 @@
-# AI Burger Clock 2.23.7
+# AI Burger Clock 2.23.8
 
 [v3 한도 송신 검사 데이터](testdata/quota-export-v3/cases.json)는 합성 값만 담으며 Windows와 모바일 사이트에서 함께 사용합니다.
 
-**Windows 2.23.7(2026-12-29 KST)**은 xAI JSON 사건과 갱신 이력의 `identified` 단계를 인식합니다. 진행 중인 사건은 영향도에 따라 표시하고, 해결된 사건의 이전 이력 때문에 CHECK가 뜨던 문제를 고쳤습니다. [최신 변경·검사·배포](MAINTENANCE_2_23_7.md)
+**Windows 2.23.8(2026-12-29 KST)**은 PC 날짜가 하루 전으로 돌아가도 API 크레딧 조회 횟수를 유지합니다. Gemini 로그아웃 중에 한도 삭제가 취소되면 다시 정리합니다. Claude 주간 한도를 구분하고 xAI 사건의 추적 시각을 보존하는 방식도 고쳤습니다. [최신 변경·검사·배포](MAINTENANCE_2_23_8.md)
+
+**Windows 2.23.7(2026-12-29 KST)**은 xAI JSON 사건과 갱신 이력의 `identified` 단계를 인식합니다. 진행 중인 사건은 영향도에 따라 표시하고, 해결된 사건의 이전 이력 때문에 CHECK가 뜨던 문제를 고쳤습니다. [2.23.7 변경·검사·배포](MAINTENANCE_2_23_7.md)
 
 **Windows 2.23.6(2026-12-26 KST)**는 뒤늦게 불러온 xAI 사건 기록을 최신 조회 결과와 합칩니다. 로그인 복구 직후 첫 크레딧 조회가 빠지는 문제를 고치고, 조회 횟수를 저장하지 못했을 때 안내가 사라지지 않도록 했습니다. [2.23.6 변경·검사·배포](MAINTENANCE_2_23_6.md)
 
@@ -224,6 +226,8 @@ Claude는 메일의 로그인 링크를 눌러 브라우저에 나온 코드를 
 Google AI 조회는 기본으로 꺼져 있습니다. **API 크레딧 · Google AI** → **로그인…**을 누르고 Google Cloud에서 결제 계정을 선택한 뒤 창 상단의 **크레딧 열기**로 확정하세요. 계정을 바꾸면 이전 잔액 캐시를 삭제합니다.
 
 로그인 성공 직후 한 번 조회하고, 이후에는 활성화된 제공사를 매시 11분에 자동 조회합니다. **지금 조회**로 직접 갱신할 수도 있습니다. 조회는 제공사별 60초 간격과 하루 30회(KST) 제한을 따릅니다. 앱을 다시 열거나 구독 한도를 새로 고쳐도 크레딧을 조회하지 않습니다.
+
+저장된 기록에서 횟수가 빠졌으면 그날은 조회를 차단합니다. PC 날짜가 하루 뒤로 돌아가면 저장된 날짜의 횟수를 유지합니다. 이때 하루 한도에 도달했다면 저장된 날짜가 끝난 다음 자정(KST)에 다시 조회할 수 있습니다.
 
 **끄기**는 로그인 세션과 결제 계정 선택을 유지합니다. 꺼 둔 Claude·OpenAI에 다시 로그인하면 이전 잔액을 지운 뒤 조회를 켭니다. 60초 대기와 하루 조회 횟수는 유지합니다. **로그아웃**은 선택한 제공사의 크레딧 캐시와 전용 브라우저 프로필을 정리하고 Google AI의 경우 결제 계정 선택도 지웁니다.
 
@@ -462,6 +466,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 
 ## 더 자세히 보기
 
+- [MAINTENANCE_2_23_8.md](MAINTENANCE_2_23_8.md)는 크레딧 조회 횟수, 한도 캐시, xAI 사건 추적과 Windows 2.23.8의 Smoke 실패·수정·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_7.md](MAINTENANCE_2_23_7.md)는 xAI 사건 단계 판정과 Windows 2.23.7 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_6.md](MAINTENANCE_2_23_6.md)는 xAI 사건 추적, 로그인 복구와 조회 횟수 처리, Windows 2.23.6 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_23_5.md](MAINTENANCE_2_23_5.md)는 xAI 상태 복원, 한도·크레딧 캐시, 설정·CSV 저장 수정과 Windows 2.23.5 배포 결과를 설명합니다.
@@ -473,7 +478,7 @@ Windows smoke와 수동 테스트 빌드는 PR별 산출물 폴더에서 직접 
 - [MAINTENANCE_2_21_2.md](MAINTENANCE_2_21_2.md)는 Windows 2.21.2의 종료 처리와 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_1.md](MAINTENANCE_2_21_1.md)는 KST 만료일별 크레딧 표시와 Windows 2.21.1 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_21_0.md](MAINTENANCE_2_21_0.md)는 API 크레딧 바와 송신 계약 v2, Windows 2.21.0 검사·배포 결과를 설명합니다.
-- [MAINTENANCE_2_20_0.md](MAINTENANCE_2_20_0.md)는 API 크레딧 선택 송신과 Windows 2.20.0 검사·배포 결과를 설명합니다.
+- [MAINTENANCE_2_20_0.md](docs/archive/MAINTENANCE_2_20_0.md)는 API 크레딧 선택 송신과 Windows 2.20.0 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_19_0.md](docs/archive/MAINTENANCE_2_19_0.md)는 Google AI 결제 계정 선택, 크레딧 검사와 Windows 배포 결과를 설명합니다.
 - [MAINTENANCE_2_18_0.md](docs/archive/MAINTENANCE_2_18_0.md)는 OpenAI API 크레딧 추가와 제공사별 분리, 검사·배포 결과를 설명합니다.
 - [MAINTENANCE_2_17_0.md](docs/archive/MAINTENANCE_2_17_0.md)는 Claude API 크레딧 조회 방식, 검사와 Windows 배포 결과를 설명합니다.

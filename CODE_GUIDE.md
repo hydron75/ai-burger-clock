@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.23.8 기준**으로 [ApiCreditModels.cs](ApiCreditModels.cs)는 저장된 횟수의 누락을 검사하고, [ApiCreditMonitor.cs](ApiCreditMonitor.cs)와 [ApiCreditExport.cs](ApiCreditExport.cs)는 같은 날짜 기준으로 일일 횟수를 복원합니다. [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 순서를 기다리다 취소된 삭제를 다음 읽기나 종료 때 마칩니다. [2.23.8 배포 기록](MAINTENANCE_2_23_8.md)
+
 **Windows 2.23.7 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 JSON 사건과 갱신 이력에서 `identified`를 허용합니다. 현재 사건의 영향도와 해결 여부를 기준으로 판정합니다. [2.23.7 배포 기록](MAINTENANCE_2_23_7.md)
 
 [StatusMonitor.cs](StatusMonitor.cs)와 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 늦게 읽은 사건 기록보다 실시간으로 확인한 해결·재발 정보를 우선합니다. [ApiCreditMonitor.cs](ApiCreditMonitor.cs)는 로그인 회복 후 첫 조회와 일일 횟수를 관리합니다. 한도와 잔액을 지우지 못했을 때는 [DeletePendingMarker.cs](DeletePendingMarker.cs)의 표시 파일로 다음 시작 때 삭제를 재시도합니다. [2.23.6 배포 기록](MAINTENANCE_2_23_6.md)
@@ -418,7 +420,9 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.7 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.8 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+
+2.23.8 Windows 후보의 self-test는 공통 293,301건과 Windows 전용 1,567건으로 총 294,868건이 통과했고 4건은 건너뛰었습니다. [WindowsGeminiWebChecks.cs](WindowsGeminiWebChecks.cs)는 응답이 지연되는 경우를 검사합니다. [WindowsGeminiWebUiChecks.cs](WindowsGeminiWebUiChecks.cs)는 공식 상태 조회의 시작과 종료를 확인하고 한도 조회가 끝나 Refresh 버튼을 누를 수 있을 때까지 기다립니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -427,7 +431,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [WindowsClaudeCredits.cs](WindowsClaudeCredits.cs), [WindowsClaudeCreditWeb.cs](WindowsClaudeCreditWeb.cs), [WindowsWebProfile.cs](WindowsWebProfile.cs) | 트레이 명령, Google 결제 계정 선택과 전환 시 캐시 삭제, 로그인 창과 숨은 조회, 제공사별 설정과 전용 프로필 정리 |
 | [ApiCreditPages.cs](ApiCreditPages.cs), [ApiCreditMonitor.cs](ApiCreditMonitor.cs), [UsageStore.ApiCredits.cs](UsageStore.ApiCredits.cs) | 화면 문구 판정, 조회 제한과 캐시 복원 |
 | [ProviderNames.cs](ProviderNames.cs), [ApiCreditPanelModel.cs](ApiCreditPanelModel.cs), [AccountQuotaView.cs](AccountQuotaView.cs) | 제공사 이름과 안내 문구, 여러 크레딧 행 표시 |
-| [WindowsClaudeCreditChecks.cs](WindowsClaudeCreditChecks.cs), [QuotaToolTipUiChecks.cs](QuotaToolTipUiChecks.cs) | 제공사별 설정·캐시 분리, 로그인 직후 및 재시작 조회 횟수, 여러 행과 포인터 이동 검사 |
+| [WindowsClaudeCreditChecks.cs](WindowsClaudeCreditChecks.cs), [QuotaToolTipUiChecks.cs](QuotaToolTipUiChecks.cs) | 제공사별 설정·캐시 분리, 로그인 직후 및 재시작 조회 횟수, 로그인 필요 상태의 쿨다운 시작, 여러 행과 포인터 이동 검사 |
 
 | Windows 정상 종료·대화형 작업에서 찾을 파일 | 맡은 일 |
 |---|---|
@@ -474,7 +478,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | P2에서 찾을 파일 | 맡은 일 |
 |---|---|
 | [QuotaSources.cs](QuotaSources.cs) | CLI·Gemini 웹·미등록 조회원과 조회원별 주기·표시 정책 |
-| [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs) | 조회원별 캐시 키·검증·복원·저장·삭제 |
+| [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs) | 조회원별 캐시 키·검증·복원·저장·삭제, 취소된 삭제와 재로그인 뒤 저장 순서 |
 | [DeletePendingMarker.cs](DeletePendingMarker.cs) | 저장값 삭제가 끝나지 않았음을 알리는 빈 표시 파일의 확인·생성·삭제 |
 | [AccountQuotaMonitor.cs](AccountQuotaMonitor.cs) | 조회 예약부터 검증·상태 갱신·저장·성공 관측까지 공통 루프 |
 | [QuotaSourceContractTests.cs](QuotaSourceContractTests.cs), [QuotaCacheFixtureTests.cs](QuotaCacheFixtureTests.cs) | 조회원 등록과 캐시 삭제 조건, P0 검사용 캐시 fixture |
@@ -501,7 +505,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [WindowsQuotaToastIntegration.cs](WindowsQuotaToastIntegration.cs) | 고정 TEST AUMID·CLSID만 쓰는 별도 통합 검사 명령. 정상 실행과 기본 smoke에서는 시험 알림/등록을 만들지 않음 |
 | [StatusWindow.cs](StatusWindow.cs) | 작은 상태 창, 클릭과 설정 변경 전달, 저장 오류 안내 |
 | [StatusDetailController.cs](StatusDetailController.cs) | 상태 카드의 고정 폭 상세 호버·25초 수명·이탈 유예·입력 통과·스크롤/숨김/종료 정리 |
-| [XaiStatusFeed.cs](XaiStatusFeed.cs) | xAI RSS·data.x.ai JSON의 제품 대응·최악 상태·부분 실패·공식 해결 반영·소실 사건 24시간 해제·캐시 복원 판정 |
+| [XaiStatusFeed.cs](XaiStatusFeed.cs) | xAI RSS·data.x.ai JSON의 제품 대응·최악 상태·부분 실패·공식 해결 반영·소실 사건 24시간 해제·긴 사건 목록을 줄일 때 부재 시각 보존 |
 | [MeasurementDialog.cs](MeasurementDialog.cs) | 기록 종류와 선택 메모 입력 |
 | [StatisticsWindow.cs](StatisticsWindow.cs) | Windows 통계 창 |
 | [StatisticsAnalysis.cs](StatisticsAnalysis.cs) | 두 OS가 함께 쓰는 통계 계산, 표본수와 No data |
@@ -537,7 +541,7 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [DiagnosticLogFile.cs](DiagnosticLogFile.cs) | 조회 주기·조기 초기화 진단 파일의 경로 검증, 크기 제한, 원자적 저장 |
 | [AutoStartManager.cs](AutoStartManager.cs) | Windows 자동 시작 등록과 상태 판정 |
 | [AccountQuotaModels.cs](AccountQuotaModels.cs) | 한도 Provider·기간·사용률·리셋 시각과 조회 약속 |
-| [AccountQuotaParsers.cs](AccountQuotaParsers.cs) | 서로 다른 공식 CLI JSON을 검증한 공통 한도로 변환 |
+| [AccountQuotaParsers.cs](AccountQuotaParsers.cs) | 서로 다른 공식 CLI JSON을 검증한 공통 한도로 변환하고 Claude 주간 한도 ID 충돌 방지 |
 | [AccountQuotaClient.cs](AccountQuotaClient.cs) | 표준 경로의 native CLI 실행, 제한시간·출력 크기·취소·응답 검증. 2.3.0의 Gemini는 agy 1.3.1 이상·2.0 미만 사전 확인 후 `/usage`, 기존 hooks·MCP 설정 격리 제한 있음 |
 | [GrokQuotaProtocol.cs](GrokQuotaProtocol.cs) | 공통 ACP v1 initialize/캐시 headless 인증/billing만 허용하는 입출력. 모델/재로그인 요청·원문 기록 없음 |
 | [AccountQuotaPolicy.cs](AccountQuotaPolicy.cs) | Codex·Claude의 사용량 기반 예약. 기본 1시간·소진 15분·리셋 전후 5분과 실패 재시도 |
