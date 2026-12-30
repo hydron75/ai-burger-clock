@@ -344,9 +344,22 @@ internal static class MacApiCreditSmoke
         await VerifyClaudeSignInFromOffAsync();
         foreach (MacApiCreditSite site in MacApiCreditSite.All) await VerifyFailedCacheDeleteAsync(site);
         await VerifyClaudeSignInRequiredAsync();
+        await MacVisibleReadsSmoke.VerifyAsync();
+        VerifyScreenState();
         return "credit menus off/sign-in/one read/60 s notice/restart without a read/off/pending logout/quit with the window open " +
                "(both providers), one provider's logout leaving the other alone, a sign-in that cannot drop the previous reading staying off, " +
-               "and a Claude sign-in after sign-in required reading at once";
+               "a Claude sign-in after sign-in required reading at once, and hourly Claude reads put off while the screen is off or locked " +
+               $"(synthetic screen and clock; the real screen is {(MacScreenState.IsVisible() ? "visible" : "off or locked")} now)";
+    }
+
+    private static void VerifyScreenState()
+    {
+        static NSDictionary Session(bool locked, bool shown) => NSDictionary.FromObjectsAndKeys(
+            [NSNumber.FromBoolean(locked), NSNumber.FromBoolean(shown)],
+            [new NSString("CGSSessionScreenIsLocked"), new NSString("kCGSSessionOnConsoleKey")]);
+        Check(MacScreenState.IsShown(Session(false, true)) && !MacScreenState.IsShown(Session(true, true)) &&
+              !MacScreenState.IsShown(Session(false, false)) && MacScreenState.IsShown(new NSDictionary()),
+            "a locked screen or another user's session counts as visible, or an unlocked one does not.");
     }
 
     private static bool CoolingDown(ApiCreditState state) =>
