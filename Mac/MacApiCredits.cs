@@ -61,10 +61,16 @@ internal sealed class MacApiCredits : IMacApiCreditSource
             settings = new();
             SettingsUnreadable = true;
         }
-        monitor = new(web, store, site.PicksAccount
-            ? new ApiCreditSettings(GoogleAi: settings, GoogleBillingAccountId: accountId)
-            : new ApiCreditSettings(Claude: settings),
-            autoRefreshMinute: ApiCreditMonitor.MacAutoRefreshMinute);
+        if (site.PicksAccount)
+            monitor = new(web, store, new ApiCreditSettings(GoogleAi: settings, GoogleBillingAccountId: accountId),
+                autoRefreshMinute: ApiCreditMonitor.MacAutoRefreshMinute);
+        else
+        {
+            // Claude's page draws no balance while the screen is off or locked; Google's does (MACOS_PORT 134).
+            var visible = new MacVisibleReads(web, MacScreenState.IsVisible, () => State);
+            monitor = new(visible, new MacApiCreditStore(store), new ApiCreditSettings(Claude: settings),
+                autoRefreshMinute: ApiCreditMonitor.MacAutoRefreshMinute, waitForWake: visible.WaitAsync);
+        }
         monitor.Changed += changed;
 
         refresh = new NSMenuItem(ApiCreditMenuText.RefreshLabel, (_, _) => Refresh());

@@ -653,6 +653,9 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 | [Mac/MacXaiQuotaSmoke.cs](Mac/MacXaiQuotaSmoke.cs) | #123의 xAI 주간 크레딧·예약 주기·막대/대비·진단 v2·팝오버 스크롤 합성 검사 |
 | [Mac/MacQuotaRowSmoke.cs](Mac/MacQuotaRowSmoke.cs) | Mac native smoke의 한도 행 이름/값 분리(값 전체 폭 보존·이름 가운데 생략·한 번 읽기·팝오버 크기 유지) 시나리오 |
 | [Mac/MacQuotaRowImages.cs](Mac/MacQuotaRowImages.cs) | 환경 변수로 폴더를 줄 때만 합성 한도 행 PNG를 저장하는 Mac smoke 도우미 |
+| [Mac/MacVisibleReads.cs](Mac/MacVisibleReads.cs) | 화면이 꺼졌거나 잠긴 동안 Claude 크레딧 자동 조회를 미루고, 다시 보이면 한 번 읽는 대기 규칙. AppKit에 의존하지 않음 |
+| [Mac/MacVisibleReadsSmoke.cs](Mac/MacVisibleReadsSmoke.cs) | 위 규칙의 합성 검사(가짜 화면·페이지·시계). 앱을 띄우지 않는 하네스에서도 컴파일 가능 |
+| [Mac/MacScreenState.cs](Mac/MacScreenState.cs) | 켜진 화면이 있는지, 이 사용자의 세션이 보이고 잠기지 않았는지 읽기 |
 | [Mac/MacScreenGuard.cs](Mac/MacScreenGuard.cs) | native smoke 전용 화면 선택: 상태 항목의 화면을 우선하고 가려지면 여유 화면을 선택, 모두 가려지면 창 검사를 SKIP(창 이름·크기만 읽음) |
 | [Mac/MacPollingDiagnosticSmoke.cs](Mac/MacPollingDiagnosticSmoke.cs) | Mac Release의 예약 진단·256건 상한·리셋 흔들림/연속 이동 시나리오 |
 | [Shared.Tests/Program.cs](Shared.Tests/Program.cs) | OS UI 없이 SharedTestSuite.RunAllAsync를 한 번 실행하는 입구 |
