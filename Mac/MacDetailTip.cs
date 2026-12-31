@@ -319,18 +319,26 @@ internal static partial class MacDetailTip
 
     // ---- Showing it for a hovered view ----
 
+    // One panel is made and shown again for every tip: a closed window keeps its drawing memory (about 1 MB) until .NET
+    // collects its wrapper, and tips open far more often than that. It is never disposed, because AppKit may still ask
+    // this class something while the tip goes away inside one of its own events.
     private sealed class TipPanel : NSPanel
     {
-        internal TipPanel(TipView view) : base(view.Frame, NSWindowStyle.Borderless | NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, false)
+        internal TipPanel() : base(CGRect.Empty, NSWindowStyle.Borderless | NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, false)
         {
             IsOpaque = false;
             BackgroundColor = NSColor.Clear;
             HasShadow = true;
+            HidesOnDeactivate = false;
+            ReleaseWhenClosed(false);
+        }
+
+        internal void Host(TipView view)
+        {
             // Like a native tooltip, a plain tip that fits does not take the mouse from the card below it; one that scrolls
             // or offers a link does.
             IgnoresMouseEvents = !view.Interactive;
-            HidesOnDeactivate = false;
-            ReleaseWhenClosed(false);
+            SetContentSize(view.Frame.Size);
             ContentView = view;
         }
 
@@ -345,11 +353,15 @@ internal static partial class MacDetailTip
     private static Link? shownLink;
     private static NSTimer? timer;
     private static NSTimer? leaveTimer;
-    private static TipPanel? panel;
+    private static TipPanel? panel; // the panel while a tip is up
+    private static TipPanel? sharedPanel;
     private static TipView? tipView;
     private static NSObject? eventMonitor;
     private static NSWindow? parent;
     private static string shownText = "";
+
+    // Smoke: the tip windows this app holds, shown or not.
+    internal static int PanelCount => NSApplication.SharedApplication.DangerousWindows.OfType<TipPanel>().Count();
 
     internal static bool IsShown => panel is { IsVisible: true };
     internal static CGRect? ShownFrame => panel is { IsVisible: true } ? panel.Frame : null;
@@ -442,7 +454,8 @@ internal static partial class MacDetailTip
         // Taller than the usable height: capped to it, the rest is reached by scrolling inside the tip.
         var content = new TipView(text, (double)area.Height - 2 * ScreenMargin, link);
         tipView = content;
-        panel = new TipPanel(content);
+        panel = sharedPanel ??= new TipPanel();
+        panel.Host(content);
         shownText = text;
         shownLink = link;
         owner = view;
@@ -471,6 +484,7 @@ internal static partial class MacDetailTip
         panel.Level = (NSWindowLevel)((long)window.Level + 1);
         window.AddChildWindow(panel, NSWindowOrderingMode.Above);
         panel.OrderFront(null);
+        panel.InvalidateShadow(); // the previous tip had another shape
         if (content.Overflows) content.FlashScrollers();
 
         // Any click, key or scroll, or the window losing key, or the lifetime ending, takes the tip away; an interactive tip
@@ -491,7 +505,6 @@ internal static partial class MacDetailTip
         if (panel is null) return;
         parent?.RemoveChildWindow(panel);
         panel.OrderOut(null);
-        panel.Close();
         panel = null;
         tipView = null;
         parent = null;

@@ -101,6 +101,7 @@ internal static class MacDetailTipSmoke
                 widths.Add(ShowAndHide(panel.ShowDetailTip(null, provider), $"{provider} quota box"));
             Check(widths.Distinct().Count() == 1 && widths[0] == MacDetailTip.Width, $"the shown tips have different widths: {string.Join(", ", widths)}.");
             shown = widths.Count;
+            CheckPanelsStayBounded(panel);
         }
 
         // A detail taller than the screen: capped to the usable height and scrollable, nothing lost.
@@ -147,6 +148,20 @@ internal static class MacDetailTipSmoke
         return tallResult + $"detail tip ({status} status cards + {quota} quota boxes at {MacDetailTip.Width}pt fixed width, tallest {longest}pt; long URL, " +
                $"Korean words and emoji wrap without cutting off; " +
                (shown > 0 ? $"{shown} tips shown on screen at one width and removed again)" : "popover not shown: on-screen tips not checked)");
+    }
+
+    // Tips opened again and again, one after another or replacing each other, must not leave their windows behind.
+    private static void CheckPanelsStayBounded(MacStatusPanel panel)
+    {
+        const int Rounds = 10;
+        for (int round = 0; round < Rounds; round++)
+        {
+            foreach (ProviderKind provider in Enum.GetValues<ProviderKind>())
+                Check(panel.ShowDetailTip(provider, null) is not null, $"{provider} card: the repeated tip did not appear.");
+            MacDetailTip.Hide();
+            Check(!MacDetailTip.IsShown, "a repeated tip stayed after Hide.");
+        }
+        Check(MacDetailTip.PanelCount == 1, $"{MacDetailTip.PanelCount} tip windows are left after repeated tips, expected 1.");
     }
 
     private static double ShowAndHide(CGRect? frame, string owner)
