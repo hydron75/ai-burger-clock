@@ -581,7 +581,7 @@ NUGET_HTTP_CACHE_PATH="$PWD/artifacts/mac-build/nuget-http-cache" bash Mac/build
 Mac/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app
 ```
 
-Finder나 `open`으로 `.app`를 실행합니다. 사용 중인 앱을 덮어쓰지 말고 종료한 뒤 교체하세요. .NET 실행 환경은 bundle에 포함하며 WebView·MAUI·Avalonia·Electron은 사용하지 않습니다. 직접 NuGet 의존성은 `Microsoft.Data.Sqlite 10.0.12` 하나입니다. Apple SDK의 필수 trimmer pipeline은 `TrimMode=copy`로 코드 제거 없이 동작합니다.
+Finder나 `open`으로 `.app`를 실행합니다. 사용 중인 앱을 덮어쓰지 말고 종료한 뒤 교체하세요. .NET 실행 환경은 bundle에 포함하며 WebView·MAUI·Avalonia·Electron은 사용하지 않습니다. 직접 NuGet 의존성은 `Microsoft.Data.Sqlite 10.0.12` 하나입니다. `TrimMode=full`로 쓰지 않는 .NET 코드를 bundle에서 뺍니다([137절](../MACOS_PORT.md#137-쓰지-않는-net-코드를-bundle에서-제거)). JSON은 소스 생성 컨텍스트로만 읽고 쓰며, trimming 경고(IL로 시작)가 나오면 억누르지 말고 해당 코드를 고칩니다.
 
 로컬 사용용 ad-hoc 서명만 설정되어 있습니다. Apple Developer 배포 서명·notarization·설치 프로그램·자동 업데이트는 포함하지 않습니다. 다른 Mac에 배포할 때의 Gatekeeper 처리와 정식 서명은 별도 과제입니다.
 
