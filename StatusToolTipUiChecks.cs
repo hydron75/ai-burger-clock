@@ -32,6 +32,19 @@ internal static class StatusToolTipUiChecks
             format.FormatFlags |= StringFormatFlags.NoWrap;
             Check(lines.All(line => graphics.MeasureString(line, AccountQuotaView.DetailFont, int.MaxValue, format).Width <= width + .01f),
                 dpi + " DPI real font lines fit the shared painter's content width");
+
+            string scrolled = new string('\n', 20) + "visible";
+            var size = AccountQuotaView.MeasureDetail(graphics, scrolled, dpi, 1920, out var layout);
+            int scroll = (int)(20 * AccountQuotaView.DetailFont.GetHeight(graphics));
+            using var visible = new Bitmap(size.Width, size.Height - scroll);
+            visible.SetResolution(dpi, dpi);
+            using var canvas = Graphics.FromImage(visible);
+            var frame = new Rectangle(Point.Empty, visible.Size);
+            AccountQuotaView.DrawDetail(canvas, new Rectangle(0, -scroll, size.Width, size.Height), layout, dpi, frame);
+            Check(layout.Count == 21 && visible.GetPixel(0, 0).R == 200 &&
+                Enumerable.Range(2, visible.Height - 4).Any(y =>
+                    Enumerable.Range(2, visible.Width - 4).Any(x => visible.GetPixel(x, y).R < 128)),
+                dpi + " DPI scrolled cached lines paint the final text inside a fixed frame");
         }
         return count;
     }

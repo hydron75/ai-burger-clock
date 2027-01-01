@@ -21,7 +21,7 @@ internal sealed class StatusWindow : Form
     private readonly StatusDetailController statusDetails;
     private readonly Dictionary<ProviderKind, (Label Heading, Label Official, Label Reason)> rows = new();
     private readonly List<ContextMenuStrip> recordingMenus = new();
-    private readonly List<Font> fonts = new();
+    private readonly Dictionary<(float Size, FontStyle Style), Font> fonts = new();
     private const string DefaultFeedback = "AI 상태 클릭: 공식 페이지 · 우클릭: 기록";
     private string shownStorageError = "";
     private bool updatingAutoStart;
@@ -152,8 +152,11 @@ internal sealed class StatusWindow : Form
     // Controls do not dispose fonts assigned to them; this window releases its own.
     private Font OwnedFont(float size, FontStyle style = FontStyle.Regular)
     {
-        var font = new Font("Segoe UI", size, style);
-        fonts.Add(font);
+        if (!fonts.TryGetValue((size, style), out var font))
+        {
+            font = new Font("Segoe UI", size, style);
+            fonts.Add((size, style), font);
+        }
         return font;
     }
 
@@ -363,6 +366,6 @@ internal sealed class StatusWindow : Form
         }
         base.Dispose(disposing);
         if (disposing)
-            foreach (var font in fonts) font.Dispose(); // After the controls using them.
+            foreach (var font in fonts.Values) font.Dispose(); // After the controls using them.
     }
 }

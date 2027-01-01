@@ -84,8 +84,10 @@ internal sealed class StatusDetailController : IMessageFilter, IDisposable
     private ProviderKind? ProviderAt(Point point)
     {
         if (!owner.Visible || !owner.RectangleToScreen(owner.ClientRectangle).Contains(point)) return null;
-        return targets.Where(pair => pair.Key.Visible && pair.Key is Panel && pair.Key.RectangleToScreen(pair.Key.ClientRectangle).Contains(point))
-            .Select(pair => (ProviderKind?)pair.Value).FirstOrDefault();
+        foreach (var (target, provider) in targets)
+            if (target is Panel { Visible: true } && target.RectangleToScreen(target.ClientRectangle).Contains(point))
+                return provider;
+        return null;
     }
 
     internal void CheckPointer(Point point)

@@ -53,13 +53,14 @@ internal sealed class QuotaBalanceBar : Control
     internal void UpdateBalance(QuotaProvider provider, double used, PanelTone tone, string name, string detail,
         double? elapsedPercent = null)
     {
+        var previous = (UsedPercent, ElapsedPercent, FillColor);
         UsedPercent = double.IsFinite(used) ? Math.Clamp(used, 0, 100) : 0;
         ElapsedPercent = tone != PanelTone.Muted && elapsedPercent is { } elapsed && double.IsFinite(elapsed) &&
             elapsed >= 0 && elapsed <= 100 ? elapsed : null;
         FillColor = tone == PanelTone.Muted ? Color.Gray : ProviderColor(provider, BackColor);
-        AccessibleName = name;
-        AccessibleDescription = detail;
-        Invalidate();
+        if (AccessibleName != name) AccessibleName = name;
+        if (AccessibleDescription != detail) AccessibleDescription = detail;
+        if (previous != (UsedPercent, ElapsedPercent, FillColor)) Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
