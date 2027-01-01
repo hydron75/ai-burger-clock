@@ -6,7 +6,7 @@
 
 #311에서 API 크레딧의 사용률과 마지막 조회 시점의 기간 경과율을 공통 모델로 계산하도록 했습니다. #312에서 Windows 한도 화면에 제공사별로 만료가 가까운 순서대로 최대 3개 바를 표시합니다. 같은 종류·이름·통화의 반복 지급분은 합산하고, 이름이 없으면 개별로 표시합니다. 합산한 바의 경과율은 부여액을 기준으로 가중 평균합니다. 이전 값이거나 날짜가 부족하면 경과선을 숨깁니다. 잔액이 남은 항목이 만료되면 바 대신 다시 조회하라는 안내를 표시합니다.
 
-[API 크레딧 계약](API_CREDITS_EXPORT.md) v2에는 부여 시각과 이름을 대신하는 그룹 번호가 추가됐습니다. 비공개 모바일 사이트 v27을 먼저 배포해 v1과 v2를 함께 수신합니다. 기존 구독 한도 v3와 크레딧 송신 선택 방식은 유지했습니다.
+[API 크레딧 계약](../../API_CREDITS_EXPORT.md) v2에는 부여 시각과 이름을 대신하는 그룹 번호가 추가됐습니다. 비공개 모바일 사이트 v27을 먼저 배포해 v1과 v2를 함께 수신합니다. 기존 구독 한도 v3와 크레딧 송신 선택 방식은 유지했습니다.
 
 - 기존 공통 파일 수정 — `ApiCreditModels.cs`, `ApiCreditPages.cs`, `ApiCreditPanelModel.cs`, `ApiCreditExport.cs`, `UsageStore.ApiCredits.cs`, `API_CREDITS_EXPORT.md`.
 - 기존 검사·프로젝트 파일 수정 — `ApiCreditPageTests.cs`, `ApiCreditPanelModelTests.cs`, `ApiCreditExportTests.cs`, `ApiCreditStorageTests.cs`, `SharedTestSuite.cs`, `Shared.Tests/AiBurgerClock.Shared.Tests.csproj`, `AiBurgerClock.csproj`.
@@ -54,7 +54,7 @@ DB를 포함한 백업은 로컬 `../backups/release-2.21.0.0-20261213-165912-49
 | `source-candidate.zip` | `57AD1E9126D50231FA8B59FFC0D2B83642B94A995D75EAC44989B1F37C6A628A` |
 | `deployed.exe` | `E8D22D8E3BF5EDD854E41CC077CF4FCC38B957B41D0FC08BA9F31A5361FDCC32` |
 
-2.20.0으로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe`의 해시를 대조하고 [Windows 배포 절차](WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
+2.20.0으로 되돌릴 때는 Quit으로 정상 종료한 뒤 `previous.exe`의 해시를 대조하고 [Windows 배포 절차](../../WINDOWS_DEPLOYMENT.md#실패복원결과)에 따라 복원합니다.
 
 ## 최종 EXE
 

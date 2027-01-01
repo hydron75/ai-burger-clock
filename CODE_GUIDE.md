@@ -1,5 +1,7 @@
 # 소스코드, 쉬운 말로 읽기
 
+**Windows 2.23.9 기준**으로 [TrayApplicationContext.cs](TrayApplicationContext.cs)는 트레이 툴팁을 시·분으로 표시하고 숨은 창의 주기적 갱신을 줄입니다. [WindowsWebProfile.cs](WindowsWebProfile.cs)는 크레딧과 Gemini 웹의 숨은 조회 순서를 관리합니다. [WindowsAiStudioStatusReader.cs](WindowsAiStudioStatusReader.cs)는 이 대기열을 거치지 않습니다. [2.23.9 배포 기록](MAINTENANCE_2_23_9.md)
+
 **Windows 2.23.8 기준**으로 [ApiCreditModels.cs](ApiCreditModels.cs)는 저장된 횟수의 누락을 검사하고, [ApiCreditMonitor.cs](ApiCreditMonitor.cs)와 [ApiCreditExport.cs](ApiCreditExport.cs)는 같은 날짜 기준으로 일일 횟수를 복원합니다. [QuotaCacheAdapter.cs](QuotaCacheAdapter.cs)는 순서를 기다리다 취소된 삭제를 다음 읽기나 종료 때 마칩니다. [2.23.8 배포 기록](MAINTENANCE_2_23_8.md)
 
 **Windows 2.23.7 기준**으로 [XaiStatusFeed.cs](XaiStatusFeed.cs)는 JSON 사건과 갱신 이력에서 `identified`를 허용합니다. 현재 사건의 영향도와 해결 여부를 기준으로 판정합니다. [2.23.7 배포 기록](MAINTENANCE_2_23_7.md)
@@ -420,9 +422,9 @@ Windows 내부 승인 형식은 알려진 경우만 해석합니다. 낯선 값�
 
 ## 11. 전체 소스 파일 지도
 
-2.23.8 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 42개, 공통 검사 입구 1개로 총 228개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
+2.23.9 소스 커밋의 추적 C#은 루트·Properties 185개, Mac 45개, 공통 검사 입구 1개로 총 231개입니다. 공통 제품 원본 58개는 `Shared/SharedSources.props`에 등록돼 있습니다. 생성된 bin·obj·artifacts는 집계에서 제외합니다.
 
-2.23.8 Windows 후보의 self-test는 공통 293,301건과 Windows 전용 1,567건으로 총 294,868건이 통과했고 4건은 건너뛰었습니다. [WindowsGeminiWebChecks.cs](WindowsGeminiWebChecks.cs)는 응답이 지연되는 경우를 검사합니다. [WindowsGeminiWebUiChecks.cs](WindowsGeminiWebUiChecks.cs)는 공식 상태 조회의 시작과 종료를 확인하고 한도 조회가 끝나 Refresh 버튼을 누를 수 있을 때까지 기다립니다.
+2.23.9 Windows 후보의 self-test는 공통 293,301건과 Windows 전용 1,609건으로 총 294,910건이 통과했고 4건은 건너뛰었습니다. [QuotaEarlyResetUiChecks.cs](QuotaEarlyResetUiChecks.cs)는 숨은 창을 명시적으로 갱신한 뒤 세션 이력의 도움말과 접근성 설명을 확인합니다. [WindowsGeminiWebChecks.cs](WindowsGeminiWebChecks.cs)는 응답이 지연되는 경우를 검사합니다. [WindowsGeminiWebUiChecks.cs](WindowsGeminiWebUiChecks.cs)는 공식 상태 조회의 시작과 종료를 확인하고 한도 조회가 끝나 Refresh 버튼을 누를 수 있을 때까지 기다립니다.
 
 | Claude·OpenAI·Google AI API 크레딧에서 찾을 파일 | 맡은 일 |
 |---|---|
