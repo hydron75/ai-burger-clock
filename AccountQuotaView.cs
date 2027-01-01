@@ -64,22 +64,31 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
     internal QuotaDetailPopup Details => details;
     internal string DetailFor(Control control) => detailOwners.TryGetValue(control, out var provider)
         ? providerDetails.GetValueOrDefault(provider, "") : "";
-    internal static Font DetailFont => SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont;
+    internal static readonly Font DetailFont = SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont;
 
-    internal static Size MeasureDetail(Graphics graphics, string text, int dpi, int workingAreaWidth, int? contentWidth = null)
+    internal static Size MeasureDetail(Graphics graphics, string text, int dpi, int workingAreaWidth, int? contentWidth = null) =>
+        MeasureDetail(graphics, text, dpi, workingAreaWidth, out _, contentWidth);
+
+    internal static Size MeasureDetail(Graphics graphics, string text, int dpi, int workingAreaWidth,
+        out IReadOnlyList<string> lines, int? contentWidth = null)
     {
         int padding = ScaleDetail(DetailPadding, dpi);
         int width = Math.Min(ScaleDetail(DetailWidth, dpi), Math.Max(2 * padding + 1, workingAreaWidth - 2 * padding));
         width = Math.Min(width, contentWidth ?? width);
-        var lines = DetailLines(graphics, text, width - 2 * padding);
+        lines = DetailLines(graphics, text, width - 2 * padding);
         return new Size(width, (int)Math.Ceiling(lines.Count * DetailFont.GetHeight(graphics)) + 2 * padding);
     }
 
     internal static void DrawDetail(Graphics graphics, Rectangle bounds, string text, int dpi)
     {
+        int width = bounds.Width - 2 * ScaleDetail(DetailPadding, dpi);
+        DrawDetail(graphics, bounds, DetailLines(graphics, text, width), dpi, bounds);
+    }
+
+    internal static void DrawDetail(Graphics graphics, Rectangle bounds, IReadOnlyList<string> lines, int dpi,
+        Rectangle frame)
+    {
         graphics.Clear(Color.White);
-        using var border = new Pen(Color.FromArgb(200, 200, 200));
-        graphics.DrawRectangle(border, bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
         int padding = ScaleDetail(DetailPadding, dpi);
         var content = Rectangle.Inflate(bounds, -padding, -padding);
         using var format = DetailFormat();
@@ -89,13 +98,18 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
         {
             graphics.SetClip(content, System.Drawing.Drawing2D.CombineMode.Intersect);
             float y = content.Y, height = DetailFont.GetHeight(graphics);
-            foreach (string line in DetailLines(graphics, text, content.Width))
+            var clip = graphics.VisibleClipBounds;
+            foreach (string line in lines)
             {
-                graphics.DrawString(line, DetailFont, Brushes.Black, new PointF(content.X, y), format);
+                if (y >= clip.Bottom) break;
+                if (y + height > clip.Top)
+                    graphics.DrawString(line, DetailFont, Brushes.Black, new PointF(content.X, y), format);
                 y += height;
             }
         }
         finally { graphics.Restore(state); }
+        using var border = new Pen(Color.FromArgb(200, 200, 200));
+        graphics.DrawRectangle(border, frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
     }
 
     internal static IReadOnlyList<string> DetailLines(Graphics graphics, string text, float width)
@@ -456,10 +470,13 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
                     section.Heading.Text + " · " + (line.ReadingText ?? line.Text), "", line.ElapsedPercent);
             }
         }
-        if (details.Visible && pendingDetail is { } shown && ProviderAt(pointerPosition()) == shown)
-            ShowDetail(shown, details.VerticalScroll.Visible ? details.AnchorPoint : pointerPosition());
-        else if (details.Visible && pendingDetail is { } scrolling && details.CanInteractAt(pointerPosition()))
-            ShowDetail(scrolling, details.AnchorPoint);
+        if (!details.Visible || pendingDetail is not { } shown || !providerDetails.TryGetValue(shown, out var detail) ||
+            details.IsCurrent(detail, DeviceDpi)) return;
+        Point pointer = pointerPosition();
+        if (ProviderAt(pointer) == shown)
+            ShowDetail(shown, details.VerticalScroll.Visible ? details.AnchorPoint : pointer);
+        else if (details.CanInteractAt(pointer))
+            ShowDetail(shown, details.AnchorPoint);
     }
 
     // Text and tone come from the shared model; the Windows palette stays local.
@@ -536,6 +553,7 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
         internal Rectangle NameBounds { get; private set; }
         internal Rectangle ValueBounds { get; private set; }
         internal bool ValueFits { get; private set; }
+        private (string Name, string Value, Size Size, int Dpi, Font Font, float DpiX)? measured;
 
         public RowLabel() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
@@ -560,18 +578,28 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
         internal void DrawRow(Graphics graphics, int dpi)
         {
             if (NameText is null || ValueText is null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+            var key = (NameText, ValueText, ClientSize, dpi, Font, graphics.DpiX);
+            if (measured != key)
+            {
+                MeasureRow(graphics, dpi, NameText, ValueText);
+                measured = key;
+            }
+            if (NameBounds.Width > 0)
+                TextRenderer.DrawText(graphics, VisibleName, Font, NameBounds, ForeColor, RowFlags);
+            TextRenderer.DrawText(graphics, ValueText, Font, ValueBounds, ForeColor, RowFlags);
+        }
+
+        private void MeasureRow(Graphics graphics, int dpi, string name, string value)
+        {
             Size Measure(string text) => TextRenderer.MeasureText(graphics, text, Font,
                 new Size(int.MaxValue, int.MaxValue), RowFlags);
-            Size valueSize = Measure(ValueText);
+            Size valueSize = Measure(value);
             ValueFits = valueSize.Width <= ClientSize.Width && valueSize.Height <= ClientSize.Height;
             int gap = Math.Max(1, (int)Math.Round(6.0 * dpi / 96));
             int valueWidth = Math.Min(ClientSize.Width, valueSize.Width);
             ValueBounds = new Rectangle(ClientSize.Width - valueWidth, 0, valueWidth, ClientSize.Height);
             NameBounds = new Rectangle(0, 0, Math.Max(0, ValueBounds.Left - gap), ClientSize.Height);
-            VisibleName = DisplayFormatting.MiddleEllipsis(NameText, NameBounds.Width, text => Measure(text).Width);
-            if (NameBounds.Width > 0)
-                TextRenderer.DrawText(graphics, VisibleName, Font, NameBounds, ForeColor, RowFlags);
-            TextRenderer.DrawText(graphics, ValueText, Font, ValueBounds, ForeColor, RowFlags);
+            VisibleName = DisplayFormatting.MiddleEllipsis(name, NameBounds.Width, text => Measure(text).Width);
         }
     }
 

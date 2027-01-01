@@ -145,9 +145,10 @@ internal sealed class WindowsQuotaExportWindow : Form
             WindowsQuotaExportFailure.Timeout => "요청 시간 초과",
             _ => "네트워크 또는 인증서 연결 실패"
         };
-        status.Text = $"연동: {(state.Sending ? "전송 중" : state.Enabled ? "켜짐" : "꺼짐")}\n마지막 성공: {Stamp(state.LastSuccessUtc)}\n재시도 예정: {Stamp(state.RetryAtUtc)}\n최근 실패 사유: {reason}";
+        string message = $"연동: {(state.Sending ? "전송 중" : state.Enabled ? "켜짐" : "꺼짐")}\n마지막 성공: {Stamp(state.LastSuccessUtc)}\n재시도 예정: {Stamp(state.RetryAtUtc)}\n최근 실패 사유: {reason}";
         if (state.CreditsEnabled)
-            status.Text += "\nAPI 크레딧 전송: " + (state.CreditSuccess switch { true => "성공", false => "실패", null => "대기" });
+            message += "\nAPI 크레딧 전송: " + (state.CreditSuccess switch { true => "성공", false => "실패", null => "대기" });
+        if (status.Text != message) status.Text = message;
     }
 
     protected override void Dispose(bool disposing)

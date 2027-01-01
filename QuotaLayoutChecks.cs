@@ -74,6 +74,41 @@ internal static class QuotaLayoutChecks
             Box(antigravity).Controls.OfType<QuotaBalanceBar>().Count() == 0 &&
             Box(antigravity).Controls.OfType<Label>().Any(label => label.Text.StartsWith("Antigravity CLI 로그인 필요", StringComparison.Ordinal)),
             "Antigravity sign-in required keeps both independent boxes");
+        using var bar = new QuotaBalanceBar();
+        bar.CreateControl();
+        int invalidations = 0;
+        bar.Invalidated += (_, _) => invalidations++;
+        bar.UpdateBalance(QuotaProvider.Claude, 20, PanelTone.Good, "first", "", 50);
+        Check(invalidations > 0, "initial balance needs paint");
+        invalidations = 0;
+        bar.UpdateBalance(QuotaProvider.Claude, 20, PanelTone.Good, "updated", "detail", 50);
+        Check(invalidations == 0 && bar.AccessibleName == "updated" && bar.AccessibleDescription == "detail",
+            "accessibility-only updates do not repaint the bar");
+        bar.UpdateBalance(QuotaProvider.Claude, 20, PanelTone.Good, "updated", "detail", 51);
+        Check(invalidations > 0, "a moving marker repaints");
+        invalidations = 0;
+        bar.UpdateBalance(QuotaProvider.Claude, 20, PanelTone.Muted, "updated", "detail", 51);
+        Check(invalidations > 0 && bar.ElapsedPercent is null, "muting repaints and clears the marker");
+        Check(ReferenceEquals(AccountQuotaView.DetailFont, AccountQuotaView.DetailFont), "detail painting shares one font");
+
+        using var label = new AccountQuotaView.RowLabel { Size = new Size(360, 64) };
+        using var bitmap = new Bitmap(360, 64);
+        using var graphics = Graphics.FromImage(bitmap);
+        var line = new QuotaLine("synthetic", PanelTone.Normal, "", NameText: "name", ValueText: "20%");
+        label.UpdateRow(line);
+        label.DrawRow(graphics, 96);
+        var initial = label.ValueBounds;
+        label.DrawRow(graphics, 96);
+        Check(initial == label.ValueBounds && label.VisibleName == "name", "unchanged row keeps its layout");
+        label.Width -= 40;
+        label.DrawRow(graphics, 96);
+        Check(label.ValueBounds.Right == initial.Right - 40, "resizing updates cached bounds");
+        int gap = label.ValueBounds.Left - label.NameBounds.Right;
+        label.DrawRow(graphics, 192);
+        Check(label.ValueBounds.Left - label.NameBounds.Right == gap * 2, "DPI updates cached spacing");
+        label.UpdateRow(line with { NameText = "other", ValueText = "longer value" });
+        label.DrawRow(graphics, 192);
+        Check(label.ValueBounds.Width > initial.Width && label.VisibleName == "other", "both row texts update");
         return count;
     }
 }

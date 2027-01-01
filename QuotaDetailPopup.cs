@@ -8,6 +8,7 @@ internal sealed class QuotaDetailPopup : Form
     private int measuredAreaWidth;
     private int measuredAreaHeight;
     private Size measuredSize;
+    private IReadOnlyList<string> lines = [];
     private LinkLabel? aiStudioLink;
     private Action? openAiStudioLink;
     private int footerHeight;
@@ -37,6 +38,13 @@ internal sealed class QuotaDetailPopup : Form
 
     internal bool HasInteractiveArea => VerticalScroll.Visible || openAiStudioLink is not null;
     internal bool CanInteractAt(Point point) => Visible && HasInteractiveArea && Bounds.Contains(point);
+
+    internal bool IsCurrent(string text, int dpi)
+    {
+        if (DetailText != text || detailDpi != dpi) return false;
+        var area = Screen.FromPoint(AnchorPoint).WorkingArea;
+        return measuredAreaWidth == area.Width && measuredAreaHeight == area.Height;
+    }
 
     internal static Rectangle Place(Point pointer, Size size, Rectangle area, int dpi)
     {
@@ -75,7 +83,7 @@ internal sealed class QuotaDetailPopup : Form
         if (layoutChanged)
         {
             using var graphics = owner.CreateGraphics();
-            measuredSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width));
+            measuredSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width, out lines));
             measuredAreaWidth = area.Width;
             measuredAreaHeight = area.Height;
             // A first long detail needs native scrollbar metrics before remeasuring its client width.
@@ -90,14 +98,17 @@ internal sealed class QuotaDetailPopup : Form
                 AutoScrollMinSize = new Size(0, measuredSize.Height);
                 PerformLayout();
                 // The native vertical scrollbar reduces the text area but not the popup's fixed outer width.
-                ContentSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width, ClientSize.Width));
+                ContentSize = WithFooter(AccountQuotaView.MeasureDetail(graphics, text, dpi, area.Width, out lines, ClientSize.Width));
                 measuredSize = new Size(measuredSize.Width, ContentSize.Height);
                 AutoScrollMinSize = new Size(0, ContentSize.Height);
             }
         }
-        DetailText = text;
-        detailDpi = dpi;
-        AccessibleDescription = openAiStudio is null ? text : text + "\n" + ProviderStatusPages.AiStudio.AbsoluteUri;
+        if (changed)
+        {
+            DetailText = text;
+            detailDpi = dpi;
+            AccessibleDescription = openAiStudio is null ? text : text + "\n" + ProviderStatusPages.AiStudio.AbsoluteUri;
+        }
         AnchorPoint = pointer;
         Bounds = Place(pointer, measuredSize, area, dpi);
         if (aiStudioLink is not null && openAiStudio is not null)
@@ -113,9 +124,7 @@ internal sealed class QuotaDetailPopup : Form
     {
         base.OnPaint(e);
         var content = new Rectangle(0, AutoScrollPosition.Y, ClientSize.Width, Math.Max(0, ContentSize.Height - footerHeight));
-        AccountQuotaView.DrawDetail(e.Graphics, content, DetailText, detailDpi);
-        using var border = new Pen(Color.FromArgb(200, 200, 200));
-        e.Graphics.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        AccountQuotaView.DrawDetail(e.Graphics, content, lines, detailDpi, ClientRectangle);
     }
 
     protected override void WndProc(ref Message message)
