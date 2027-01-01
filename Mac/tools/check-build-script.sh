@@ -168,7 +168,8 @@ else
   fail "the old bundle is not removed between the last running-app check and the compile, or its copy is dropped too early"
 fi
 bundle_source="$(for name in task_set_aside_bundle task_restore_bundle task_discard_previous_bundle task_on_exit; do function_source "$name"; done)"
-for outcome in success failure; do
+# "killed": an earlier build was killed, so only its copy (and an incomplete newer one) is there, and this build fails too.
+for outcome in success failure killed; do
   case_dir="$work/stale-$outcome/Mac"
   case_app="$case_dir/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app"
   mkdir -p "$case_app/Contents/MonoBundle" "$case_dir/obj/Release"
@@ -177,6 +178,12 @@ for outcome in success failure; do
   ln -s app.dll "$case_app/Contents/link"
   echo stamp > "$case_dir/obj/Release/stamp"
   echo assets > "$case_dir/obj/project.assets.json"
+  if [[ "$outcome" == killed ]]; then
+    mkdir -p "$case_dir/../artifacts/mac-build/previous-bundle.partial"
+    mv "$case_app" "$case_dir/../artifacts/mac-build/previous-bundle"
+    mkdir -p "$case_app/Contents"
+    echo unfinished > "$case_app/Contents/app.dll"
+  fi
   status=0
   ( set -euo pipefail
     task_script_dir="$case_dir" task_app="$case_app" task_xcode_mismatch_used=false task_bundle_set_aside=false
@@ -190,15 +197,15 @@ for outcome in success failure; do
     [[ "$outcome" == success ]] || exit 7
     task_discard_previous_bundle ) >/dev/null 2>&1 || status=$?
   content="$(cat "$case_app/Contents/app.dll" 2>/dev/null)"
-  if [[ -e "$case_dir/../artifacts/mac-build/previous-bundle" ]]; then
+  if [[ -n "$(ls -A "$case_dir/../artifacts/mac-build" 2>/dev/null)" ]]; then
     fail "the copy of the old bundle was left behind ($outcome)"
   elif [[ "$outcome" == success ]]; then
     if [[ "$status" -eq 0 && "$content" == new && ! -e "$case_app/Contents/MonoBundle/removed.dll" ]]; then
       pass "a finished build leaves no file of the old bundle"
     else fail "a finished build kept files of the old bundle (exit $status, content '$content')"; fi
   elif [[ "$status" -eq 7 && "$content" == old && -e "$case_app/Contents/MonoBundle/removed.dll" && -L "$case_app/Contents/link" ]]; then
-    pass "a build that does not finish puts the old bundle back and keeps its exit code"
-  else fail "a build that did not finish lost the old bundle (exit $status, content '$content')"; fi
+    pass "a build that does not finish puts the old bundle back and keeps its exit code ($outcome)"
+  else fail "a build that did not finish lost the old bundle ($outcome, exit $status, content '$content')"; fi
 done
 
 echo

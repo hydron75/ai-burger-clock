@@ -126,23 +126,26 @@ task_ensure_app_not_running
 # dotnet build only adds and replaces files in the bundle; files the new version no longer has stay behind. So the old
 # bundle is removed right before the compile, with obj/Release, whose stamps would make the build skip steps such as
 # signing. A copy is kept (not named .app, so macOS does not take it for another app) and is put back if the build or the
-# bundle checks do not finish, so a failed build still leaves the app that worked before.
+# bundle checks do not finish, so a failed build still leaves the app that worked before. A copy already there means an
+# earlier build was killed before it could do that: it stays the one to put back. The copy is made and removed under
+# another name, so the real name never holds an incomplete one.
 task_previous_bundle="$task_script_dir/../artifacts/mac-build/previous-bundle"
 task_bundle_set_aside=false
 task_set_aside_bundle() {
-  rm -rf -- "$task_previous_bundle"
-  if [[ -d "$task_app" ]]; then
+  rm -rf -- "$task_previous_bundle.partial"
+  if [[ ! -d "$task_previous_bundle" && -d "$task_app" ]]; then
     mkdir -p -- "$(dirname -- "$task_previous_bundle")"
-    cp -pR -- "$task_app" "$task_previous_bundle"
-    task_bundle_set_aside=true
-    rm -rf -- "$task_app"
+    cp -pR -- "$task_app" "$task_previous_bundle.partial"
+    mv -- "$task_previous_bundle.partial" "$task_previous_bundle"
   fi
+  if [[ -d "$task_previous_bundle" ]]; then task_bundle_set_aside=true; fi
+  rm -rf -- "$task_app"
   rm -rf -- "$task_script_dir/obj/Release"
 }
 task_restore_bundle() {
   [[ "$task_bundle_set_aside" == true ]] || return 0
   if rm -rf -- "$task_app" && mkdir -p -- "$(dirname -- "$task_app")" && cp -pR -- "$task_previous_bundle" "$task_app"; then
-    rm -rf -- "$task_previous_bundle"
+    task_discard_previous_bundle
     echo "빌드를 마치지 못해 이전 bundle을 되돌려 놓았습니다: $task_app" >&2
   else
     echo "빌드를 마치지 못했고 이전 bundle을 되돌리지도 못했습니다. 사본: $task_previous_bundle" >&2
@@ -150,7 +153,8 @@ task_restore_bundle() {
 }
 task_discard_previous_bundle() {
   task_bundle_set_aside=false
-  rm -rf -- "$task_previous_bundle"
+  if [[ -d "$task_previous_bundle" ]]; then mv -- "$task_previous_bundle" "$task_previous_bundle.partial"; fi
+  rm -rf -- "$task_previous_bundle.partial"
 }
 # EXIT also fires on failures (set -e) and Ctrl-C; the original status is kept.
 task_xcode_mismatch_used=false

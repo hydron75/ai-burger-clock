@@ -498,7 +498,7 @@ bash Mac/build.sh
 - 종료 요청이 실패하거나 20초 안에 끝나지 않으면 빌드를 시작하지 않고 종료 코드 2로 멈춥니다. 앱을 메뉴바 아이콘 오른쪽 클릭 → 종료로 닫고 다시 실행하세요.
 - 프로세스 목록(`ps`)을 읽지 못하면 앱이 실행 중일 수 있는 것으로 보고, 빌드를 시작하지 않고 종료 코드 2로 멈춥니다. 종료를 기다리는 중에 읽지 못한 경우도 아직 실행 중으로 봅니다.
 - **저장소 경로에서 `dotnet build Mac/AiBurgerClock.Mac.csproj`를 직접 실행하지 않습니다.** 이 명령은 위 보호 없이 같은 bundle을 덮어써서, 실행 중인 앱의 디스크 번들이 개발 중 코드로 바뀝니다(2026-10-20 실제로 발생). 컴파일·빌드·smoke 확인은 `git worktree`나 `rsync`로 만든 **임시 사본**에서 `bash Mac/build.sh`로 하고, 저장소 경로에서는 코드 편집과 git만 합니다. 실제로 쓸 앱만 사용자 허락 뒤 저장소 경로에서 `build.sh`(`--quit-running`)로 빌드합니다.
-- `build.sh`는 컴파일 직전에 이전 bundle과 `Mac/obj/Release`를 지웁니다. 그대로 두면 새 버전에서 빠진 파일이 bundle에 남기 때문입니다. 그동안 이전 bundle의 사본을 `artifacts/mac-build/previous-bundle`에 두고, 컴파일이나 bundle 검사를 마치지 못하면 되돌려 놓습니다. 끝까지 통과하면 사본을 지웁니다.
+- `build.sh`는 컴파일 직전에 이전 bundle과 `Mac/obj/Release`를 지웁니다. 그대로 두면 새 버전에서 빠진 파일이 bundle에 남기 때문입니다. 그동안 이전 bundle의 사본을 `artifacts/mac-build/previous-bundle`에 두고, 컴파일이나 bundle 검사를 마치지 못하면 되돌려 놓습니다. 끝까지 통과하면 사본을 지웁니다. 빌드가 강제로 끊겨 사본이 남아 있으면 다음 빌드가 그 사본을 이어서 씁니다.
 
 ### Xcode와 워크로드가 요구하는 버전이 다를 때 (`--allow-xcode-mismatch`)
 
