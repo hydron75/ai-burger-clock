@@ -156,5 +156,50 @@ else
   done
 fi
 
+# --- Files the new version no longer has must not stay in the bundle; a failed build gives the old one back ----
+set_aside_line="$(grep -n '^task_set_aside_bundle$' "$script" | head -1 | cut -d: -f1)"
+discard_line="$(grep -n '^task_discard_previous_bundle$' "$script" | head -1 | cut -d: -f1)"
+verify_line="$(grep -n '^/usr/bin/codesign --verify' "$script" | head -1 | cut -d: -f1)"
+last_guard_line="${guard_lines% }"; last_guard_line="${last_guard_line##* }"
+if [[ -n "$set_aside_line" && -n "$discard_line" && -n "$verify_line" && "$set_aside_line" -gt "${last_guard_line:-999999}" &&
+      "$set_aside_line" -lt "${build_line:-0}" && "$discard_line" -gt "$verify_line" ]]; then
+  pass "the old bundle is removed after the last running-app check and its copy is dropped only after the bundle checks"
+else
+  fail "the old bundle is not removed between the last running-app check and the compile, or its copy is dropped too early"
+fi
+bundle_source="$(for name in task_set_aside_bundle task_restore_bundle task_discard_previous_bundle task_on_exit; do function_source "$name"; done)"
+for outcome in success failure; do
+  case_dir="$work/stale-$outcome/Mac"
+  case_app="$case_dir/bin/Release/net10.0-macos27.3/osx-arm64/AI Burger Clock.app"
+  mkdir -p "$case_app/Contents/MonoBundle" "$case_dir/obj/Release"
+  echo old > "$case_app/Contents/app.dll"
+  echo old > "$case_app/Contents/MonoBundle/removed.dll"
+  ln -s app.dll "$case_app/Contents/link"
+  echo stamp > "$case_dir/obj/Release/stamp"
+  echo assets > "$case_dir/obj/project.assets.json"
+  status=0
+  ( set -euo pipefail
+    task_script_dir="$case_dir" task_app="$case_app" task_xcode_mismatch_used=false task_bundle_set_aside=false
+    task_previous_bundle="$task_script_dir/../artifacts/mac-build/previous-bundle"
+    eval "$bundle_source"
+    trap task_on_exit EXIT
+    task_set_aside_bundle
+    [[ ! -e "$task_app" && ! -e "$task_script_dir/obj/Release" && -e "$task_script_dir/obj/project.assets.json" ]] || exit 9
+    mkdir -p "$task_app/Contents"
+    echo new > "$task_app/Contents/app.dll"
+    [[ "$outcome" == success ]] || exit 7
+    task_discard_previous_bundle ) >/dev/null 2>&1 || status=$?
+  content="$(cat "$case_app/Contents/app.dll" 2>/dev/null)"
+  if [[ -e "$case_dir/../artifacts/mac-build/previous-bundle" ]]; then
+    fail "the copy of the old bundle was left behind ($outcome)"
+  elif [[ "$outcome" == success ]]; then
+    if [[ "$status" -eq 0 && "$content" == new && ! -e "$case_app/Contents/MonoBundle/removed.dll" ]]; then
+      pass "a finished build leaves no file of the old bundle"
+    else fail "a finished build kept files of the old bundle (exit $status, content '$content')"; fi
+  elif [[ "$status" -eq 7 && "$content" == old && -e "$case_app/Contents/MonoBundle/removed.dll" && -L "$case_app/Contents/link" ]]; then
+    pass "a build that does not finish puts the old bundle back and keeps its exit code"
+  else fail "a build that did not finish lost the old bundle (exit $status, content '$content')"; fi
+done
+
 echo
 if [[ "$failures" -eq 0 ]]; then echo "ALL PASS"; else echo "$failures FAILED"; exit 1; fi

@@ -123,6 +123,49 @@ APPLESCRIPT
 }
 task_ensure_app_not_running
 
+# dotnet build only adds and replaces files in the bundle; files the new version no longer has stay behind. So the old
+# bundle is removed right before the compile, with obj/Release, whose stamps would make the build skip steps such as
+# signing. A copy is kept (not named .app, so macOS does not take it for another app) and is put back if the build or the
+# bundle checks do not finish, so a failed build still leaves the app that worked before.
+task_previous_bundle="$task_script_dir/../artifacts/mac-build/previous-bundle"
+task_bundle_set_aside=false
+task_set_aside_bundle() {
+  rm -rf -- "$task_previous_bundle"
+  if [[ -d "$task_app" ]]; then
+    mkdir -p -- "$(dirname -- "$task_previous_bundle")"
+    cp -pR -- "$task_app" "$task_previous_bundle"
+    task_bundle_set_aside=true
+    rm -rf -- "$task_app"
+  fi
+  rm -rf -- "$task_script_dir/obj/Release"
+}
+task_restore_bundle() {
+  [[ "$task_bundle_set_aside" == true ]] || return 0
+  if rm -rf -- "$task_app" && mkdir -p -- "$(dirname -- "$task_app")" && cp -pR -- "$task_previous_bundle" "$task_app"; then
+    rm -rf -- "$task_previous_bundle"
+    echo "빌드를 마치지 못해 이전 bundle을 되돌려 놓았습니다: $task_app" >&2
+  else
+    echo "빌드를 마치지 못했고 이전 bundle을 되돌리지도 못했습니다. 사본: $task_previous_bundle" >&2
+  fi
+}
+task_discard_previous_bundle() {
+  task_bundle_set_aside=false
+  rm -rf -- "$task_previous_bundle"
+}
+# EXIT also fires on failures (set -e) and Ctrl-C; the original status is kept.
+task_xcode_mismatch_used=false
+task_on_exit() {
+  local status=$?
+  task_restore_bundle
+  if [[ "$task_xcode_mismatch_used" == true ]]; then
+    task_xcode_log_note "allow-xcode-mismatch build finished (exit ${status})"
+    if [[ "$status" -eq 0 ]]; then
+      echo "참고: 이 bundle은 --allow-xcode-mismatch로 만들었습니다. MACOS_PORT에 옵션 사용 사실과 Xcode·워크로드 버전을 기록하세요." >&2
+    fi
+  fi
+}
+trap task_on_exit EXIT
+
 if ! command -v dotnet >/dev/null 2>&1; then
   echo ".NET 10 SDK가 필요합니다. 이 스크립트는 소프트웨어를 설치하지 않습니다." >&2
   exit 2
@@ -231,8 +274,7 @@ if [[ "$task_allow_xcode_mismatch" == true ]]; then
       echo "  ${task_xcode_details}" >&2
       echo "  이 빌드를 실제로 쓰게 되면 MACOS_PORT에 옵션 사용 사실과 위 버전을 기록하세요. 기록: ${task_xcode_log}" >&2
       task_xcode_log_note "allow-xcode-mismatch ON (version check skipped): ${task_xcode_details}"
-      # EXIT also fires on failures (set -e); keep the original status.
-      trap 'task_status=$?; task_xcode_log_note "allow-xcode-mismatch build finished (exit ${task_status})"; if [[ "$task_status" -eq 0 ]]; then echo "참고: 이 bundle은 --allow-xcode-mismatch로 만들었습니다. MACOS_PORT에 옵션 사용 사실과 Xcode·워크로드 버전을 기록하세요." >&2; fi' EXIT
+      task_xcode_mismatch_used=true
       task_build_extra="-p:ValidateXcodeVersion=false"
       ;;
   esac
@@ -252,6 +294,7 @@ export NUGET_HTTP_CACHE_PATH="$task_http_cache"
 echo "NuGet HTTP cache: $NUGET_HTTP_CACHE_PATH"
 dotnet run --project ../Shared.Tests/AiBurgerClock.Shared.Tests.csproj -c Release --property:TreatWarningsAsErrors=true
 task_ensure_app_not_running
+task_set_aside_bundle
 dotnet build AiBurgerClock.Mac.csproj -c Release -warnaserror ${task_build_extra:+"$task_build_extra"}
 if [[ ! -d "$task_app" ]]; then
   echo "빌드는 끝났으나 예상 .app가 없습니다. MSBuild 출력에서 실제 bundle 경로를 확인하세요." >&2
@@ -266,6 +309,7 @@ fi
 while IFS= read -r task_sqlite_library; do
   /usr/bin/file "$task_sqlite_library"
 done <<< "$task_sqlite_libraries"
+task_discard_previous_bundle
 echo "Bundle: $task_app"
 echo "앱을 실행하려면: open \"$task_app\""
 echo "안전한 네이티브 검사: \"$task_app/Contents/MacOS/AI Burger Clock\" --smoke-test"
