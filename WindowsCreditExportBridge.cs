@@ -12,6 +12,7 @@ internal sealed class WindowsCreditExportBridge : IDisposable
     private readonly object sync = new();
     private CancellationTokenSource generation = new();
     private readonly ApiCreditMonitor monitor;
+    private bool disposed;
     internal event Action<Delivery>? Completed;
 
     internal WindowsCreditExportBridge(ApiCreditMonitor monitor)
@@ -29,6 +30,7 @@ internal sealed class WindowsCreditExportBridge : IDisposable
     {
         lock (sync)
         {
+            if (disposed) return;
             bool wasActive = monitor.Snapshot().Any(s => s.Provider == provider && s.Mode == ApiCreditSourceMode.Active);
             if (wasActive)
             {
@@ -48,6 +50,7 @@ internal sealed class WindowsCreditExportBridge : IDisposable
         // Capture and enqueue in one order across all provider runners and UI actions.
         lock (sync)
         {
+            if (disposed) return;
             var states = monitor.Snapshot();
             var state = states.FirstOrDefault(s => s.Provider == provider);
             if (state is { Mode: ApiCreditSourceMode.Active, CheckedAtUtc: not null })
@@ -57,7 +60,14 @@ internal sealed class WindowsCreditExportBridge : IDisposable
 
     public void Dispose()
     {
-        monitor.ReadCompleted -= ObserveCompleted;
-        generation.Dispose();
+        lock (sync)
+        {
+            if (disposed) return;
+            disposed = true;
+            monitor.ReadCompleted -= ObserveCompleted;
+            Completed = null;
+            generation.Cancel();
+            generation.Dispose();
+        }
     }
 }

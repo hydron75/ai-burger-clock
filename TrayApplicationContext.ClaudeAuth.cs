@@ -46,39 +46,37 @@ internal sealed partial class TrayApplicationContext
         }
     }
 
-    private async void TryShowClaudeAuthWarning()
+    private void TryShowClaudeAuthWarning()
     {
         try
         {
-            await TryShowClaudeAuthWarningAsync();
+            if (exiting || disposed || !claudeAuthWarningMenuItem.Enabled || !claudeAuthWarningEnabled) return;
+            long nowMs = notificationMilliseconds();
+            if (pendingProviderAlerts.Count > 0 || nowMs < providerBalloonExpires || nowMs < quotaNotificationNotBefore) return;
+            DateTimeOffset? expiry = ClaudeAuth.WarningExpiry(quotaMonitor?.LatestAuth(QuotaProvider.Claude), utcNow(), warnedClaudeExpiry);
+            if (expiry is not { } candidate) return;
+
+            warnedClaudeExpiry = candidate;
+            DeferQuotaNotifications(6500);
+            try
+            {
+                SubmitNotification(new(WindowsQuotaNotificationKind.ClaudeAuthExpiry, WindowsNotificationProvider.Claude,
+                    ClaudeAuth.AlertTitle, ClaudeAuth.ExpiringText));
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                statusWindow.SetFeedback("Claude 로그인 만료 알림을 보내지 못했습니다.", true);
+            }
+            _ = TrackClaudeWarningSaveAsync(store.RememberClaudeAuthWarningAsync(candidate));
         }
         catch
         {
-            // async void boundary: never allow an unexpected exception to crash the tray message loop.
             if (!exiting && !disposed) statusWindow.SetFeedback("Claude 로그인 만료 알림을 처리하지 못했습니다.", true);
         }
     }
 
-    private async Task TryShowClaudeAuthWarningAsync()
+    private async Task TrackClaudeWarningSaveAsync(Task save)
     {
-        if (exiting || disposed || !claudeAuthWarningMenuItem.Enabled || !claudeAuthWarningEnabled) return;
-        long nowMs = notificationMilliseconds();
-        if (pendingProviderAlerts.Count > 0 || nowMs < providerBalloonExpires || nowMs < quotaNotificationNotBefore) return;
-        DateTimeOffset? expiry = ClaudeAuth.WarningExpiry(quotaMonitor?.LatestAuth(QuotaProvider.Claude), utcNow(), warnedClaudeExpiry);
-        if (expiry is not { } candidate) return;
-
-        warnedClaudeExpiry = candidate;
-        DeferQuotaNotifications(6500);
-        try
-        {
-            SubmitNotification(new(WindowsQuotaNotificationKind.ClaudeAuthExpiry, WindowsNotificationProvider.Claude,
-                ClaudeAuth.AlertTitle, ClaudeAuth.ExpiringText));
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            statusWindow.SetFeedback("Claude 로그인 만료 알림을 보내지 못했습니다.", true);
-        }
-        Task save = store.RememberClaudeAuthWarningAsync(candidate);
         pendingWrites.Add(save);
         try { await save; }
         catch

@@ -24,6 +24,47 @@ internal static class WindowsApiCreditChecks
         }
     }
 
+    private sealed class PendingReader : IApiCreditPageReader
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<ApiCreditPageLoad> LoadAsync(ApiCreditProvider provider, string url, string script,
+            CancellationToken token)
+        {
+            Started.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            finally { Stopped.TrySetResult(); }
+            return ApiCreditPageLoad.LoadFailed;
+        }
+    }
+
+    private static async Task CheckDirectDisposeAsync(Control dispatcher, Action<bool, string> check)
+    {
+        using var fixture = new WindowsQuotaExportChecks.Fixture(false);
+        var store = new UsageStore(Path.Combine(fixture.DirectoryPath, "direct-dispose.db"));
+        await store.InitializeAsync();
+        WindowsApiCredits.Save(Path.Combine(fixture.DirectoryPath, CreditSite.Claude.SettingsFile), new(Enabled: true));
+        var reader = new PendingReader();
+        using var host = new WindowsApiCredits(dispatcher, store, () => { }, reader);
+        WindowsCreditExportBridge.Delivery? pending = null;
+        int exports = 0;
+        host.Export.Completed += delivery => { pending = delivery; exports++; };
+        host.Start();
+        host.Export.Off(ApiCreditProvider.OpenAI, notify: true);
+        check(pending is { Revoked: false }, "an export is pending before direct disposal");
+        check(host.Export.Refresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.None,
+            "a synthetic credit read can start");
+        await reader.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        host.Dispose();
+        host.Dispose();
+        await reader.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        host.Export.Off(ApiCreditProvider.OpenAI, notify: true);
+        check(pending!.Revoked && exports == 1, "direct disposal revokes exports and ignores late actions");
+        check(host.Export.Refresh(ApiCreditProvider.Claude) == ApiCreditRefreshBlockReason.Inactive,
+            "a disposed host cannot restart a background read");
+    }
+
     private sealed class DelayedDeleteStore(string path) : IApiCreditStore
     {
         internal readonly TaskCompletionSource Deleting = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -500,6 +541,7 @@ internal static class WindowsApiCreditChecks
                 using var dispatcher = new Control();
                 Task.Run(() => CheckUnreadableSettingsAsync(dispatcher, Check)).GetAwaiter().GetResult();
                 Task.Run(() => CheckProfileJunctionAsync(dispatcher, Check)).GetAwaiter().GetResult();
+                Task.Run(() => CheckDirectDisposeAsync(dispatcher, Check)).GetAwaiter().GetResult();
                 CheckLoginMenu(dispatcher, Check);
                 CheckCreditBars(Check);
             }

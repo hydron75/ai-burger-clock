@@ -115,6 +115,10 @@ namespace AiBurgerClock
             statusWindow.AutoStartCheckBox.Enabled = allowAutoStart;
             if (allowAutoStart) statusWindow.AutoStartChanged += OnWindowAutoStartChanged;
             statusWindow.RefreshRequested += (_, _) => RefreshAll(refreshGeminiWeb: true);
+            statusWindow.QuotaButton.Click += (_, _) =>
+            {
+                if (statusWindow.QuotaView.Visible) UpdateQuotaWindow();
+            };
             statusWindow.StatisticsRequested += (_, _) => ShowStatistics();
             statusWindow.RecordRequested += RecordMeasurement;
             statusWindow.StatusPageRequested += OpenStatusPage;
@@ -180,7 +184,11 @@ namespace AiBurgerClock
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
             menu.ShowItemToolTips = true;
-            menu.Opening += (_, _) => RefreshAutoStartChecks();
+            menu.Opening += (_, _) =>
+            {
+                UpdateScheduleMenu(GetSchedule(this.utcNow()));
+                RefreshAutoStartChecks();
+            };
             statusWindow.Activated += (_, _) => RefreshAutoStartChecks();
 
             trayIcon = new NotifyIcon
@@ -423,12 +431,7 @@ namespace AiBurgerClock
             ScheduleSnapshot snapshot = result.Schedule;
             bool updateWindow = updateHiddenWindow || statusWindow.Visible;
             if (updateWindow) statusWindow.UpdateStatus(snapshot);
-            string stateText = "●  " + TrayPresentation.StateName(snapshot.State);
-            if (stateMenuItem.Text != stateText) stateMenuItem.Text = stateText;
-            Color stateColor = TrayPresentation.StateColor(snapshot.State);
-            if (stateMenuItem.ForeColor != stateColor) stateMenuItem.ForeColor = stateColor;
-            string countdownText = "전환까지 " + StatusWindow.FormatRemaining(snapshot.Remaining);
-            if (countdownMenuItem.Text != countdownText) countdownMenuItem.Text = countdownText;
+            if (menu.Visible) UpdateScheduleMenu(snapshot);
             if (holidaySettingsReady && initialHolidayAdjustment.HasValue && result.Transition is { } transition)
                 ShowTransitionNotification(snapshot, transition);
             // Apply the decision in the existing order: schedule UI, transition,
@@ -438,6 +441,16 @@ namespace AiBurgerClock
             ShowPendingQuotaNotification();
             TryShowClaudeAuthWarning();
             return result;
+        }
+
+        private void UpdateScheduleMenu(ScheduleSnapshot snapshot)
+        {
+            string stateText = "●  " + TrayPresentation.StateName(snapshot.State);
+            if (stateMenuItem.Text != stateText) stateMenuItem.Text = stateText;
+            Color stateColor = TrayPresentation.StateColor(snapshot.State);
+            if (stateMenuItem.ForeColor != stateColor) stateMenuItem.ForeColor = stateColor;
+            string countdownText = "전환까지 " + StatusWindow.FormatRemaining(snapshot.Remaining);
+            if (countdownMenuItem.Text != countdownText) countdownMenuItem.Text = countdownText;
         }
 
         private void ShowTransitionNotification(ScheduleSnapshot snapshot, (string Title, string Body) transition)
@@ -454,7 +467,8 @@ namespace AiBurgerClock
 
         internal void ShowWindow()
         {
-            RefreshAutoStartChecks();
+            // Activated refreshes automatic-start status unless the window already has focus.
+            if (Form.ActiveForm == statusWindow) RefreshAutoStartChecks();
             RefreshStatus(true);
             statusWindow.ShowNearTray();
         }
@@ -470,7 +484,7 @@ namespace AiBurgerClock
                 statusWindow.BeginInvoke(() =>
                 {
                     Volatile.Write(ref providerRefreshQueued, 0); // Before reading the snapshot.
-                    if (!exiting && !disposed) RefreshStatus(TickReason.ProviderChanged);
+                    if (!exiting && !disposed) RefreshStatus(TickReason.ProviderChanged, updateHiddenWindow: false);
                 });
             }
             catch (InvalidOperationException)
@@ -525,6 +539,12 @@ namespace AiBurgerClock
             if (!updateWindow) return;
             statusWindow.UpdateProviders(result.Providers, result.Schedule, monitor?.IsRefreshing ?? false,
                 monitor?.NextRefreshUtc, monitor?.StorageError ?? "");
+            // Explicit refreshes of hidden windows also prime off-screen controls.
+            if (!statusWindow.Visible || statusWindow.QuotaView.Visible) UpdateQuotaWindow();
+        }
+
+        private void UpdateQuotaWindow()
+        {
             // Quotas never change official service health, schedule recommendations or tray colors.
             var recent = QuotaProviders.Boxes
                 .Select(provider => (Provider: provider, Alert: quotaEarlyResetNotifications.Recent(provider)))
@@ -539,7 +559,7 @@ namespace AiBurgerClock
 
         private void ShowPendingProviderNotification(TickResult result)
         {
-            if (exiting || disposed) return;
+            if (exiting || disposed || pendingProviderAlerts.Count == 0) return;
             if (result.Schedule.State != AgentState.FullThrottle)
             {
                 pendingProviderAlerts.Clear();
@@ -623,7 +643,7 @@ namespace AiBurgerClock
                     if (recovery is not null || earlyReset is not null)
                         pendingQuotaAlerts[observation.Provider] = new(recovery, earlyReset, observation);
                     // Existing schedule/official alerts always apply before a quota alert.
-                    RefreshStatus(TickReason.ProviderChanged);
+                    RefreshStatus(TickReason.ProviderChanged, updateHiddenWindow: false);
                 });
             }
             catch (InvalidOperationException)
@@ -638,7 +658,7 @@ namespace AiBurgerClock
 
         private void ShowPendingQuotaNotification()
         {
-            if (exiting || disposed) return;
+            if (exiting || disposed || pendingQuotaAlerts.Count == 0) return;
             // At most one pending summary per Provider (three entries), never an unbounded history.
             foreach (var provider in pendingQuotaAlerts.Keys.OrderBy(provider => provider).ToArray())
             {
@@ -1035,6 +1055,7 @@ namespace AiBurgerClock
                 await localExportSave;
                 try { await initialization; }
                 catch { /* A startup failure must not block exit or surface from async void. */ }
+                await geminiAction;
                 if (credits is not null) await credits.StopAsync();
                 if (monitor is not null) await monitor.StopAsync();
                 if (quotaMonitor is not null) await quotaMonitor.StopAsync();
@@ -1070,6 +1091,8 @@ namespace AiBurgerClock
                 geminiWebSession?.Dispose();
                 geminiWebLifetime.Dispose();
                 mobileExportBridge?.Dispose();
+                if (credits is not null && mobileExport is not null) credits.Export.Completed -= mobileExport.CreditsCompleted;
+                credits?.Dispose();
                 mobileExport?.Dispose();
                 mobileExportWindow?.Dispose();
                 if (monitor is not null) monitor.Changed -= OnProviderChanged;
