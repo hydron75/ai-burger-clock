@@ -259,6 +259,7 @@ internal static class QuotaEarlyResetUiChecks
                 detail.Contains("사용 17% → 0%", StringComparison.Ordinal) &&
                 detail.Contains("이전 리셋 예정", StringComparison.Ordinal) && detail.Contains("다음 리셋 예정", StringComparison.Ordinal),
                 "Provider detail includes the session-only early reset values and both reset times through the shared model");
+            context.RefreshStatus(false);
             var providerBox = context.StatusWindow.QuotaView.Controls.OfType<Panel>()
                 .Single(box => box.Name == "ClaudeQuotaBox");
             var heading = providerBox.Controls.OfType<Label>().First();
