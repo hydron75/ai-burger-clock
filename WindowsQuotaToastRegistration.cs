@@ -171,7 +171,8 @@ internal static class WindowsToastShortcut
         try
         {
             ((IPersistFile)link).Load(path, 0);
-            var buffer = new StringBuilder(32768);
+            // Keep room for an extra character so a longer target cannot match by truncation.
+            var buffer = new StringBuilder(Math.Max(1024, executable.Length + 2));
             ((IShellLinkW)link).GetPath(buffer, buffer.Capacity, IntPtr.Zero, 4);
             if (!string.Equals(buffer.ToString(), executable, StringComparison.OrdinalIgnoreCase)) return false;
             buffer.Clear(); ((IShellLinkW)link).GetArguments(buffer, buffer.Capacity);
@@ -180,9 +181,12 @@ internal static class WindowsToastShortcut
             if (!string.Equals(buffer.ToString(), Path.GetDirectoryName(executable), StringComparison.OrdinalIgnoreCase)) return false;
             var properties = (IPropertyStore)link;
             var appKey = new PropertyKey(PropertyFormat, 5); var clsKey = new PropertyKey(PropertyFormat, 26);
-            properties.GetValue(ref appKey, out var app); properties.GetValue(ref clsKey, out var cls);
-            try { return app.StringValue == id.Aumid && cls.GuidValue == id.Clsid; }
-            finally { app.Dispose(); cls.Dispose(); }
+            properties.GetValue(ref appKey, out var app);
+            using (app)
+            {
+                properties.GetValue(ref clsKey, out var cls);
+                using (cls) return app.StringValue == id.Aumid && cls.GuidValue == id.Clsid;
+            }
         }
         finally { Marshal.FinalReleaseComObject(link); }
     }

@@ -99,12 +99,17 @@ internal sealed class StatusWindow : Form
         quotaButton.Click += (_, _) =>
         {
             statusDetails.Hide();
-            quotaMode = !quotaMode;
-            quotaView.Visible = quotaMode;
-            foreach (var panel in statusPanels) panel.Visible = !quotaMode;
-            titleLabel.Text = quotaMode ? QuotaPanelModel.AccessibleName : StatusPanelModel.Title;
-            quotaButton.Text = quotaMode ? QuotaPanelModel.ShowStatus : QuotaPanelModel.ShowQuotas;
-            SetQuotaCaption();
+            SuspendLayout();
+            try
+            {
+                quotaMode = !quotaMode;
+                quotaView.Visible = quotaMode;
+                foreach (var panel in statusPanels) panel.Visible = !quotaMode;
+                titleLabel.Text = quotaMode ? QuotaPanelModel.AccessibleName : StatusPanelModel.Title;
+                quotaButton.Text = quotaMode ? QuotaPanelModel.ShowStatus : QuotaPanelModel.ShowQuotas;
+                SetQuotaCaption();
+            }
+            finally { ResumeLayout(false); }
             FitWorkArea(workingArea ?? Screen.FromControl(this).WorkingArea);
         };
         Controls.Add(quotaButton);
@@ -312,11 +317,19 @@ internal sealed class StatusWindow : Form
     internal void FitWorkArea(Rectangle area)
     {
         workingArea = area;
-        AutoScrollPosition = Point.Empty;
-        foreach (var control in footerControls) control.Top += quotaFooterOffset;
-        quotaFooterOffset = 0;
-        AutoScrollMinSize = Size.Empty;
-        AutoScroll = false;
+        SuspendLayout();
+        try
+        {
+            AutoScrollPosition = Point.Empty;
+            if (quotaFooterOffset != 0)
+            {
+                foreach (var control in footerControls) control.Top += quotaFooterOffset;
+                quotaFooterOffset = 0;
+            }
+            AutoScrollMinSize = Size.Empty;
+            AutoScroll = false;
+        }
+        finally { ResumeLayout(false); }
         PerformLayout();
         int height = Math.Max((int)Math.Round(fullClientHeight * DeviceDpi / 96d),
             Controls.Cast<Control>().Max(control => control.Bottom) + 4);
@@ -326,18 +339,20 @@ internal sealed class StatusWindow : Form
         int gap = (int)Math.Round(6 * DeviceDpi / 96d);
         int quotaTop = timeZoneLabel.Bottom + gap;
         bool fitQuotaFooter = quotaMode && checkedLabel.Top - Math.Max(0, height - available) - gap > quotaTop;
-        ClientSize = new Size(width, Math.Min(height, available));
-        if (height > available)
+        SuspendLayout();
+        try
         {
-            if (!fitQuotaFooter)
+            if (height > available)
             {
-                AutoScroll = true;
-                AutoScrollMinSize = new Size(0, height);
+                width += SystemInformation.VerticalScrollBarWidth;
+                if (!fitQuotaFooter)
+                {
+                    AutoScroll = true;
+                    AutoScrollMinSize = new Size(0, height);
+                }
             }
-            ClientSize = new Size(width + SystemInformation.VerticalScrollBarWidth, available);
-        }
-        if (quotaMode)
-        {
+            ClientSize = new Size(width, Math.Min(height, available));
+            if (!quotaMode) return;
             // Hidden children are not scrolled like visible status controls; restore
             // the quota origin from the unchanged header before assigning its height.
             quotaView.Top = quotaTop;
@@ -351,7 +366,7 @@ internal sealed class StatusWindow : Form
             }
             quotaView.Height = Math.Max(1, checkedLabel.Top - gap - quotaView.Top);
         }
-        PerformLayout();
+        finally { ResumeLayout(performLayout: true); }
     }
 
     internal static string FormatRemaining(TimeSpan remaining) => DisplayFormatting.FormatRemaining(remaining);

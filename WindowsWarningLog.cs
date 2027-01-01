@@ -24,7 +24,7 @@ internal sealed class WindowsWarningLog
     {
         try
         {
-            byte[] line = EncodeLine(message);
+            ReadOnlySpan<byte> line = EncodeLine(message);
             lock (gate)
             {
                 Directory.CreateDirectory(directory);
@@ -52,18 +52,20 @@ internal sealed class WindowsWarningLog
         }
     }
 
-    private static byte[] EncodeLine(string message)
+    private static ReadOnlySpan<byte> EncodeLine(string message)
     {
         string prefix = "[" + DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
             + "] WARN ";
         string singleLine = string.Concat(message.Select(character =>
             char.IsControl(character) || character is '\u2028' or '\u2029' ? ' ' : character));
-        byte[] line = new byte[MaximumFileBytes];
+        int prefixBytes = Utf8.GetByteCount(prefix);
+        int available = MaximumFileBytes - prefixBytes - 1; // Reserve the final LF.
+        int contentBytes = Utf8.GetByteCount(singleLine);
+        byte[] line = new byte[prefixBytes + Math.Min(contentBytes, available) + 1];
         int written = Utf8.GetBytes(prefix.AsSpan(), line);
-        int available = MaximumFileBytes - written - 1; // Include the final LF in the limit.
-        if (Utf8.GetByteCount(singleLine) <= available)
+        if (contentBytes <= available)
         {
-            written += Utf8.GetBytes(singleLine.AsSpan(), line.AsSpan(written, available));
+            written += Utf8.GetBytes(singleLine.AsSpan(), line.AsSpan(written));
         }
         else
         {
@@ -76,7 +78,6 @@ internal sealed class WindowsWarningLog
             written += Utf8.GetBytes(truncated.AsSpan(), line.AsSpan(written, suffixBytes));
         }
         line[written++] = (byte)'\n';
-        Array.Resize(ref line, written);
-        return line;
+        return line.AsSpan(0, written);
     }
 }

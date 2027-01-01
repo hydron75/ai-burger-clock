@@ -63,7 +63,6 @@ internal sealed class StatisticsWindow : Form
         Shown += async (_, _) => await RefreshAsync();
         period.SelectedIndexChanged += async (_, _) => await RefreshAsync();
         refresh.Click += async (_, _) => await RefreshAsync();
-        FormClosed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
         ResumeLayout(false);
         PerformLayout();
     }
@@ -127,6 +126,11 @@ internal sealed class StatisticsWindow : Form
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing && !lifetime.IsCancellationRequested)
+        {
+            lifetime.Cancel();
+            lifetime.Dispose();
+        }
         base.Dispose(disposing);
         if (disposing) formFont.Dispose();
     }
@@ -137,12 +141,14 @@ internal sealed class StatisticsWindow : Form
         try
         {
             grid.Rows.Clear();
+            var empty = new DataGridViewCellStyle { ForeColor = Color.Gray };
+            var measured = new DataGridViewCellStyle { ForeColor = Color.FromArgb(40, 40, 40) };
             foreach (StatisticsRow row in rows)
             {
                 EventCounts c = row.Counts;
                 int index = grid.Rows.Add(WindowsProviderNames.Provider(row.Provider), row.Group, StatisticsText.SampleSize(c),
                     c.Cell(c.Success), c.Cell(c.Slow), c.Cell(c.Error), c.Cell(c.Interrupted), c.Cell(c.Adverse));
-                grid.Rows[index].DefaultCellStyle.ForeColor = c.Total == 0 ? Color.Gray : Color.FromArgb(40, 40, 40);
+                grid.Rows[index].DefaultCellStyle = c.Total == 0 ? empty : measured;
                 grid.Rows[index].Cells[1].ToolTipText = row.Group;
                 if (StatisticsText.IsSmallSample(c)) grid.Rows[index].Cells[2].ToolTipText = StatisticsText.SmallSampleNote;
             }

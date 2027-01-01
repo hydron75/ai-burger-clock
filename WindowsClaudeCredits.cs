@@ -117,7 +117,11 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             }
             File.Move(temp, path, overwrite: true);
         }
-        finally { File.Delete(temp); }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
     }
 
     internal void Start()

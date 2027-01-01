@@ -421,7 +421,7 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
             }
             AutoScrollMinSize = new Size(0, Scale(Math.Max(0, y - 6)));
             ResumeLayout();
-            PerformLayout(); // Recalculate scroll ranges after OnResize narrows the boxes.
+            PerformLayout(); // Recalculate scroll ranges after the boxes narrow.
         }
         for (int i = 0; credits is not null && i < credits.Rows.Count; i++)
         {
@@ -500,12 +500,6 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
     internal static string ResetCountdown(DateTimeOffset? reset, DateTimeOffset now) =>
         DisplayFormatting.ResetCountdown(reset, now);
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        foreach (var box in Controls.OfType<Panel>()) box.Width = ClientSize.Width;
-    }
-
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
@@ -513,11 +507,14 @@ internal sealed partial class AccountQuotaView : Panel, IMessageFilter
         sizingBoxes = true;
         try
         {
-            foreach (var box in Controls.OfType<Panel>())
+            int padding = Scale(16);
+            foreach (Control control in Controls)
             {
-                box.Width = ClientSize.Width;
+                if (control is not Panel box) continue;
+                if (box.Width != ClientSize.Width) box.Width = ClientSize.Width;
+                int width = Math.Max(0, box.ClientSize.Width - padding);
                 foreach (Control child in box.Controls)
-                    child.Width = Math.Max(0, box.ClientSize.Width - Scale(16));
+                    if (child.Width != width) child.Width = width;
             }
         }
         finally { sizingBoxes = false; }

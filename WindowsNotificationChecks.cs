@@ -79,6 +79,19 @@ internal static class WindowsNotificationChecks
                 "later dispatches and process restarts reuse the persisted asset");
             Check(new WindowsNotificationImages(Path.Combine(directory, "images")).Get(ToolTipIcon.Warning) == warning,
                 "a new sender can reuse a warning image after the old sender exits");
+            string infoPath = new Uri(info!).LocalPath;
+            foreach (byte[] corrupt in new[] { Array.Empty<byte>(), infoBytes[..24], infoBytes[..^20] })
+            {
+                File.WriteAllBytes(infoPath, corrupt);
+                int submitted = 0, fallback = 0;
+                new WindowsQuotaNotificationDelivery(request =>
+                {
+                    string xml = WindowsQuotaToastSender.Content(request, images.Get(request.Icon));
+                    if (!XDocument.Parse(xml).Descendants("image").Any()) submitted++;
+                }, _ => fallback++, _ => { }).Send(requests[0]);
+                Check(submitted == 1 && fallback == 0 && File.ReadAllBytes(infoPath).SequenceEqual(corrupt),
+                    "a missing PNG body or trailer permits a text-only toast without replacing the file");
+            }
             string blockedImages = Path.Combine(directory, "blocked-images");
             File.WriteAllText(blockedImages, "preserve");
             Check(new WindowsNotificationImages(blockedImages).Get(ToolTipIcon.Info) is null && File.ReadAllText(blockedImages) == "preserve",
