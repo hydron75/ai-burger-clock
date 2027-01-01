@@ -9,16 +9,16 @@ internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dat
     private bool reading;
     private bool disposed;
 
-    // StatusMonitor supplies the outer deadline. Only start the DOM budget once navigation completes.
+    // StatusMonitor's deadline starts before dispatch. Don't queue behind credit or Gemini reads.
     public Task<AiStudioPageText?> ReadAsync(CancellationToken cancellationToken) =>
-        WindowsWebProfile.ReadHiddenAsync(token => dispatcher.InvokeAsync<AiStudioPageText?>(
-            _ => ReadOnUiAsync(token)), StatusMonitor.AiStudioRequestTimeout, cancellationToken);
+        WindowsWebProfile.WaitWithinAsync(dispatcher.InvokeAsync<AiStudioPageText?>(
+            _ => ReadOnUiAsync(cancellationToken)), cancellationToken);
 
     private async ValueTask<AiStudioPageText?> ReadOnUiAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(disposed, this);
-        // Native creation may still own this profile after the shared queue moves on.
+        // Native creation may still own this profile after the caller times out.
         if (reading) return null;
         reading = true;
         try

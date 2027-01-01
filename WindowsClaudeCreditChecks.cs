@@ -368,6 +368,34 @@ internal static class WindowsApiCreditChecks
         check(page is null && !pending.Task.IsCompleted, "the AI Studio DOM deadline includes a pending script");
     }
 
+    private static void CheckAiStudioDispatch(Control dispatcher, Action<bool, string> check)
+    {
+        _ = dispatcher.Handle;
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = WindowsWebProfile.ReadHiddenAsync(_ => release.Task, Timeout.InfiniteTimeSpan, default);
+        try
+        {
+            // The disposed guard proves we reached ReadOnUiAsync without creating a WebView.
+            var studio = new WindowsAiStudioStatusReader(dispatcher, Path.GetTempPath());
+            studio.Dispose();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var read = studio.ReadAsync(deadline.Token);
+            SpinWait.SpinUntil(() =>
+            {
+                Application.DoEvents();
+                return read.IsCompleted || deadline.IsCancellationRequested;
+            }, TimeSpan.FromSeconds(5));
+            check(!held.IsCompleted && read.Exception?.GetBaseException() is ObjectDisposedException error &&
+                error.ObjectName == typeof(WindowsAiStudioStatusReader).FullName,
+                "AI Studio reaches its UI reader while another hidden provider holds the queue");
+        }
+        finally
+        {
+            release.SetResult(true);
+            held.GetAwaiter().GetResult();
+        }
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -590,6 +618,7 @@ internal static class WindowsApiCreditChecks
                 Task.Run(() => CheckProfileJunctionAsync(dispatcher, Check)).GetAwaiter().GetResult();
                 CheckLoginMenu(dispatcher, Check);
                 CheckCreditBars(Check);
+                CheckAiStudioDispatch(dispatcher, Check);
             }
             catch (Exception ex) { error = ex; }
         });

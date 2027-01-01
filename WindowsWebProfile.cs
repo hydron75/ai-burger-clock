@@ -14,7 +14,7 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
     private bool environmentNeedsReplacement;
 
     private static readonly SemaphoreSlim hiddenReads = new(1, 1);
-    // Allow for all four other readers (3 x 30s plus AI Studio's 60s) and their cleanup.
+    // Credit and Gemini reads can wait behind three other 30s reads and their cleanup.
     private static readonly TimeSpan QueueTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan CleanupGrace = TimeSpan.FromSeconds(2);
 
@@ -45,7 +45,7 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
         hiddenReads.Release();
     }
 
-    protected static async Task<T> WaitWithinAsync<T>(Task<T> task, CancellationToken token)
+    internal static async Task<T> WaitWithinAsync<T>(Task<T> task, CancellationToken token)
     {
         try { return await task.WaitAsync(token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
