@@ -6,6 +6,10 @@ namespace AiBurgerClock;
 // Explicit developer-only check; no Windows clock changes. Registry checking is separately opt-in.
 internal static class SmokeTest
 {
+    // The second line can be either "전환까지 HH:mm" or the shorter "HH:mm 후".
+    internal static string? TrayCountdown(string tooltip) =>
+        tooltip.Split('\n').ElementAtOrDefault(1)?.Split(' ').FirstOrDefault(part => part.Contains(':'));
+
     public static int Run(bool verifyAutoStart, string? reportDirectory)
     {
         var now = new DateTimeOffset(2026, 9, 19, 9, 59, 58, TimeSpan.FromHours(9));
@@ -91,7 +95,7 @@ internal static class SmokeTest
                         context.ShowWindow(); // Must not consume the transition before the timer can notify.
                         Check(context.StatusWindow.Visible, "Status window opens");
                         Check(context.TrayIcon.Icon != oldIcon && context.TrayIcon.Text.Contains("FULL THROTTLE"), "Icon and tooltip change at Saturday 10:00");
-                        Check(context.TrayIcon.Text.Contains("60:00:00"), "Weekend countdown is 60 hours");
+                        Check(TrayCountdown(context.TrayIcon.Text) == "60:00", "Weekend tray countdown shows 60 hours without seconds");
                         Check(notifications.SequenceEqual(new[] { AgentState.FullThrottle }), "Open-at-transition requests exactly one FULL notification");
                         Check(transitionApplyOrder[0], "FULL event follows schedule UI and native notification, before icon update");
                         Check(context.TrayIcon.BalloonTipTitle == "FULL THROTTLE 시작", "Native FULL notification title");
@@ -100,7 +104,15 @@ internal static class SmokeTest
                         await SmokeUiProbe.SettleAsync(context.StatusWindow);
                         RenderAndCheckLayout(context.StatusWindow, "full-throttle.png", reportDirectory);
                         await StatusToolTipUiChecks.RunAsync(context.StatusWindow, reportDirectory, Check);
+                        now = now.AddSeconds(1);
                         context.RefreshStatus(true);
+                        string minuteTooltip = context.TrayIcon.Text;
+                        Check(TrayCountdown(minuteTooltip) == "59:59", "Tray countdown changes at the remaining-minute boundary");
+                        now = now.AddSeconds(1);
+                        context.RefreshStatus(true);
+                        Check(context.TrayIcon.Text == minuteTooltip && context.StatusWindow.Controls.OfType<Label>()
+                            .Any(label => label.Text.EndsWith("59:59:58", StringComparison.Ordinal)),
+                            "Tray tooltip stays stable within a minute while the status countdown advances in seconds");
                         Check(notifications.Count == 1, "Refresh does not duplicate notification");
                         context.StatusWindow.Close();
                         Check(!context.StatusWindow.Visible && !context.StatusWindow.IsDisposed && context.TrayIcon.Visible, "Close hides the window and preserves the tray");
@@ -111,7 +123,7 @@ internal static class SmokeTest
                         context.RefreshStatus(true); // Equivalent to a timer tick after sleep/resume.
                         Check(notifications.SequenceEqual(new[] { AgentState.FullThrottle, AgentState.BurgerTime }), "Resume across boundary requests one BURGER notification");
                         Check(transitionApplyOrder[1], "BURGER event follows schedule UI and native notification, before icon update");
-                        Check(context.TrayIcon.Text.Contains("BURGER TIME") && context.TrayIcon.Text.Contains("12:00:00"), "Monday 22:00 switches to BURGER with 12-hour countdown");
+                        Check(context.TrayIcon.Text.Contains("BURGER TIME") && TrayCountdown(context.TrayIcon.Text) == "12:00", "Monday 22:00 switches to BURGER with 12-hour countdown");
                         Check(context.TrayIcon.BalloonTipTitle == "BURGER TIME 시작", "Native BURGER notification title");
                         Check(balloonRequests.Count == 2 && balloonRequests[1] is { Title: "BURGER TIME 시작", Icon: ToolTipIcon.Warning, Timeout: 6000 },
                             "BURGER notification reaches the fake balloon transport with unchanged duration and styling");

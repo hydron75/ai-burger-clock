@@ -519,7 +519,7 @@ namespace AiBurgerClock
                 ReplaceTrayIcon(result.Appearance);
                 currentAppearance = result.Appearance;
             }
-            string tooltip = TrayPresentation.Tooltip(result.Schedule, result.Providers, WindowsProviderNames.Provider);
+            string tooltip = TrayPresentation.Tooltip(result.Schedule, result.Providers, WindowsProviderNames.Provider, minutePrecision: true);
             if (trayIcon.Text != tooltip) trayIcon.Text = tooltip;
             foreach (ProviderAlert alert in result.ProviderAlerts)
                 pendingProviderAlerts[alert.Provider] = alert;

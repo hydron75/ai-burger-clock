@@ -260,7 +260,7 @@ PR #14에서 HTTP 설정, 알림 문구, 네트워크 재조회 제한은 이미
     - 공휴일 토글: Mac은 같은 값이면 무시합니다.
 - 7a 범위에서 확인한 양쪽 차이
   - 매초 갱신·알림 판정은 양쪽이 사실상 같습니다. 전환 감지, Provider 알림 허용 조건 `(notify || notifyProviders) && !changed`, 아이콘 상태 변경 감지가 그렇습니다.
-  - Mac Tooltip의 분 단위 표시(35-1절)와 Windows의 초 단위 표시는 호스트 옵션으로 남깁니다(`TrayPresentation.Tooltip`의 `minutePrecision`).
+  - 7a 당시에는 Mac만 Tooltip에 분 단위를 썼습니다(35-1절). 현재는 Windows와 Mac 모두 `TrayPresentation.Tooltip`에 `minutePrecision: true`를 넘깁니다.
   - Mac의 공휴일 알림 양보 판정(`providerNotificationSerial`)은 #24에서 Windows와 같게 맞췄습니다.
 
 ### 4-3. 7a 판정 엔진 API (초안 → #31 Windows 리뷰 → 7a 구현)
@@ -319,7 +319,7 @@ internal sealed class StatusTicker
 
 **호스트에 남는 것**
 - 알림 표시: Windows 풍선(Info/Warning 아이콘), Mac UNNotification.
-- 아이콘 교체, Tooltip 문자열(Windows 초 단위, Mac 분 단위), 메뉴 줄, 패널 갱신.
+- 아이콘 교체, Tooltip 문자열(Windows·Mac 모두 분 단위), 메뉴 줄, 패널 갱신.
 - 1초 타이머, 모니터 이벤트를 UI 스레드로 넘기기, 종료 중 무시.
 - Windows 검사용 이벤트(`TransitionNotificationRequested`, `ProviderNotificationRequested`): 결과로부터 호스트가 계속 냅니다.
 

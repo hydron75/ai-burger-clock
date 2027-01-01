@@ -24,7 +24,7 @@ internal static class HolidayUiChecks
         context.RefreshStatus(false);
         setNow(Kst(5, 23, 10));
         context.RefreshStatus(true);
-        Check(context.TrayIcon.Text.Contains("84:00:00") && context.TrayIcon.Text.Contains("공휴일"),
+        Check(SmokeTest.TrayCountdown(context.TrayIcon.Text) == "84:00" && context.TrayIcon.Text.Contains("공휴일"),
             "Memorial Day extends FULL countdown to Tuesday 22:00 KST (84 hours)");
         Check(transitions.SequenceEqual(new[] { AgentState.FullThrottle }) && context.TrayIcon.BalloonTipText.Contains("공휴일"),
             "Holiday extended FULL emits one schedule notification with holiday reason");
