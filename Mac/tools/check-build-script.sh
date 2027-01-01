@@ -225,7 +225,7 @@ mkdir -p "$work/lock/Mac" "$work/lock/artifacts/mac-build"
   echo "task_script_dir='$work/lock/Mac'"
   grep '^task_lock=' "$script"
   for name in task_lock_is_ours task_lock_build task_require_lock task_restore_bundle task_on_exit; do
-    grep "^$name() {.*}\$" "$script" || function_source "$name"
+    function_source "$name"
   done
   echo 'task_bundle_set_aside=false task_xcode_mismatch_used=false'
   echo 'trap task_on_exit EXIT'
