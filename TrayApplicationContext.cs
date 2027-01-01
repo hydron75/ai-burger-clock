@@ -56,6 +56,7 @@ namespace AiBurgerClock
         private readonly UsageStore store;
         private readonly HttpClient? ownedHttpClient; // Null when the caller supplied the client.
         private readonly StatusMonitor? monitor;
+        private readonly WindowsAiStudioStatusReader? aiStudio;
         private readonly WindowsApiCredits? credits;
         private readonly AccountQuotaMonitor? quotaMonitor;
         private readonly WindowsQuotaExportService? mobileExport;
@@ -208,7 +209,7 @@ namespace AiBurgerClock
                 }
                 HttpClient httpClient = statusHttpClient ?? ownedHttpClient!;
                 _ = statusWindow.Handle; // Hidden marshal target; polling never touches WinForms from worker threads.
-                var aiStudio = statusHttpClient is null
+                aiStudio = statusHttpClient is null
                     ? new WindowsAiStudioStatusReader(statusWindow, Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!)
                     : null; // Synthetic HTTP fixtures do not create a browser.
                 monitor = new StatusMonitor(new ProviderStatusClient(httpClient, this.utcNow, WarningLog.Write), store, this.utcNow,
@@ -1090,6 +1091,7 @@ namespace AiBurgerClock
                 Interlocked.Increment(ref quotaEarlyResetNotificationEpoch);
                 quotaMonitor?.Dispose();
                 monitor?.Dispose();
+                aiStudio?.Dispose();
                 ownedHttpClient?.Dispose();
                 statisticsWindow?.Dispose();
                 timer.Stop();

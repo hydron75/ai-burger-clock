@@ -2,8 +2,8 @@ using Microsoft.Web.WebView2.Core;
 
 namespace AiBurgerClock;
 
-// A separate instance per WebView profile. Only controller creation, browser
-// lifetime and owned-directory cleanup are shared between Windows readers.
+// A separate instance per WebView profile. Hidden readers share only admission,
+// never environments, cookies or directories.
 internal abstract class WindowsWebProfile(string dataDirectory, string profileName) : IDisposable
 {
     protected static readonly TimeSpan ViewTimeout = TimeSpan.FromSeconds(30);
@@ -12,6 +12,33 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
     private readonly Dictionary<uint, TaskCompletionSource> browserExits = new();
     private Task<CoreWebView2Environment>? environment;
     private bool environmentNeedsReplacement;
+
+    private static readonly SemaphoreSlim hiddenReads = new(1, 1);
+
+    internal static async Task<T> ReadHiddenAsync<T>(Func<CancellationToken, Task<T>> read,
+        TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        // Waiting behind another provider must not spend this view's navigation budget.
+        await hiddenReads.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        return await WaitWithinAsync(ReadAndReleaseAsync(), deadline.Token).ConfigureAwait(false);
+
+        async Task<T> ReadAndReleaseAsync()
+        {
+            try
+            {
+                deadline.CancelAfter(timeout);
+                deadline.Token.ThrowIfCancellationRequested();
+                return await read(deadline.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                // A caller can time out while native creation is still running. Only
+                // the UI continuation that closes the controller can admit the next view.
+                hiddenReads.Release();
+            }
+        }
+    }
 
     protected static async Task<T> WaitWithinAsync<T>(Task<T> task, CancellationToken token)
     {
@@ -44,7 +71,7 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
         {
             // A runtime update can retire the binary behind a cached environment.
             // Retain its exit handler until the old browser has released the profile.
-            environmentNeedsReplacement = true;
+            if (!token.IsCancellationRequested && !host.IsDisposed) environmentNeedsReplacement = true;
             throw;
         }
         try

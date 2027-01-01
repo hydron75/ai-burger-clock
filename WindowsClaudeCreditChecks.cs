@@ -281,6 +281,64 @@ internal static class WindowsApiCreditChecks
         }
     }
 
+    private static async Task CheckHiddenReadsAsync(Action<bool, string> check)
+    {
+        // Stand in for native creation that outlives its caller's cancellation.
+        var close = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var first = new CancellationTokenSource();
+        var active = WindowsWebProfile.ReadHiddenAsync(_ => close.Task, Timeout.InfiniteTimeSpan, first.Token);
+        first.Cancel();
+        try { await active; }
+        catch (OperationCanceledException) when (first.IsCancellationRequested) { }
+        check(active.IsCanceled, "the caller can leave before the native controller closes");
+
+        using var waiting = new CancellationTokenSource();
+        bool started = false;
+        var cancelled = WindowsWebProfile.ReadHiddenAsync(_ =>
+        {
+            started = true;
+            return Task.FromResult(0);
+        }, Timeout.InfiniteTimeSpan, waiting.Token);
+        waiting.Cancel();
+        try { await cancelled; }
+        catch (OperationCanceledException) when (waiting.IsCancellationRequested) { }
+        check(cancelled.IsCanceled && !started, "cancelled queue entries never create a view");
+
+        var budget = TimeSpan.FromMilliseconds(50);
+        var queued = WindowsWebProfile.ReadHiddenAsync(token => Task.FromResult(!token.IsCancellationRequested),
+            budget, CancellationToken.None);
+        await Task.Delay(budget * 2);
+        check(!queued.IsCompleted, "no overlapping native creation and no view timeout while queued");
+        close.SetResult(0);
+        check(await queued.WaitAsync(TimeSpan.FromSeconds(3)), "the admitted view gets a fresh timeout");
+
+        var login = CreditSite.Claude.Parse(new(ApiCreditPages.ClaudeUrl, "Sign in"));
+        var loading = CreditSite.Claude.Parse(new(ApiCreditPages.ClaudeUrl, "Billing"));
+        long? since = null;
+        bool Done(ApiCreditParseResult result, int ms) => WindowsCreditWeb.HiddenReadComplete(result, ms, ref since);
+        check(!Done(login, 500) && !Done(login, 2499) && Done(login, 2500), "require two seconds of continuous sign-in");
+        check(!Done(loading, 3000) && !Done(login, 3500) && !Done(login, 5000),
+            "an incomplete billing page resets login confirmation");
+        check(!Done(loading, 11999) && Done(loading, 12000), "keep the full wait for incomplete billing data");
+
+        const string valid = """{"language":"en","tier":"test","banner":"","components":[],"incidents":[]}""";
+        int calls = 0;
+        var page = await WindowsAiStudioStatusReader.ReadDomAsync(() => true,
+            () => Task.FromResult(++calls == 1 ? "null" : valid), default);
+        check(page?.Tier == "test" && calls == 2, "AI Studio waits for a rendered page");
+        bool allowed = true;
+        page = await WindowsAiStudioStatusReader.ReadDomAsync(() => allowed, () =>
+        {
+            allowed = false;
+            return Task.FromResult(valid);
+        }, default);
+        check(page is null, "discard a script result after navigation");
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        page = await WindowsAiStudioStatusReader.ReadDomAsync(() => true, () => pending.Task, default, budget)
+            .WaitAsync(TimeSpan.FromSeconds(3));
+        check(page is null && !pending.Task.IsCompleted, "the AI Studio DOM deadline includes a pending script");
+    }
+
     internal static async Task<int> RunAsync()
     {
         int count = 0;
@@ -291,6 +349,7 @@ internal static class WindowsApiCreditChecks
         }
 
         await CheckCreditOrderingAsync(Check);
+        await CheckHiddenReadsAsync(Check);
         using (var f = new WindowsQuotaExportChecks.Fixture())
         using (var monitor = new ApiCreditMonitor(new SyntheticReader(), utcNow: f.Time.GetUtcNow))
         {

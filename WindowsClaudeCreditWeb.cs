@@ -70,17 +70,14 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
     {
         var target = site == CreditSite.Google ? site.ForAccount(url) : site;
         if (provider != site.Provider || target is null || url != target.Url) return ApiCreditPageLoad.LoadFailed;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ViewTimeout);
-        var token = timeout.Token;
         try
         {
-            var read = dispatcher.InvokeAsync<ApiCreditPageLoad>(async _ =>
+            return await ReadHiddenAsync(token => dispatcher.InvokeAsync<ApiCreditPageLoad>(async _ =>
             {
+                token.ThrowIfCancellationRequested();
                 using var host = new HiddenHost();
                 return await ReadAsync(target, host, null, token);
-            }, token);
-            return await WaitWithinAsync(read, token).ConfigureAwait(false);
+            }), ViewTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return ApiCreditPageLoad.LoadFailed; }
@@ -134,6 +131,15 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https"
             ? "https://" + uri.IdnHost + "/" : null;
 
+    // Only confirmed login walls on the billing page can shorten a hidden read.
+    // A redirect, an empty table or a different parse failure breaks the streak.
+    internal static bool HiddenReadComplete(ApiCreditParseResult parsed, long elapsed, ref long? loginSince)
+    {
+        if (parsed.Failure?.Kind != ApiCreditFailureKind.LoginRequired) loginSince = null;
+        else loginSince ??= elapsed;
+        return parsed.IsSuccess || elapsed >= 12000 || elapsed - loginSince >= 2000;
+    }
+
     private async Task<ApiCreditPageLoad> ReadAsync(CreditSite target, Control host, Label? hint, CancellationToken token,
         Func<bool>? away = null, Button? select = null)
     {
@@ -155,14 +161,16 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                 int generation = 0;
                 bool ready = false, failed = false, reopened = false;
                 long since = Environment.TickCount64;
+                long? loginSince = null;
                 ulong? navigation = null;
                 web.NavigationStarting += (_, e) =>
                 {
                     navigation = e.NavigationId;
+                    loginSince = null;
                     ready = failed = false;
                     generation++;
                 };
-                web.SourceChanged += (_, _) => { generation++; since = Environment.TickCount64; };
+                web.SourceChanged += (_, _) => { generation++; since = Environment.TickCount64; loginSince = null; };
                 web.NavigationCompleted += (_, e) =>
                 {
                     if (navigation != e.NavigationId) return;
@@ -227,8 +235,12 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                     var text = JsonSerializer.Deserialize(encoded, ApiCreditJsonContext.Default.String);
                     var page = new ApiCreditPageLoad(target.Url, text);
                     var parsed = target.Parse(page);
-                    if (parsed.IsSuccess || (hint is null && elapsed >= 12000)) return page;
-                    if (hint is null) continue;
+                    if (hint is null)
+                    {
+                        if (HiddenReadComplete(parsed, Environment.TickCount64 - since, ref loginSince)) return page;
+                        continue;
+                    }
+                    if (parsed.IsSuccess) return page;
                     if (parsed.Failure?.Kind == ApiCreditFailureKind.LoginRequired)
                     {
                         since = Environment.TickCount64;

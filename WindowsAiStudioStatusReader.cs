@@ -2,37 +2,35 @@ using Microsoft.Web.WebView2.Core;
 
 namespace AiBurgerClock;
 
-internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dataDirectory) : IAiStudioStatusReader
+internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dataDirectory) : IAiStudioStatusReader, IDisposable
 {
     private readonly string profilePath = Path.GetFullPath(Path.Combine(dataDirectory, "AiStudioStatusWeb"));
-    private readonly SemaphoreSlim readGate = new(1, 1);
+    private CoreWebView2Environment? environment;
+    private bool disposed;
 
-    public async Task<AiStudioPageText?> ReadAsync(CancellationToken cancellationToken)
-    {
-        var read = dispatcher.InvokeAsync<AiStudioPageText?>(ReadOnUiAsync, cancellationToken);
-        try { return await read.WaitAsync(cancellationToken).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // A native controller creation can complete after cancellation. The UI continuation
-            // still owns the host, gate and cleanup.
-            _ = read.ContinueWith(static late => { _ = late.Exception; }, CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            throw;
-        }
-    }
+    // StatusMonitor supplies the outer deadline. Only start the DOM budget once navigation completes.
+    public Task<AiStudioPageText?> ReadAsync(CancellationToken cancellationToken) =>
+        WindowsWebProfile.ReadHiddenAsync(token => dispatcher.InvokeAsync<AiStudioPageText?>(
+            _ => ReadOnUiAsync(token)), Timeout.InfiniteTimeSpan, cancellationToken);
 
     private async ValueTask<AiStudioPageText?> ReadOnUiAsync(CancellationToken token)
     {
-        await readGate.WaitAsync(token);
+        token.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(disposed, this);
         try
         {
             VerifyProfile();
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profilePath,
+            var current = environment ?? await CoreWebView2Environment.CreateAsync(userDataFolder: profilePath,
                 options: new CoreWebView2EnvironmentOptions { Language = "en-US", AllowSingleSignOnUsingOSPrimaryAccount = false });
             token.ThrowIfCancellationRequested();
-            if (!string.Equals(Path.GetFullPath(environment.UserDataFolder), profilePath, StringComparison.OrdinalIgnoreCase))
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!string.Equals(Path.GetFullPath(current.UserDataFolder), profilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                environment = null;
                 return null;
+            }
             VerifyProfile();
+            environment = current;
             using var host = new Form { ShowInTaskbar = false, ClientSize = new Size(1000, 800) }; // Never shown or activated.
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
@@ -68,18 +66,46 @@ internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dat
                 };
                 core.Navigate(ProviderStatusPages.AiStudio.AbsoluteUri);
                 if (!await loaded.Task.WaitAsync(token) || !AiStudioStatusPage.IsSource(core.Source)) return null;
-                while (AiStudioStatusPage.IsSource(core.Source))
-                {
-                    string json = await core.ExecuteScriptAsync(AiStudioStatusPage.ReadScript).WaitAsync(token);
-                    if (!AiStudioStatusPage.IsSource(core.Source)) return null;
-                    if (AiStudioStatusPage.Decode(json) is { } page) return page;
-                    await Task.Delay(300, token);
-                }
-                return null;
+                return await ReadDomAsync(() => AiStudioStatusPage.IsSource(core.Source),
+                    () => core.ExecuteScriptAsync(AiStudioStatusPage.ReadScript), token);
             }
             finally { controller.Close(); }
         }
-        finally { readGate.Release(); }
+        catch when (!token.IsCancellationRequested)
+        {
+            // A WebView2 update can retire a cached environment. Recreate on the next read.
+            environment = null;
+            throw;
+        }
+    }
+
+    internal static async Task<AiStudioPageText?> ReadDomAsync(Func<bool> isSource, Func<Task<string>> execute,
+        CancellationToken token, TimeSpan? budget = null)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(budget ?? TimeSpan.FromSeconds(12));
+        var domToken = deadline.Token;
+        int delay = 300;
+        try
+        {
+            while (isSource())
+            {
+                domToken.ThrowIfCancellationRequested();
+                string json = await execute().WaitAsync(domToken);
+                if (!isSource()) return null;
+                if (AiStudioStatusPage.Decode(json) is { } page) return page;
+                await Task.Delay(delay, domToken);
+                delay = delay == 300 ? 500 : 1000;
+            }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested) { }
+        return null;
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        environment = null;
     }
 
     private void VerifyProfile()

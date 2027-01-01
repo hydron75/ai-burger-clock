@@ -21,13 +21,10 @@ internal sealed class WindowsGeminiWebSession(Control dispatcher, string dataDir
 
     public async Task<GeminiUsagePageLoad> LoadAsync(string url, string script, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(ViewTimeout);
-        var token = deadline.Token;
         try
         {
-            var read = viewDispatcher.InvokeAsync<GeminiUsagePageLoad>(async _ => await ReadOnUiAsync(url, script, token), token);
-            return await WaitWithinAsync(read, token).ConfigureAwait(false);
+            return await ReadHiddenAsync(token => viewDispatcher.InvokeAsync<GeminiUsagePageLoad>(
+                async _ => await ReadOnUiAsync(url, script, token)), ViewTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return GeminiUsagePageLoad.LoadFailed; }
