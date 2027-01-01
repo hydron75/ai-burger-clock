@@ -211,25 +211,20 @@ done
 
 # --- One build at a time in a folder: a second one must not touch the bundle, the copy or the running app -----
 lock_line="$(grep -n '^task_lock_build$' "$script" | head -1 | cut -d: -f1)"
-require_line="$(grep -n '^task_require_lock$' "$script" | head -1 | cut -d: -f1)"
 first_guard_line="${guard_lines%% *}"
-if [[ -n "$lock_line" && "$lock_line" -lt "${first_guard_line:-0}" && -n "$require_line" &&
-      "$require_line" -gt "${shared_line:-999999}" && "$require_line" -lt "${set_aside_line:-0}" ]]; then
-  pass "the build lock is taken before the app may be quit and checked again before the old bundle is removed"
-else
-  fail "the build lock is not taken before the app may be quit, or not checked before the old bundle is removed"
-fi
+if [[ -n "$lock_line" && "$lock_line" -lt "${first_guard_line:-0}" ]]; then pass "the build lock is taken before the app may be quit"
+else fail "the build lock is not taken before the app may be quit"; fi
 # The lock part of the script as its own build.sh. It says "locked" and holds the lock until its standard input ends.
 mkdir -p "$work/lock/Mac" "$work/lock/artifacts/mac-build"
 { echo 'set -euo pipefail'
   echo "task_script_dir='$work/lock/Mac'"
   grep '^task_lock=' "$script"
-  for name in task_lock_is_ours task_lock_build task_require_lock task_restore_bundle task_on_exit; do
+  for name in task_lock_is_ours task_lock_is_left_over task_lock_build task_restore_bundle task_on_exit; do
     function_source "$name"
   done
   echo 'task_bundle_set_aside=false task_xcode_mismatch_used=false'
   echo 'trap task_on_exit EXIT'
-  echo 'task_lock_build; task_require_lock; echo locked; read -r || true'
+  echo 'task_lock_build; echo locked; read -r || true'
 } > "$work/lock/build.sh"
 lock="$work/lock/artifacts/mac-build/build.lock"
 mkfifo "$work/lock/hold"
@@ -257,6 +252,27 @@ for left in "$gone_pid" "$fake_pid"; do
   else fail "a lock left by a killed build stopped the next one (exit $status): $output"; fi
 done
 kill "$fake_pid" 2>/dev/null; wait "$fake_pid" 2>/dev/null; fake_pid=""
+# Two builds find the same left-over lock. The stand-in ln lets the other one take it between this one's first look and
+# its turn to take over: the lock in use by then must stay.
+mkdir -p "$work/lock/other" "$work/lock/bin"
+echo 'read -r || true' > "$work/lock/other/build.sh"
+cat > "$work/lock/bin/ln" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$3" == *.takeover ]]; then rm -f "$LOCK"; /bin/ln -s "$OTHER_PID" "$LOCK"; fi
+exec /bin/ln "$@"
+STUB
+chmod +x "$work/lock/bin/ln"
+bash "$work/lock/other/build.sh" < "$work/lock/hold" &
+fake_pid=$!
+exec 8> "$work/lock/hold"
+rm -f "$lock"; ln -s "$gone_pid" "$lock"
+status=0
+output="$(PATH="$work/lock/bin:$PATH" LOCK="$lock" OTHER_PID="$fake_pid" bash "$work/lock/build.sh" </dev/null 2>&1 8>&-)" || status=$?
+if [[ "$status" -eq 2 && "$output" == *"다른 build.sh"* && "$(readlink "$lock")" == "$fake_pid" && ! -L "$lock.takeover" ]]; then
+  pass "a left-over lock that another build took first is not removed"
+else fail "a left-over lock that another build took first was removed (exit $status): $output"; fi
+exec 8>&-
+wait "$fake_pid" 2>/dev/null; fake_pid=""
 
 echo
 if [[ "$failures" -eq 0 ]]; then echo "ALL PASS"; else echo "$failures FAILED"; exit 1; fi
