@@ -84,6 +84,8 @@ internal sealed class WindowsQuotaToastActivation : IDisposable
     private readonly ManualResetEventSlim ready = new();
     private readonly ManualResetEventSlim invoked = new();
     private readonly Thread worker;
+    // A timed-out constructor must not close the events under an initializing COM thread.
+    private int signalOwners = 2;
     private Exception? failure;
     private readonly WindowsQuotaToastIdentity identity;
     private readonly Action? callbackObserved;
@@ -92,11 +94,32 @@ internal sealed class WindowsQuotaToastActivation : IDisposable
     {
         this.identity = identity;
         this.callbackObserved = callbackObserved;
-        worker = new Thread(RunServer) { IsBackground = true, Name = "Quota notification COM callback" };
-        worker.SetApartmentState(ApartmentState.MTA);
-        worker.Start();
-        if (!ready.Wait(TimeSpan.FromSeconds(10))) { stop.Set(); throw new TimeoutException("COM callback initialization timed out."); }
-        if (failure is not null) { worker.Join(); throw new InvalidOperationException("COM callback initialization failed.", failure); }
+        try
+        {
+            worker = new Thread(RunServer) { IsBackground = true, Name = "Quota notification COM callback" };
+            worker.SetApartmentState(ApartmentState.MTA);
+            worker.Start();
+        }
+        catch
+        {
+            DisposeSignals();
+            throw;
+        }
+        try
+        {
+            if (!ready.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("COM callback initialization timed out.");
+            if (failure is not null)
+            {
+                worker.Join();
+                throw new InvalidOperationException("COM callback initialization failed.", failure);
+            }
+        }
+        catch
+        {
+            stop.Set();
+            ReleaseSignals();
+            throw;
+        }
     }
 
     internal static WindowsQuotaToastActivation Start(WindowsQuotaToastIdentity identity, Action? callbackObserved = null) => new(identity, callbackObserved);
@@ -150,12 +173,24 @@ internal sealed class WindowsQuotaToastActivation : IDisposable
             if (active) Interlocked.Decrement(ref productionActive);
             if (cookie != 0) CoRevokeClassObject(cookie);
             if (initialized) CoUninitialize();
+            ReleaseSignals();
         }
     }
 
     public void Dispose()
     {
-        stop.Set(); worker.Join();
+        stop.Set();
+        worker.Join();
+        ReleaseSignals();
+    }
+
+    private void ReleaseSignals()
+    {
+        if (Interlocked.Decrement(ref signalOwners) == 0) DisposeSignals();
+    }
+
+    private void DisposeSignals()
+    {
         stop.Dispose(); ready.Dispose(); invoked.Dispose();
     }
 

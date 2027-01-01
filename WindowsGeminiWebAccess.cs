@@ -43,7 +43,11 @@ internal sealed class WindowsGeminiWebSettingsStore(string path)
             }
             File.Move(temporary, path, overwrite: true);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace AiBurgerClock;
 
@@ -56,11 +57,11 @@ internal sealed class WindowsQuotaNotificationDelivery
     private readonly Action<WindowsQuotaNotificationDeliveryEntry> record;
 
     internal WindowsQuotaNotificationDelivery(Action<WindowsNotificationRequest> toastSender,
-        Action<WindowsNotificationRequest> balloonSender, Action<WindowsQuotaNotificationDeliveryEntry>? record = null)
+        Action<WindowsNotificationRequest> balloonSender, Action<WindowsQuotaNotificationDeliveryEntry> record)
     {
         this.toastSender = toastSender ?? throw new ArgumentNullException(nameof(toastSender));
         this.balloonSender = balloonSender ?? throw new ArgumentNullException(nameof(balloonSender));
-        this.record = record ?? new WindowsQuotaNotificationDeliveryLog().Write;
+        this.record = record ?? throw new ArgumentNullException(nameof(record));
     }
 
     // Submitted means the synchronous API completed, not that Windows showed a
@@ -134,6 +135,40 @@ internal sealed class WindowsQuotaNotificationDelivery
         (OutOfMemoryException or StackOverflowException or AccessViolationException);
 }
 
+// Keep toast submission and balloon fallback on the UI thread. Only allowlisted diagnostics
+// pass to the single file writer, bounded by the same history limit as the file.
+internal sealed class WindowsNotificationLogQueue
+{
+    private readonly Channel<WindowsQuotaNotificationDeliveryEntry> entries = Channel.CreateBounded<WindowsQuotaNotificationDeliveryEntry>(
+        new BoundedChannelOptions(WindowsQuotaNotificationDeliveryLog.MaximumEntries)
+        {
+            SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest
+        });
+    private readonly Task drain;
+
+    internal WindowsNotificationLogQueue(Action<WindowsQuotaNotificationDeliveryEntry> write) => drain = DrainAsync(write);
+
+    internal void Enqueue(WindowsQuotaNotificationDeliveryEntry entry) => entries.Writer.TryWrite(entry);
+
+    internal Task StopAsync()
+    {
+        entries.Writer.TryComplete();
+        return drain;
+    }
+
+    private async Task DrainAsync(Action<WindowsQuotaNotificationDeliveryEntry> write)
+    {
+        await foreach (var entry in entries.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            try { write(entry); }
+            catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+            {
+                // A diagnostic failure must not suppress subsequent records or block exit.
+            }
+        }
+    }
+}
+
 internal sealed class WindowsQuotaNotificationDeliveryLog
 {
     internal const int MaximumEntries = 256;
@@ -190,28 +225,30 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
         {
             using JsonDocument document = JsonDocument.Parse(lines[index]);
             JsonElement row = document.RootElement;
-            if (row.ValueKind != JsonValueKind.Object || row.EnumerateObject().Count() != 7 ||
-                row.EnumerateObject().Select(property => property.Name).Distinct(StringComparer.Ordinal).Count() != 7)
+            // Seven properties and seven required distinct names also reject duplicates.
+            if (row.ValueKind != JsonValueKind.Object || row.GetPropertyCount() != 7)
                 throw new InvalidDataException("Invalid notification delivery fields.");
+            var hresult = row.GetProperty("HResult");
             var entry = new WindowsQuotaNotificationDeliveryEntry(
                 row.GetProperty("RecordedAtUtc").GetDateTimeOffset(),
-                ReadEnum<WindowsQuotaNotificationKind>(row, "Kind"),
+                ReadEnum<WindowsQuotaNotificationKind>(row.GetProperty("Kind")),
                 ReadProvider(row),
-                ReadEnum<WindowsQuotaNotificationTransport>(row, "Transport"),
-                ReadEnum<WindowsQuotaNotificationResult>(row, "Result"),
-                ReadEnum<WindowsQuotaNotificationReason>(row, "Reason"),
-                row.GetProperty("HResult").ValueKind == JsonValueKind.Null ? null : row.GetProperty("HResult").GetInt32());
+                ReadEnum<WindowsQuotaNotificationTransport>(row.GetProperty("Transport")),
+                ReadEnum<WindowsQuotaNotificationResult>(row.GetProperty("Result")),
+                ReadEnum<WindowsQuotaNotificationReason>(row.GetProperty("Reason")),
+                hresult.ValueKind == JsonValueKind.Null ? null : hresult.GetInt32());
             if (!Valid(entry)) throw new InvalidDataException("Invalid notification delivery metadata.");
             entries.Add(entry);
         }
         return entries;
     }
 
-    private static T ReadEnum<T>(JsonElement row, string name) where T : struct, Enum =>
-        row.GetProperty(name).ValueKind == JsonValueKind.String &&
-        Enum.TryParse(row.GetProperty(name).GetString(), ignoreCase: false, out T value) && Enum.IsDefined(value) &&
-        value.ToString() == row.GetProperty(name).GetString()
+    private static T ReadEnum<T>(JsonElement field) where T : struct, Enum
+    {
+        string? text = field.GetString();
+        return Enum.TryParse(text, ignoreCase: false, out T value) && Enum.IsDefined(value) && value.ToString() == text
             ? value : throw new InvalidDataException("Invalid notification delivery enum.");
+    }
 
     private static WindowsNotificationProvider ReadProvider(JsonElement row) => row.GetProperty("Provider").GetString() switch
     {
@@ -227,27 +264,27 @@ internal sealed class WindowsQuotaNotificationDeliveryLog
     private static byte[] Serialize(IEnumerable<WindowsQuotaNotificationDeliveryEntry> entries)
     {
         using MemoryStream stream = new();
+        using var writer = new Utf8JsonWriter(stream);
         foreach (WindowsQuotaNotificationDeliveryEntry entry in entries)
         {
-            using (Utf8JsonWriter writer = new(stream))
+            writer.WriteStartObject();
+            writer.WriteString("RecordedAtUtc", entry.RecordedAtUtc);
+            writer.WriteString("Kind", entry.Kind.ToString());
+            writer.WriteString("Provider", entry.Provider switch
             {
-                writer.WriteStartObject();
-                writer.WriteString("RecordedAtUtc", entry.RecordedAtUtc);
-                writer.WriteString("Kind", entry.Kind.ToString());
-                writer.WriteString("Provider", entry.Provider switch
-                {
-                    WindowsNotificationProvider.Xai => "xAI",
-                    WindowsNotificationProvider.Antigravity => "Antigravity",
-                    _ => entry.Provider.ToString()
-                });
-                writer.WriteString("Transport", entry.Transport.ToString());
-                writer.WriteString("Result", entry.Result.ToString());
-                writer.WriteString("Reason", entry.Reason.ToString());
-                if (entry.HResult is { } hresult) writer.WriteNumber("HResult", hresult);
-                else writer.WriteNull("HResult");
-                writer.WriteEndObject();
-            }
+                WindowsNotificationProvider.Xai => "xAI",
+                WindowsNotificationProvider.Antigravity => "Antigravity",
+                _ => entry.Provider.ToString()
+            });
+            writer.WriteString("Transport", entry.Transport.ToString());
+            writer.WriteString("Result", entry.Result.ToString());
+            writer.WriteString("Reason", entry.Reason.ToString());
+            if (entry.HResult is { } hresult) writer.WriteNumber("HResult", hresult);
+            else writer.WriteNull("HResult");
+            writer.WriteEndObject();
+            writer.Flush();
             stream.WriteByte((byte)'\n');
+            writer.Reset();
         }
         return stream.ToArray();
     }

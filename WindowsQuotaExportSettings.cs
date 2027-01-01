@@ -94,10 +94,11 @@ internal sealed class WindowsQuotaExportSettingsStore(string path) : IWindowsQuo
             }
             File.Move(temporary, filePath, overwrite: true); // Same-directory atomic replacement.
         }
-        finally
+        catch
         {
             try { File.Delete(temporary); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
         }
     }
 }

@@ -23,6 +23,7 @@ internal static class WindowsQuotaNotificationChecks
         try
         {
             Dispatch(Check);
+            QueuedDelivery(Check);
             Blocking(Check);
             KindsAndPrivateData(root, Check);
             QuotaProvidersAndAudit(root, Check);
@@ -37,6 +38,43 @@ internal static class WindowsQuotaNotificationChecks
             catch (UnauthorizedAccessException) { Console.Error.WriteLine("Temporary quota notification checks retained: " + root); }
         }
         return count;
+    }
+
+    private static void QueuedDelivery(Action<bool, string> check)
+    {
+        using var writing = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int caller = Environment.CurrentManagedThreadId, worker = 0, toasts = 0, fallback = 0;
+        var saved = new List<WindowsQuotaNotificationDeliveryEntry>();
+        var queue = new WindowsNotificationLogQueue(entry =>
+        {
+            saved.Add(entry);
+            if (saved.Count != 1) return;
+            worker = Environment.CurrentManagedThreadId;
+            writing.Set();
+            release.Wait(TimeSpan.FromSeconds(5));
+            throw new IOException("synthetic write failure");
+        });
+        var delivery = new WindowsQuotaNotificationDelivery(_ => toasts++, _ => fallback++, queue.Enqueue);
+        var alert = Alert(QuotaProvider.Gemini, recovery: true, earlyReset: false);
+        try
+        {
+            delivery.Send(alert);
+            check(writing.Wait(TimeSpan.FromSeconds(5)) && worker != caller, "file writer runs off the sender thread");
+            delivery.RecordToastFailure(alert, 123);
+            delivery.Send(alert);
+            check(!queue.StopAsync().IsCompleted, "exit waits for queued records");
+        }
+        finally
+        {
+            release.Set();
+            queue.StopAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        }
+        delivery.RecordToastFailure(alert, 456);
+        check(toasts == 2 && fallback == 0 && saved is [{ Result: WindowsQuotaNotificationResult.Submitted },
+            { Reason: WindowsQuotaNotificationReason.AsynchronousFailure, HResult: 123 },
+            { Result: WindowsQuotaNotificationResult.Submitted }],
+            "write failure preserves submission order, drains once and ignores late callbacks");
     }
 
     private static void Dispatch(Action<bool, string> check)
@@ -192,7 +230,15 @@ internal static class WindowsQuotaNotificationChecks
         finally { File.SetAttributes(log.LogPath, FileAttributes.Normal); }
         check(log.TryWrite(entry), "recording recovers after a transient failure");
 
-        string corrupt = File.ReadAllText(log.LogPath).Replace("\"Kind\":\"Recovery\"", "\"Kind\":\"PRIVATE\"", StringComparison.Ordinal);
+        string valid = File.ReadAllText(log.LogPath);
+        foreach (string duplicate in new[] { valid.Replace("\"HResult\":", "\"Kind\":"),
+            valid.Replace("\"HResult\":", "\"Kind\":\"Recovery\",\"HResult\":") })
+        {
+            File.WriteAllText(log.LogPath, duplicate);
+            check(!log.TryWrite(entry) && File.ReadAllText(log.LogPath) == duplicate,
+                "duplicate fields cannot replace required fields or extend a record");
+        }
+        string corrupt = valid.Replace("\"Kind\":\"Recovery\"", "\"Kind\":\"PRIVATE\"", StringComparison.Ordinal);
         File.WriteAllText(log.LogPath, corrupt, new UTF8Encoding(false));
         check(!log.TryWrite(entry) && File.ReadAllText(log.LogPath) == corrupt, "unexpected metadata cannot be copied into a newly written audit");
         File.WriteAllText(log.LogPath, new string('x', WindowsQuotaNotificationDeliveryLog.MaximumBytes + 1), new UTF8Encoding(false));

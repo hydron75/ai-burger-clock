@@ -40,6 +40,7 @@ namespace AiBurgerClock
         private readonly Action<QuotaNotificationAlert> showQuotaNotification;
         private readonly Action<NotifyIcon, int> showBalloonNotification;
         private readonly Action<WindowsNotificationRequest> showNotification;
+        private readonly WindowsNotificationLogQueue? notificationLog;
         private long quotaNotificationNotBefore;
         private bool quotaRecoveryEnabled;
         private bool quotaRecoverySettingsReady;
@@ -98,7 +99,8 @@ namespace AiBurgerClock
             else
             {
                 var toast = new WindowsQuotaToastSender(WindowsQuotaToastIdentity.Production);
-                var delivery = new WindowsQuotaNotificationDelivery(toast.Send, ShowFallbackNotification);
+                notificationLog = new WindowsNotificationLogQueue(new WindowsQuotaNotificationDeliveryLog().Write);
+                var delivery = new WindowsQuotaNotificationDelivery(toast.Send, ShowFallbackNotification, notificationLog.Enqueue);
                 toast.Failed = delivery.RecordToastFailure;
                 toast.Completed = CompleteNotification;
                 showNotification = delivery.Send;
@@ -1041,7 +1043,11 @@ namespace AiBurgerClock
                 try { await Task.WhenAll(pendingWrites.ToArray()); }
                 catch { /* Individual record handler already reports save failures. */ }
             }
-            finally { ExitThread(); }
+            finally
+            {
+                if (notificationLog is not null) await notificationLog.StopAsync();
+                ExitThread();
+            }
         }
 
         internal NotifyIcon TrayIcon => trayIcon;
@@ -1066,6 +1072,7 @@ namespace AiBurgerClock
             if (disposing && !disposed)
             {
                 disposed = true;
+                _ = notificationLog?.StopAsync();
                 geminiWebLifetime.Cancel();
                 geminiWebSession?.Dispose();
                 geminiWebLifetime.Dispose();
