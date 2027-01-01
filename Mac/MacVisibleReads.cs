@@ -38,6 +38,8 @@ internal sealed class MacVisibleReads(IApiCreditPageReader web, Func<bool> visib
         interrupted = false;
         if (!owed)
         {
+            // A repeat the monitor refused (30 a day) is over; the next hour's read has its own.
+            repeat = false;
             if (await wait(wake, delay, cancellationToken).ConfigureAwait(false)) return true;
             if (visible()) return false;
             owed = true;

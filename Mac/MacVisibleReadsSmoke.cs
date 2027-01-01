@@ -131,6 +131,10 @@ internal static class MacVisibleReadsSmoke
         // Past midnight, when the count starts again: the refused read is not kept until then.
         night = await new Night(130, (10, 80)) { UsedToday = ApiCreditMonitor.DailyRefreshLimit }.RunAsync();
         Check(night.Reads.Count == 0, "a read that was put off passed the daily limit.");
+        // The last read of the day is interrupted and its repeat is refused: the first read after midnight still gets its own.
+        night = await new Night(180) { UsedToday = ApiCreditMonitor.DailyRefreshLimit - 1, Interrupted = [1, 2] }.RunAsync();
+        Check(night.ReadAt(32, 152, 157) && night.State.Failure is null,
+            "a repeat refused by the daily limit took the repeat of the next day's first read.");
         night = new Night(85, (10, 80));
         night.Actions.Enqueue((40, monitor => monitor.SetProviderOff(Provider)));
         await night.RunAsync();
