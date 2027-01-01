@@ -294,17 +294,23 @@ internal static class WindowsApiCreditChecks
 
         using var waiting = new CancellationTokenSource();
         bool started = false;
-        var cancelled = WindowsWebProfile.ReadHiddenAsync(_ =>
+        Task<int> UnexpectedRead(CancellationToken _)
         {
             started = true;
             return Task.FromResult(0);
-        }, Timeout.InfiniteTimeSpan, waiting.Token);
+        }
+        var cancelled = WindowsWebProfile.ReadHiddenAsync(UnexpectedRead, Timeout.InfiniteTimeSpan, waiting.Token);
         waiting.Cancel();
         try { await cancelled; }
         catch (OperationCanceledException) when (waiting.IsCancellationRequested) { }
         check(cancelled.IsCanceled && !started, "cancelled queue entries never create a view");
 
         var budget = TimeSpan.FromMilliseconds(50);
+        var expired = WindowsWebProfile.ReadHiddenAsync(UnexpectedRead, budget, CancellationToken.None, queueTimeout: TimeSpan.Zero);
+        try { await expired; }
+        catch (TimeoutException) { }
+        check(expired.IsFaulted && !started, "a queue deadline fails without creating a view");
+
         var queued = WindowsWebProfile.ReadHiddenAsync(token => Task.FromResult(!token.IsCancellationRequested),
             budget, CancellationToken.None);
         await Task.Delay(budget * 2);
@@ -312,14 +318,37 @@ internal static class WindowsApiCreditChecks
         close.SetResult(0);
         check(await queued.WaitAsync(TimeSpan.FromSeconds(3)), "the admitted view gets a fresh timeout");
 
-        var login = CreditSite.Claude.Parse(new(ApiCreditPages.ClaudeUrl, "Sign in"));
+        // A controller that ignores cancellation must not keep the global queue blocked.
+        var stuck = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var timedOut = WindowsWebProfile.ReadHiddenAsync(_ => stuck.Task, budget, CancellationToken.None);
+            var next = WindowsWebProfile.ReadHiddenAsync(_ => Task.FromResult(true), budget, CancellationToken.None);
+            try { await timedOut.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (OperationCanceledException) when (timedOut.IsCanceled) { }
+            check(timedOut.IsCanceled && !stuck.Task.IsCompleted, "a stalled native creation times out");
+            check(await next.WaitAsync(TimeSpan.FromSeconds(5)) && !stuck.Task.IsCompleted,
+                "another provider proceeds despite stalled native creation");
+        }
+        finally { stuck.TrySetResult(0); }
+
+        var billing = CreditSite.Claude.Parse(await new SyntheticReader().LoadAsync(
+            ApiCreditProvider.Claude, ApiCreditPages.ClaudeUrl, "", default));
+        foreach (string text in new[] { "Just a moment...", "Sign in" })
+        {
+            var wall = CreditSite.Claude.Parse(new(ApiCreditPages.ClaudeUrl, text));
+            check(wall.Failure?.Kind == ApiCreditFailureKind.LoginRequired, $"{text} initially requires login");
+            bool finished = false;
+            for (int ms = 500; ms < 4000 && !finished; ms += 500)
+                finished = WindowsCreditWeb.HiddenReadComplete(wall, ms);
+            check(!finished && billing.IsSuccess && WindowsCreditWeb.HiddenReadComplete(billing, 4000),
+                $"accept billing after four seconds of {text}");
+            check(!WindowsCreditWeb.HiddenReadComplete(wall, 11999) && WindowsCreditWeb.HiddenReadComplete(wall, 12000),
+                $"wait the full twelve seconds for persistent {text}");
+        }
         var loading = CreditSite.Claude.Parse(new(ApiCreditPages.ClaudeUrl, "Billing"));
-        long? since = null;
-        bool Done(ApiCreditParseResult result, int ms) => WindowsCreditWeb.HiddenReadComplete(result, ms, ref since);
-        check(!Done(login, 500) && !Done(login, 2499) && Done(login, 2500), "require two seconds of continuous sign-in");
-        check(!Done(loading, 3000) && !Done(login, 3500) && !Done(login, 5000),
-            "an incomplete billing page resets login confirmation");
-        check(!Done(loading, 11999) && Done(loading, 12000), "keep the full wait for incomplete billing data");
+        check(!WindowsCreditWeb.HiddenReadComplete(loading, 11999) && WindowsCreditWeb.HiddenReadComplete(loading, 12000),
+            "keep the full wait for incomplete billing data");
 
         const string valid = """{"language":"en","tier":"test","banner":"","components":[],"incidents":[]}""";
         int calls = 0;

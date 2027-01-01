@@ -6,17 +6,21 @@ internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dat
 {
     private readonly string profilePath = Path.GetFullPath(Path.Combine(dataDirectory, "AiStudioStatusWeb"));
     private CoreWebView2Environment? environment;
+    private bool reading;
     private bool disposed;
 
     // StatusMonitor supplies the outer deadline. Only start the DOM budget once navigation completes.
     public Task<AiStudioPageText?> ReadAsync(CancellationToken cancellationToken) =>
         WindowsWebProfile.ReadHiddenAsync(token => dispatcher.InvokeAsync<AiStudioPageText?>(
-            _ => ReadOnUiAsync(token)), Timeout.InfiniteTimeSpan, cancellationToken);
+            _ => ReadOnUiAsync(token)), StatusMonitor.AiStudioRequestTimeout, cancellationToken);
 
     private async ValueTask<AiStudioPageText?> ReadOnUiAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(disposed, this);
+        // Native creation may still own this profile after the shared queue moves on.
+        if (reading) return null;
+        reading = true;
         try
         {
             VerifyProfile();
@@ -77,6 +81,7 @@ internal sealed class WindowsAiStudioStatusReader(Control dispatcher, string dat
             environment = null;
             throw;
         }
+        finally { reading = false; }
     }
 
     internal static async Task<AiStudioPageText?> ReadDomAsync(Func<bool> isSource, Func<Task<string>> execute,

@@ -14,30 +14,35 @@ internal abstract class WindowsWebProfile(string dataDirectory, string profileNa
     private bool environmentNeedsReplacement;
 
     private static readonly SemaphoreSlim hiddenReads = new(1, 1);
+    // Allow for all four other readers (3 x 30s plus AI Studio's 60s) and their cleanup.
+    private static readonly TimeSpan QueueTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan CleanupGrace = TimeSpan.FromSeconds(2);
 
     internal static async Task<T> ReadHiddenAsync<T>(Func<CancellationToken, Task<T>> read,
-        TimeSpan timeout, CancellationToken cancellationToken)
+        TimeSpan timeout, CancellationToken cancellationToken, TimeSpan? queueTimeout = null)
     {
         // Waiting behind another provider must not spend this view's navigation budget.
-        await hiddenReads.WaitAsync(cancellationToken).ConfigureAwait(false);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        return await WaitWithinAsync(ReadAndReleaseAsync(), deadline.Token).ConfigureAwait(false);
-
-        async Task<T> ReadAndReleaseAsync()
+        if (!await hiddenReads.WaitAsync(queueTimeout ?? QueueTimeout, cancellationToken).ConfigureAwait(false))
+            throw new TimeoutException("Timed out waiting for a hidden WebView.");
+        Task<T>? pending = null;
+        try
         {
-            try
-            {
-                deadline.CancelAfter(timeout);
-                deadline.Token.ThrowIfCancellationRequested();
-                return await read(deadline.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                // A caller can time out while native creation is still running. Only
-                // the UI continuation that closes the controller can admit the next view.
-                hiddenReads.Release();
-            }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(timeout);
+            deadline.Token.ThrowIfCancellationRequested();
+            pending = read(deadline.Token);
+            return await WaitWithinAsync(pending, deadline.Token).ConfigureAwait(false);
         }
+        finally { _ = ReleaseHiddenAsync(pending); }
+    }
+
+    private static async Task ReleaseHiddenAsync(Task? pending)
+    {
+        // Let normal cancellation close the controller first. A stuck native call
+        // keeps its own profile busy but must not block unrelated profiles forever.
+        if (pending is { IsCompleted: false })
+            await Task.WhenAny(pending, Task.Delay(CleanupGrace)).ConfigureAwait(false);
+        hiddenReads.Release();
     }
 
     protected static async Task<T> WaitWithinAsync<T>(Task<T> task, CancellationToken token)

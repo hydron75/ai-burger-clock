@@ -131,14 +131,9 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https"
             ? "https://" + uri.IdnHost + "/" : null;
 
-    // Only confirmed login walls on the billing page can shorten a hidden read.
-    // A redirect, an empty table or a different parse failure breaks the streak.
-    internal static bool HiddenReadComplete(ApiCreditParseResult parsed, long elapsed, ref long? loginSince)
-    {
-        if (parsed.Failure?.Kind != ApiCreditFailureKind.LoginRequired) loginSince = null;
-        else loginSince ??= elapsed;
-        return parsed.IsSuccess || elapsed >= 12000 || elapsed - loginSince >= 2000;
-    }
+    // A transient challenge and a sign-in page both parse as LoginRequired.
+    internal static bool HiddenReadComplete(ApiCreditParseResult parsed, long elapsed) =>
+        parsed.IsSuccess || elapsed >= 12000;
 
     private async Task<ApiCreditPageLoad> ReadAsync(CreditSite target, Control host, Label? hint, CancellationToken token,
         Func<bool>? away = null, Button? select = null)
@@ -161,16 +156,14 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                 int generation = 0;
                 bool ready = false, failed = false, reopened = false;
                 long since = Environment.TickCount64;
-                long? loginSince = null;
                 ulong? navigation = null;
                 web.NavigationStarting += (_, e) =>
                 {
                     navigation = e.NavigationId;
-                    loginSince = null;
                     ready = failed = false;
                     generation++;
                 };
-                web.SourceChanged += (_, _) => { generation++; since = Environment.TickCount64; loginSince = null; };
+                web.SourceChanged += (_, _) => { generation++; since = Environment.TickCount64; };
                 web.NavigationCompleted += (_, e) =>
                 {
                     if (navigation != e.NavigationId) return;
@@ -237,7 +230,7 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                     var parsed = target.Parse(page);
                     if (hint is null)
                     {
-                        if (HiddenReadComplete(parsed, Environment.TickCount64 - since, ref loginSince)) return page;
+                        if (HiddenReadComplete(parsed, elapsed)) return page;
                         continue;
                     }
                     if (parsed.IsSuccess) return page;
