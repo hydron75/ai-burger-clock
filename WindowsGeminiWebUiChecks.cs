@@ -65,6 +65,27 @@ internal static class WindowsGeminiWebUiChecks
                 check(await store.ReadGeminiWebQuotaAsync() is null && session.ProfileDeletes == 1 && !session.HasProfile &&
                     !settings.Load().LogoutPending && root.DropDownItems[0].Enabled && session.Reads == 0,
                     "startup clears Gemini cache and profile once before enabling login without a web read");
+
+                var cleaning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                session.BeforeDelete = async token =>
+                {
+                    cleaning.TrySetResult();
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+                    finally { await finish.Task; }
+                };
+                try
+                {
+                    root.DropDownItems[2].PerformClick();
+                    await cleaning.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                    tray.ExitApplication();
+                    await Task.Yield();
+                    check(!exited.Task.IsCompleted, "tray exit waits for the in-flight Gemini action");
+                }
+                finally { finish.TrySetResult(); }
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                check(settings.Load().LogoutPending && session.ProfileDeletes == 2,
+                    "interrupted Gemini logout remains pending for the next start");
             }
             finally
             {

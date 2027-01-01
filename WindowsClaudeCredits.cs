@@ -3,7 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace AiBurgerClock;
 
-internal sealed class WindowsApiCredits : IApiCreditPageReader
+internal sealed class WindowsApiCredits : IApiCreditPageReader, IDisposable
 {
     private sealed class Session(Control dispatcher, string directory, CreditSite site)
     {
@@ -28,7 +28,8 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
     private readonly Dictionary<ApiCreditProvider, Session> sessions = new();
     private readonly ApiCreditMonitor monitor;
     private readonly CancellationTokenSource lifetime = new();
-    private bool started;
+    private readonly Action changed;
+    private bool started, disposed;
 
     internal WindowsCreditExportBridge Export { get; }
     internal ApiCreditSectionText? Section => ApiCreditPanelModel.Section(monitor.Snapshot(), DateTimeOffset.UtcNow);
@@ -66,6 +67,7 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
             GoogleAi: google.Settings, GoogleBillingAccountId: google.AccountId),
             autoRefreshMinute: syntheticReader is null ? ApiCreditMonitor.WindowsAutoRefreshMinute : null);
         Export = new(monitor);
+        this.changed = changed;
         monitor.Changed += changed;
     }
 
@@ -258,10 +260,20 @@ internal sealed class WindowsApiCredits : IApiCreditPageReader
 
     internal async Task StopAsync()
     {
+        if (disposed) return;
         lifetime.Cancel();
         await Task.WhenAll(sessions.Values.Select(session => session.Action));
         await monitor.StopAsync();
+        Dispose();
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        monitor.Changed -= changed;
         Export.Dispose();
+        lifetime.Cancel();
         monitor.Dispose();
         foreach (var session in sessions.Values) session.Web.Dispose();
         lifetime.Dispose();

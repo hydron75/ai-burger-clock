@@ -5,13 +5,12 @@ internal sealed partial class TrayApplicationContext
     private readonly CancellationTokenSource geminiWebLifetime = new();
     private IWindowsGeminiWebSession? geminiWebSession;
     private WindowsGeminiWebAccess? geminiWebAccess;
-    private WindowsWarningLog? geminiWebWarnings;
+    private Task geminiAction = Task.CompletedTask;
 
     private AccountQuotaMonitor CreateWindowsQuotaMonitor(IAccountQuotaClient client, IWindowsGeminiWebSession? session)
     {
         string dataDirectory = Path.GetDirectoryName(Path.GetFullPath(store.DatabasePath))!;
         var settingsStore = new WindowsGeminiWebSettingsStore(Path.Combine(dataDirectory, WindowsGeminiWebSettingsStore.FileName));
-        geminiWebWarnings = new WindowsWarningLog(Path.Combine(dataDirectory, "logs"));
         var settings = settingsStore.LoadForStartup();
         if (settings is null) ReportGeminiIssue(WindowsGeminiWebAccess.SettingsUnreadableText);
 
@@ -19,7 +18,7 @@ internal sealed partial class TrayApplicationContext
         statusWindow.UseGeminiWebQuota();
         var sources = AccountQuotaMonitor.CreateSources(client, store, geminiWebSession, settings?.Enabled == true);
         var quotas = new AccountQuotaMonitor(sources, store, utcNow,
-            historyRecorder: new QuotaHistoryRecorder(store, geminiWebWarnings.Write));
+            historyRecorder: new QuotaHistoryRecorder(store, WarningLog.Write));
         var access = new WindowsGeminiWebAccess(quotas, geminiWebSession, settingsStore, settings);
         geminiWebAccess = access;
 
@@ -60,9 +59,14 @@ internal sealed partial class TrayApplicationContext
         return quotas;
     }
 
-    private async Task RunGeminiActionAsync(Func<CancellationToken, Task> action, string failure)
+    private Task RunGeminiActionAsync(Func<CancellationToken, Task> action, string failure)
     {
-        if (exiting || disposed) return;
+        if (exiting || disposed || !geminiAction.IsCompleted) return geminiAction;
+        return geminiAction = ExecuteGeminiActionAsync(action, failure);
+    }
+
+    private async Task ExecuteGeminiActionAsync(Func<CancellationToken, Task> action, string failure)
+    {
         var token = geminiWebLifetime.Token;
         try { await action(token); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -75,7 +79,7 @@ internal sealed partial class TrayApplicationContext
 
     private void ReportGeminiIssue(string message)
     {
-        geminiWebWarnings?.Write(message);
+        WarningLog.Write(message);
         statusWindow.SetFeedback(message, true);
     }
 

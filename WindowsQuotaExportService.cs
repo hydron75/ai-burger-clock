@@ -90,26 +90,31 @@ internal sealed class WindowsQuotaExportService : IDisposable
         {
             if (stopped || Saving || (ready && settings?.Enabled != true && !manual)) return;
             pending = new(states.ToArray(), clock.GetUtcNow(), manual || pending?.Manual == true);
+            StartWorkerLocked();
         }
-        StartWorker();
     }
 
     // Called by the existing one-second UI timer. Resume catches up once, not in bursts.
     // Network recovery never bypasses backoff or asks the CLI for another reading.
     internal void Tick()
     {
-        bool heartbeat;
         lock (sync)
         {
-            heartbeat = !stopped && !Saving && ready && settings?.Enabled == true && clock.GetTimestamp() >= heartbeatDue;
-            if (heartbeat) heartbeatDue = After(HeartbeatInterval);
+            if (stopped || Saving || !ready || settings?.Enabled != true || clock.GetTimestamp() < heartbeatDue)
+            {
+                StartWorkerLocked();
+                return;
+            }
+            heartbeatDue = After(HeartbeatInterval);
         }
-        if (heartbeat)
+        // Take the monitor snapshot outside the service lock.
+        try { Offer(snapshot(), manual: false); }
+        catch
         {
-            try { Offer(snapshot(), manual: false); }
-            catch { lock (sync) failure = WindowsQuotaExportFailure.Payload; Notify(); }
+            lock (sync) failure = WindowsQuotaExportFailure.Payload;
+            Notify();
+            StartWorker();
         }
-        StartWorker();
     }
 
     internal async Task<bool?> CredentialStoredAsync()
@@ -278,13 +283,15 @@ internal sealed class WindowsQuotaExportService : IDisposable
 
     private void StartWorker()
     {
-        lock (sync)
-        {
-            if (stopped || Saving || !ready || settings is null || running || (pending is null && retry is null) ||
-                (delayed && clock.GetTimestamp() < notBefore && pending?.Manual != true)) return;
-            running = true;
-            worker = Task.Run(ProcessAsync);
-        }
+        lock (sync) StartWorkerLocked();
+    }
+
+    private void StartWorkerLocked()
+    {
+        if (stopped || Saving || !ready || settings is null || running || (pending is null && retry is null) ||
+            (delayed && clock.GetTimestamp() < notBefore && pending?.Manual != true)) return;
+        running = true;
+        worker = Task.Run(ProcessAsync);
     }
 
     private async Task ProcessAsync()
