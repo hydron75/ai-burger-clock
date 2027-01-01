@@ -121,7 +121,6 @@ APPLESCRIPT
   fi
 
 }
-task_ensure_app_not_running
 
 # dotnet build only adds and replaces files in the bundle; files the new version no longer has stay behind. So the old
 # bundle is removed right before the compile, with obj/Release, whose stamps would make the build skip steps such as
@@ -156,11 +155,40 @@ task_discard_previous_bundle() {
   if [[ -d "$task_previous_bundle" ]]; then mv -- "$task_previous_bundle" "$task_previous_bundle.partial"; fi
   rm -rf -- "$task_previous_bundle.partial"
 }
+# Two builds in this folder would share the bundle, obj and the copy above: the first to finish drops the copy the other
+# still needs. So only one runs here at a time. The lock is a link to the PID, made in one step. One left by a build that
+# was killed is taken over, by one build at a time and after a second look, so a lock that is in use is never removed.
+task_lock="$task_script_dir/../artifacts/mac-build/build.lock"
+task_lock_is_ours() {
+  [[ "$(readlink "$task_lock" 2>/dev/null)" == "$$" ]]
+}
+# A PID that now belongs to another program is not a build. A listing that fails counts as a build.
+task_lock_is_left_over() {
+  local pid command
+  pid="$(readlink "$task_lock" 2>/dev/null)" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 0
+  command="$(/bin/ps -p "$pid" -o command= 2>/dev/null)" && [[ "$command" != *build.sh* ]]
+}
+task_lock_build() {
+  local locked=false
+  mkdir -p -- "$(dirname -- "$task_lock")"
+  if ln -s "$$" "$task_lock" 2>/dev/null; then return 0; fi
+  if task_lock_is_left_over && ln -s "$$" "$task_lock.takeover" 2>/dev/null; then
+    if task_lock_is_left_over && rm -f -- "$task_lock" && ln -s "$$" "$task_lock" 2>/dev/null; then locked=true; fi
+    rm -f -- "$task_lock.takeover"
+    if [[ "$locked" == true ]]; then return 0; fi
+  fi
+  echo "이 폴더에서 다른 build.sh가 실행 중입니다(PID $(readlink "$task_lock" 2>/dev/null || echo '확인 불가')). 끝난 뒤 다시 실행하세요. 빌드를 시작하지 않았습니다." >&2
+  echo "  실행 중인 빌드가 없는데도 나오면 이 파일들을 지우세요: $task_lock, $task_lock.takeover" >&2
+  exit 2
+}
 # EXIT also fires on failures (set -e) and Ctrl-C; the original status is kept.
 task_xcode_mismatch_used=false
 task_on_exit() {
   local status=$?
   task_restore_bundle
+  if task_lock_is_ours; then rm -f -- "$task_lock"; fi
   if [[ "$task_xcode_mismatch_used" == true ]]; then
     task_xcode_log_note "allow-xcode-mismatch build finished (exit ${status})"
     if [[ "$status" -eq 0 ]]; then
@@ -169,6 +197,8 @@ task_on_exit() {
   fi
 }
 trap task_on_exit EXIT
+task_lock_build
+task_ensure_app_not_running
 
 if ! command -v dotnet >/dev/null 2>&1; then
   echo ".NET 10 SDK가 필요합니다. 이 스크립트는 소프트웨어를 설치하지 않습니다." >&2
