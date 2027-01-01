@@ -70,17 +70,14 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
     {
         var target = site == CreditSite.Google ? site.ForAccount(url) : site;
         if (provider != site.Provider || target is null || url != target.Url) return ApiCreditPageLoad.LoadFailed;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ViewTimeout);
-        var token = timeout.Token;
         try
         {
-            var read = dispatcher.InvokeAsync<ApiCreditPageLoad>(async _ =>
+            return await ReadHiddenAsync(token => dispatcher.InvokeAsync<ApiCreditPageLoad>(async _ =>
             {
+                token.ThrowIfCancellationRequested();
                 using var host = new HiddenHost();
                 return await ReadAsync(target, host, null, token);
-            }, token);
-            return await WaitWithinAsync(read, token).ConfigureAwait(false);
+            }), ViewTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return ApiCreditPageLoad.LoadFailed; }
@@ -133,6 +130,10 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
     private static string? OutsideBilling(string source) =>
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == "https"
             ? "https://" + uri.IdnHost + "/" : null;
+
+    // A transient challenge and a sign-in page both parse as LoginRequired.
+    internal static bool HiddenReadComplete(ApiCreditParseResult parsed, long elapsed) =>
+        parsed.IsSuccess || elapsed >= 12000;
 
     private async Task<ApiCreditPageLoad> ReadAsync(CreditSite target, Control host, Label? hint, CancellationToken token,
         Func<bool>? away = null, Button? select = null)
@@ -227,8 +228,12 @@ internal sealed class WindowsCreditWeb(Control dispatcher, string directory, Cre
                     var text = JsonSerializer.Deserialize(encoded, ApiCreditJsonContext.Default.String);
                     var page = new ApiCreditPageLoad(target.Url, text);
                     var parsed = target.Parse(page);
-                    if (parsed.IsSuccess || (hint is null && elapsed >= 12000)) return page;
-                    if (hint is null) continue;
+                    if (hint is null)
+                    {
+                        if (HiddenReadComplete(parsed, elapsed)) return page;
+                        continue;
+                    }
+                    if (parsed.IsSuccess) return page;
                     if (parsed.Failure?.Kind == ApiCreditFailureKind.LoginRequired)
                     {
                         since = Environment.TickCount64;
