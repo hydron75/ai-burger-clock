@@ -608,9 +608,11 @@ internal static class AccountQuotaUiChecks
         var responseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         heartbeat.Tick += (_, _) =>
         {
-            setClock(clock().AddSeconds(1));
+            // Cross multiple minute boundaries within the original wait, using the real UI timer.
+            setClock(clock().AddSeconds(10));
             uiTicks++;
-            tooltipValues.Add(context.TrayIcon.Text);
+            if (SmokeTest.TrayCountdown(context.TrayIcon.Text) is { } countdown)
+                tooltipValues.Add(countdown);
             foreach (var label in context.StatusWindow.Controls.OfType<Label>().Where(l => l.Text.StartsWith("전환까지", StringComparison.Ordinal)))
                 countdownValues.Add(label.Text);
         };
